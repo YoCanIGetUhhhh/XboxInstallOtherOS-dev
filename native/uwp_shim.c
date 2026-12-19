@@ -91,3 +91,4 @@ IMP(CreateFiber); IMP(ConvertThreadToFiber); IMP(CommConfigDialogA); IMP(GetDefa
 IMP(CoInitialize); IMP(GetDesktopWindow); IMP(GetUserNameW); IMP(SHGetKnownFolderPath);
 IMP(IsWindow); IMP(MessageBoxW); IMP(MsgWaitForMultipleObjectsEx); IMP(PeekMessageW);
 IMP(LoadLibraryA); IMP(LoadLibraryW); IMP(PostMessageW); IMP(EnumResourceLanguagesA); IMP(__C_specific_handler);
+IMP(IcmpSendEcho2Ex); IMP(GetProcessGroupAffinity);
