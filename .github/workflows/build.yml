@@ -183,7 +183,10 @@ jobs:
           cd qemu-src/build
           # QEMU 11 made the human monitor optional (CONFIG_HMP); the app's save-state bridge needs it. QEMU 10 has no such switch.
           HMP_OPT=""
-          if ../configure --help | grep -q -E "^ +hmp +"; then HMP_OPT="--enable-hmp"; fi
+          # (read the help into a file first: this step runs with pipefail, and grep -q ending early would make the pipe "fail")
+          ../configure --help > configure-help.txt 2>&1 || true
+          if grep -q -E "^ +hmp +" configure-help.txt; then HMP_OPT="--enable-hmp"; fi
+          echo "configure --help gave $(wc -l < configure-help.txt) lines; hmp line: $(grep -E '^ +hmp +' configure-help.txt || echo none)"
           echo "HMP option: '$HMP_OPT'"
           ../configure $HMP_OPT --cc="ccache gcc" --static --target-list=x86_64-softmmu --without-default-features --enable-tcg --enable-slirp --enable-opengl --enable-virglrenderer --enable-vvfat --enable-lto --disable-werror --extra-cflags="-O3 -march=znver2 -mtune=znver2" 2>&1 | tee configure.log
 
