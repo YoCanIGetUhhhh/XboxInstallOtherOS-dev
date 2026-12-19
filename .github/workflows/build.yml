@@ -130,11 +130,13 @@ jobs:
           # QEMU 11.2 renamed graphic_hw_update to qemu_console_hw_update; the patch scripts handle their own copies.
           if grep -q "qemu_console_hw_update(" qemu-src/include/ui/console.h; then
             sed -i 's/graphic_hw_update(/qemu_console_hw_update(/' native/uwp_display.c
-            echo "uwp_display.c now uses qemu_console_hw_update"
+            # ... and register_displaychangelistener(&dcl) became qemu_console_register_listener(con, &dcl, ops)
+            sed -i 's/register_displaychangelistener(&g_dcl);/qemu_console_register_listener(con, \&g_dcl, \&g_dcl_ops);/' native/uwp_display.c
+            echo "uwp_display.c now uses the QEMU 11.2 console function names"
           else
             echo "uwp_display.c keeps graphic_hw_update"
           fi
-          grep -n "hw_update" native/uwp_display.c
+          grep -n "hw_update\|register_" native/uwp_display.c
 
       - name: Make QEMU's OpenGL helper code work with ANGLE (OpenGL ES 3 on Direct3D 11)
         run: |
