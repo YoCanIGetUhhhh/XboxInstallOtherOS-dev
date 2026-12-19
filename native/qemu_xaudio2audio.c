@@ -8,7 +8,12 @@
 #include "qemu/osdep.h"
 #include "qemu/module.h"
 #include "qemu/error-report.h"
-#include "audio.h"
+#if __has_include("qemu/audio.h")
+#include "qemu/audio.h"      /* QEMU 10.1 and later */
+#else
+#include "audio.h"           /* QEMU 10.0 */
+#endif
+#include "qom/object.h"
 
 #define AUDIO_CAP "xaudio2"
 #include "audio_int.h"
@@ -23,7 +28,12 @@ typedef struct XaVoiceOut {
     HWVoiceOut hw;
 } XaVoiceOut;
 
+#ifdef TYPE_AUDIO_MIXENG_BACKEND
+/* QEMU 11: audio backends are QOM classes (see audio/noaudio.c) */
+static int xa_init_out(HWVoiceOut *hw, struct audsettings *as)
+#else
 static int xa_init_out(HWVoiceOut *hw, struct audsettings *as, void *drv_opaque)
+#endif
 {
     struct audsettings obt = *as;
 
@@ -54,6 +64,46 @@ static void xa_enable_out(HWVoiceOut *hw, bool enable)
 {
     uwp_snd_enable(enable ? 1 : 0);
 }
+
+#ifdef TYPE_AUDIO_MIXENG_BACKEND
+
+#define TYPE_AUDIO_XAUDIO2 "audio-xaudio2"
+OBJECT_DECLARE_SIMPLE_TYPE(AudioXaudio2, AUDIO_XAUDIO2)
+
+struct AudioXaudio2 {
+    AudioMixengBackend parent_obj;
+};
+
+static void audio_xaudio2_class_init(ObjectClass *klass, const void *data)
+{
+    AudioMixengBackendClass *k = AUDIO_MIXENG_BACKEND_CLASS(klass);
+
+    k->max_voices_out = 1;
+    k->max_voices_in = 0;
+    k->voice_size_out = sizeof(XaVoiceOut);
+    k->voice_size_in = 0;
+
+    k->init_out = xa_init_out;
+    k->fini_out = xa_fini_out;
+    k->write = xa_write;
+    k->buffer_get_free = audio_generic_buffer_get_free;
+    k->run_buffer_out = audio_generic_run_buffer_out;
+    k->enable_out = xa_enable_out;
+}
+
+static const TypeInfo audio_types[] = {
+    {
+        .name = TYPE_AUDIO_XAUDIO2,
+        .parent = TYPE_AUDIO_MIXENG_BACKEND,
+        .instance_size = sizeof(AudioXaudio2),
+        .class_init = audio_xaudio2_class_init,
+    },
+};
+
+DEFINE_TYPES(audio_types)
+module_obj(TYPE_AUDIO_XAUDIO2);
+
+#else /* QEMU 10: audio_driver_register */
 
 static void *xa_audio_init(Audiodev *dev, Error **errp)
 {
@@ -90,3 +140,5 @@ static void register_audio_xaudio2(void)
     audio_driver_register(&xa_audio_driver);
 }
 type_init(register_audio_xaudio2);
+
+#endif /* TYPE_AUDIO_MIXENG_BACKEND */

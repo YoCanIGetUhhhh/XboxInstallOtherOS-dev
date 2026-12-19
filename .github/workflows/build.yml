@@ -187,7 +187,7 @@ jobs:
           cd qemu-src/build
           # The last step (linking the .exe) is expected to fail on a missing iconv library.
           # Everything is compiled by then, and the next step does the final link itself.
-          make -j4 qemu-system-x86_64.exe 2>&1 | tee build.log || echo "NOTE: make reported a problem (expected if only the final link failed)"
+          make -k -j4 qemu-system-x86_64.exe 2>&1 | tee build.log || echo "NOTE: make reported a problem (expected if only the final link failed)"
           ccache -s 2>&1 | tee ccache-stats.txt || true
 
       - name: Keep the compiled QEMU files for the next build
