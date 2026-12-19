@@ -256,6 +256,9 @@ jobs:
           open("qemu-dll.rsp", "w").write(s2)
           PYEOF
           set +e
+          # Link winpthreads into qemu.dll instead of shipping libwinpthread-1.dll (the newer one imports a function an
+          # Xbox app may not use). Without the import libraries the linker takes the static libwinpthread.a / libpthread.a.
+          rm -f "$MSYSTEM_PREFIX/lib/libwinpthread.dll.a" "$MSYSTEM_PREFIX/lib/libpthread.dll.a"
           cc -m64 @qemu-dll.rsp > dll-link.log 2>&1
           rc=$?
           set -e
