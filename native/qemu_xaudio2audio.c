@@ -39,7 +39,11 @@ static int xa_init_out(HWVoiceOut *hw, struct audsettings *as, void *drv_opaque)
 
     obt.fmt = AUDIO_FORMAT_S16;
     obt.nchannels = 2;
-    obt.endianness = 0;
+#ifdef TYPE_AUDIO_MIXENG_BACKEND
+    obt.big_endian = false;       /* QEMU 11 */
+#else
+    obt.endianness = 0;           /* QEMU 10 */
+#endif
     if (uwp_snd_open(obt.freq, 2, 2048) != 0) {
         error_report("xaudio2: %s", uwp_snd_error());
         return -1;
