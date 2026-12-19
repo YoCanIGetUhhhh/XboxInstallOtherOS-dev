@@ -33,3 +33,52 @@ void *uwp_jit_alloc(size_t size)
     fprintf(stderr, "uwp_jit: code buffer of %zu bytes is ready (read+write+execute)\n", size);
     return p;
 }
+
+/* ---- Memory test (Settings > Memory test) ------------------------------------------------------------------
+   Maps a big file from the app's storage into memory and touches it page by page, so the app can compare
+   "app memory used" before and after. Only calls an Xbox app is allowed to make (CreateFile2,
+   CreateFileMappingFromApp, MapViewOfFileFromApp). Three steps from C#: map, touch (in slices), close. */
+__declspec(dllimport) void *__stdcall CreateFile2(const unsigned short *, unsigned long, unsigned long, unsigned long, void *);
+__declspec(dllimport) void *__stdcall CreateFileMappingFromApp(void *, void *, unsigned long, unsigned long long, const unsigned short *);
+__declspec(dllimport) void *__stdcall MapViewOfFileFromApp(void *, unsigned long, unsigned long long, size_t);
+__declspec(dllimport) int __stdcall UnmapViewOfFile(const void *);
+__declspec(dllimport) int __stdcall CloseHandle(void *);
+
+static void *mt_file = (void *)-1;
+static void *mt_map = NULL;
+static unsigned long mt_err = 0;
+
+__declspec(dllexport) unsigned long qemu_dll_memtest_error(void) { return mt_err; }
+
+/* Returns the start of the mapped view, or NULL (then qemu_dll_memtest_error() says why). */
+__declspec(dllexport) void *qemu_dll_memtest_map(const unsigned short *path, unsigned long long bytes)
+{
+    void *view;
+    mt_err = 0;
+    mt_file = CreateFile2(path, 0xC0000000 /* read+write */, 0, 3 /* OPEN_EXISTING */, NULL);
+    if (mt_file == (void *)-1) { mt_err = GetLastError(); mt_file = (void *)-1; return NULL; }
+    mt_map = CreateFileMappingFromApp(mt_file, NULL, 0x04 /* PAGE_READWRITE */, bytes, NULL);
+    if (!mt_map) { mt_err = GetLastError(); CloseHandle(mt_file); mt_file = (void *)-1; return NULL; }
+    view = MapViewOfFileFromApp(mt_map, 0x02 /* FILE_MAP_WRITE */, 0, (size_t)bytes);
+    if (!view) { mt_err = GetLastError(); CloseHandle(mt_map); CloseHandle(mt_file); mt_map = NULL; mt_file = (void *)-1; return NULL; }
+    return view;
+}
+
+/* Writes one byte in every 4 KB page from from_mb to to_mb, so Windows really has to back them. */
+__declspec(dllexport) void qemu_dll_memtest_touch(void *base, unsigned long long from_mb, unsigned long long to_mb)
+{
+    volatile unsigned char *p = (volatile unsigned char *)base;
+    unsigned long long off = from_mb << 20, end = to_mb << 20;
+    for (; off < end; off += 4096) {
+        p[off] = (unsigned char)(off >> 12);
+    }
+}
+
+__declspec(dllexport) void qemu_dll_memtest_close(void *base)
+{
+    if (base) UnmapViewOfFile(base);
+    if (mt_map) CloseHandle(mt_map);
+    if (mt_file != (void *)-1) CloseHandle(mt_file);
+    mt_map = NULL;
+    mt_file = (void *)-1;
+}

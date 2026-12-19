@@ -15,6 +15,10 @@ on:
         description: "Optional: the run number at the end of a 'Build new ANGLE for Xbox' run's web address; its DLLs are added for the 'GPU (new ANGLE)' screen option."
         type: string
         default: ""
+      qemu_ref:
+        description: "QEMU version to build (only when the QEMU box is ticked). Default v11.2.0; v10.2.4 is the safe older fallback."
+        type: string
+        default: "v11.2.0"
       make_release:
         description: "Also publish the finished package as a public Release (a download page anyone can use without a GitHub account)."
         type: boolean
@@ -96,7 +100,11 @@ jobs:
           pkg-config --static --libs virglrenderer
 
       - name: Get the QEMU source
-        run: git clone --depth 1 --branch v10.0.0 https://github.com/qemu/qemu.git qemu-src
+        env:
+          QEMU_REF: ${{ inputs.qemu_ref || 'v11.2.0' }}
+        run: |
+          echo "Building QEMU $QEMU_REF"
+          git clone --depth 1 --branch "$QEMU_REF" https://github.com/qemu/qemu.git qemu-src
 
       - name: Rename QEMU's main() so start-up code only runs once
         run: |
@@ -115,6 +123,18 @@ jobs:
           sed -i 's/^#ifdef EGL_D3D11_DEVICE_ANGLE/#if 0 \/* EGL_D3D11_DEVICE_ANGLE skipped for the Xbox app *\//' qemu-src/ui/egl-helpers.c
           grep -n "EGL_D3D11_DEVICE_ANGLE skipped" qemu-src/ui/egl-helpers.c
           test "$(grep -c 'EGL_D3D11_DEVICE_ANGLE skipped' qemu-src/ui/egl-helpers.c)" = "1"
+
+      - name: Match our display code to this QEMU version's function names
+        run: |
+          set -e
+          # QEMU 11.2 renamed graphic_hw_update to qemu_console_hw_update; the patch scripts handle their own copies.
+          if grep -q "qemu_console_hw_update(" qemu-src/include/ui/console.h; then
+            sed -i 's/graphic_hw_update(/qemu_console_hw_update(/' native/uwp_display.c
+            echo "uwp_display.c now uses qemu_console_hw_update"
+          else
+            echo "uwp_display.c keeps graphic_hw_update"
+          fi
+          grep -n "hw_update" native/uwp_display.c
 
       - name: Make QEMU's OpenGL helper code work with ANGLE (OpenGL ES 3 on Direct3D 11)
         run: |

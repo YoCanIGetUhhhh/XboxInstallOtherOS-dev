@@ -206,6 +206,9 @@
                 <Button x:Name="GpuResButton" Content="GPU resolution" Style="{StaticResource MainButton}" Click="GpuResButton_Click"/>
                 <TextBlock Text="GPU resolution (GPU screen modes only): the size offered to Linux at start. Lower is smoother. Linux's own display settings can override it."
                            FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
+                <Button x:Name="MemTestButton" Content="Memory test" Style="{StaticResource MainButton}" Click="MemTestButton_Click"/>
+                <TextBlock Text="Memory test: finds out whether memory backed by a file on the Xbox counts against the app memory limit. It uses up to 4 GB of the app's free storage for about a minute and removes it afterwards. Run it with Linux stopped."
+                           FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                 <TextBlock x:Name="SettingsMsg" FontSize="13" Foreground="#272727" TextWrapping="Wrap" Margin="4,2,0,8" MinHeight="40"/>
                 <Grid>
                     <Grid.ColumnDefinitions>

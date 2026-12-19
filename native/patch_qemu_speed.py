@@ -5,19 +5,33 @@ import sys
 
 p = "qemu-src/util/qemu-thread-win32.c"
 t = open(p, encoding="utf-8").read()
-a = """    if (name_threads && name && !set_thread_description(hThread, name)) {
+candidates = [
+    # QEMU 10
+    ("""    if (name_threads && name && !set_thread_description(hThread, name)) {
         fprintf(stderr, "qemu: failed to set thread description: %s\\n", name);
     }
-    CloseHandle(hThread);"""
-b = """    if (name_threads && name && !set_thread_description(hThread, name)) {
+    CloseHandle(hThread);""",
+     """    if (name_threads && name && !set_thread_description(hThread, name)) {
         fprintf(stderr, "qemu: failed to set thread description: %s\\n", name);
     }
     if (name && strstr(name, "/TCG")) {
         SetThreadPriority(hThread, THREAD_PRIORITY_ABOVE_NORMAL);
     }
-    CloseHandle(hThread);"""
-if t.count(a) != 1:
-    sys.exit("PATCH FAILED (thread priority): found %d" % t.count(a))
-t = t.replace(a, b)
+    CloseHandle(hThread);"""),
+    # QEMU 11
+    ("""    CloseHandle(hThread);
+
+    thread->data = data;""",
+     """    if (name && strstr(name, "/TCG")) {
+        SetThreadPriority(hThread, THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+    CloseHandle(hThread);
+
+    thread->data = data;"""),
+]
+hits = [(a, b) for a, b in candidates if t.count(a) == 1]
+if len(hits) < 1:
+    sys.exit("PATCH FAILED (thread priority): no matching variant")
+t = t.replace(hits[0][0], hits[0][1])
 open(p, "w", encoding="utf-8", newline="\n").write(t)
 print("QEMU speed patch applied (virtual CPU threads AboveNormal)")

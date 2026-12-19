@@ -26,7 +26,17 @@ def save(path, text):
     open(root + path, "w", encoding="utf-8", newline="\n").write(text)
 
 
+# QEMU 11.2 renamed two console functions. The patch text below is written with the old (QEMU 10) names;
+# when the source tree has the new names they are swapped in on both sides of every replacement.
+NEW_CONSOLE_API = "qemu_console_hw_update(" in open(root + "include/ui/console.h", encoding="utf-8").read()
+print("QEMU console function names: " + ("new (qemu_console_*)" if NEW_CONSOLE_API else "old (graphic_hw_update / dpy_gfx_update)"))
+
+
 def must_replace(text, old, new, what, count=1):
+    if NEW_CONSOLE_API:
+        for a, b in (("graphic_hw_update(", "qemu_console_hw_update("), ("dpy_gfx_update(edpy", "qemu_console_update(edpy")):
+            old = old.replace(a, b)
+            new = new.replace(a, b)
     n = text.count(old)
     if n != count:
         sys.exit("PATCH FAILED (%s): expected %d match(es), found %d" % (what, count, n))
@@ -278,8 +288,10 @@ save(p, t)
 for p in ("ui/egl-context.c", "ui/egl-headless.c"):
     t = load(p)
     t, n = pat.subn(r"eglMakeCurrent(qemu_egl_display, qemu_uwp_surface(\1), qemu_uwp_surface(\1), \1)", t)
-    if n != 1:
-        sys.exit("PATCH FAILED (%s make current): expected 1, found %d" % (p, n))
+    # egl-context.c always has one. egl-headless.c has one in QEMU 10, none in 11.0 and eight in 11.1 and later.
+    if n < (1 if p == "ui/egl-context.c" else 0):
+        sys.exit("PATCH FAILED (%s make current): found %d" % (p, n))
+    print("%s: %d eglMakeCurrent call(s) patched" % (p, n))
     save(p, t)
 
 # GPU direct: show the picture in the app window instead of copying it to memory.

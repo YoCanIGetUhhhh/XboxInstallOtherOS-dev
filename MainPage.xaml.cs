@@ -1047,6 +1047,81 @@ namespace XboxVmHost
             try { return (long)(MemoryManager.AppMemoryUsageLimit / (1024UL * 1024UL)); } catch { return 0; }
         }
 
+        // ---- Memory test (Settings) ----
+        // Maps a big sparse file from the app's storage into memory (qemu.dll does the mapping), touches it in slices and
+        // compares "app memory used" before and after, to show whether file-backed memory counts against the app limit.
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_map", CharSet = CharSet.Unicode)]
+        private static extern IntPtr MemTestMap(string path, ulong bytes);
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_touch")]
+        private static extern void MemTestTouch(IntPtr view, ulong fromMb, ulong toMb);
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_close")]
+        private static extern void MemTestClose(IntPtr view);
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_error")]
+        private static extern uint MemTestError();
+
+        private bool memTestBusy;
+
+        private async void MemTestButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (memTestBusy) return;
+            memTestBusy = true;
+            MemTestButton.IsEnabled = false;
+            string result;
+            try { result = await Task.Run(() => RunMemTest()); }
+            catch (Exception ex) { result = "Memory test could not run: " + ex.GetType().Name + " - " + ex.Message; }
+            SLog(result);
+            MemTestButton.IsEnabled = true;
+            memTestBusy = false;
+        }
+
+        private void MemTestProgress(string text)
+        {
+            var _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => { try { SettingsMsg.Text = text; } catch { } });
+        }
+
+        private string RunMemTest()
+        {
+            const long MB = 1024L * 1024L;
+            string path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "memtest.bin");
+            long limitMb = AppLimitMb();
+            long freeBytes = FreeBytes();
+            long sizeMb = Math.Min(4096, (freeBytes < 0 ? 0 : freeBytes / MB) - 512);
+            if (limitMb <= 0) return "Memory test: the app memory limit could not be read, so the test was not run.";
+            if (sizeMb < 1024) return "Memory test needs about 1.5 GB of free storage for the app, and only " + FreeText() + " is free. Free some space and try again.";
+            IntPtr view = IntPtr.Zero;
+            try
+            {
+                try { File.Delete(path); } catch { }
+                CreateRawDisk(path, sizeMb * MB);
+                MemTestProgress("Memory test: mapping " + sizeMb + " MB of file-backed memory...");
+                view = MemTestMap(path, (ulong)(sizeMb * MB));
+                if (view == IntPtr.Zero) return "Memory test: Windows refused to map the file (error " + MemTestError() + ").";
+                long startMb = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
+                long done = 0, used = startMb;
+                string stopped = "";
+                while (done < sizeMb)
+                {
+                    long next = Math.Min(sizeMb, done + 128);
+                    MemTestTouch(view, (ulong)done, (ulong)next);
+                    done = next;
+                    used = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
+                    MemTestProgress("Memory test: " + done + " of " + sizeMb + " MB touched, app memory used " + used + " MB (limit " + limitMb + " MB)...");
+                    if (used >= limitMb - 400) { stopped = " Stopped early to stay under the limit."; break; }
+                }
+                long grew = used - startMb;
+                string verdict = grew < done / 4
+                    ? "File-backed memory barely counts against the limit, so more virtual RAM may be possible."
+                    : "File-backed memory counts about like normal memory, so it does not give more room.";
+                return "Memory test: touched " + done + " MB of file-backed memory; app memory used went from " + startMb + " MB to " + used
+                    + " MB (limit " + limitMb + " MB, grew " + grew + " MB)." + stopped + " " + verdict;
+            }
+            finally
+            {
+                try { if (view != IntPtr.Zero) MemTestClose(view); } catch { }
+                try { File.Delete(path); } catch { }
+            }
+        }
+
         // Starts Linux from the virtual disk only (no ISO attached).
         private async void BootDiskButton_Click(object sender, RoutedEventArgs e)
         {
