@@ -225,3 +225,81 @@ void uwp_pin_vcpu(int index)
 #define UWP_FLAVOR "normal"
 #endif
 __declspec(dllexport) const char *qemu_dll_build_info(void) { return "QEMU engine: " UWP_FLAVOR; }
+
+/* ---- GPU timing (Settings > Capture everything) ----------------------------------------------------------
+   With UWP_GPU_TIMING=1, QEMU's graphics steps are timed and summed; every 5 seconds one line goes to QEMU's
+   messages. Kinds: 0 command submit, 1 fence wait (guest asks "is this drawing done?" until the answer),
+   2 fence poll, 3 screen copy (GPU picture copied to memory), 4 direct present, 5 main loop busy, 6 main loop idle. */
+__declspec(dllimport) int __stdcall QueryPerformanceCounter(long long *);
+__declspec(dllimport) int __stdcall QueryPerformanceFrequency(long long *);
+static int gt_on = -1;
+static long long gt_freq = 1;
+static volatile long long gt_cnt[7], gt_tot[7], gt_max[7], gt_last;
+static long long gt_fence_t[256];
+static long long gt_loop_before, gt_loop_after;
+
+static long long gt_qpc(void) { long long t; QueryPerformanceCounter(&t); return t; }
+
+long long uwp_gt_now(void)
+{
+    if (gt_on < 0) {
+        char e[8];
+        QueryPerformanceFrequency(&gt_freq);
+        gt_on = uwp_env("UWP_GPU_TIMING", e, sizeof e) && e[0] == '1';
+        if (gt_on) fprintf(stderr, "gputime: GPU timing on (one summary line every 5 s)\n");
+    }
+    return gt_on ? gt_qpc() : 0;
+}
+
+static void gt_report(long long now)
+{
+    long long last = gt_last;
+    if (last == 0) { __sync_bool_compare_and_swap(&gt_last, 0, now); return; }
+    if (now - last < 5 * gt_freq || !__sync_bool_compare_and_swap(&gt_last, last, now)) return;
+    long long c[7], t[7], m[7];
+    for (int k = 0; k < 7; k++) {
+        c[k] = __sync_lock_test_and_set(&gt_cnt[k], 0);
+        t[k] = __sync_lock_test_and_set(&gt_tot[k], 0) / 1000;   /* ms */
+        m[k] = __sync_lock_test_and_set(&gt_max[k], 0) / 1000;
+    }
+    long long busy = t[5], idle = t[6];
+    if (c[0] + c[1] + c[3] + c[4] == 0 && m[5] < 100) return;   /* nothing graphical and no long stall: skip */
+    fprintf(stderr, "gputime: submit %lldx %lldms max %lld | fence %lldx avg %lldms max %lld | poll %lldx %lldms max %lld"
+                    " | copy %lldx %lldms max %lld | present %lldx %lldms max %lld | main loop busy %lld%% longest %lldms\n",
+            c[0], t[0], m[0], c[1], c[1] ? t[1] / c[1] : 0, m[1], c[2], t[2], m[2],
+            c[3], t[3], m[3], c[4], t[4], m[4], busy + idle > 0 ? busy * 100 / (busy + idle) : 0, m[5]);
+}
+
+static void gt_record(int kind, long long us)
+{
+    __sync_add_and_fetch(&gt_cnt[kind], 1);
+    __sync_add_and_fetch(&gt_tot[kind], us);
+    for (long long old = gt_max[kind]; us > old; old = gt_max[kind])
+        if (__sync_bool_compare_and_swap(&gt_max[kind], old, us)) break;
+}
+
+void uwp_gt_add(int kind, long long t0)
+{
+    if (!t0 || kind < 0 || kind > 6) return;
+    long long now = gt_qpc();
+    gt_record(kind, (now - t0) * 1000000 / gt_freq);
+    gt_report(now);
+}
+
+void uwp_gt_fence_create(unsigned int id) { if (uwp_gt_now()) gt_fence_t[id & 255] = gt_qpc(); }
+
+void uwp_gt_fence_done(unsigned int id)
+{
+    long long t0 = gt_fence_t[id & 255];
+    if (!t0 || !gt_on) return;
+    gt_fence_t[id & 255] = 0;
+    uwp_gt_add(1, t0);
+}
+
+void uwp_gt_loop(int after)
+{
+    if (!uwp_gt_now()) return;
+    long long now = gt_qpc();
+    if (after) { if (gt_loop_before) gt_record(6, (now - gt_loop_before) * 1000000 / gt_freq); gt_loop_after = now; }
+    else { if (gt_loop_after) gt_record(5, (now - gt_loop_after) * 1000000 / gt_freq); gt_loop_before = now; gt_report(now); }
+}

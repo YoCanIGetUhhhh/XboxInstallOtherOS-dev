@@ -52,13 +52,14 @@ namespace XboxVmHost
         private static string QemuDebugPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "qemu-debug.txt"); } }
         private DateTime _lastMemSample = DateTime.MinValue;
         // Build #49 switches: engine (normal / PGO), CPU pinning, shader cache.
-        private static string EngineFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo"); } }
-        private static string PinFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on"); } }
+        // PGO engine and CPU pinning are the defaults (measured faster); these files record a choice to turn them OFF.
+        private static string EngineFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.normal"); } }
+        private static string PinFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.off"); } }
         private static string ShaderOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache.off"); } }
         private static string ShaderCacheDir { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache"); } }
         private static bool PgoAvailable { get { try { return File.Exists(Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "qemu_pgo.dll")); } catch { return false; } } }
-        private static bool EnginePgo { get { try { return PgoAvailable && File.Exists(EngineFlagPath); } catch { return false; } } }
-        private static bool PinOn { get { try { return File.Exists(PinFlagPath); } catch { return false; } } }
+        private static bool EnginePgo { get { try { return PgoAvailable && !File.Exists(EngineFlagPath); } catch { return false; } } }
+        private static bool PinOn { get { try { return !File.Exists(PinFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
         private DateTime _vmStartedAt;
         private long _peakMemMb;
@@ -519,7 +520,7 @@ namespace XboxVmHost
                         return (v > 640 && AppLimitMb() < 1500) ? 640 : v;   // big sizes only when the Xbox allows them
                 }
                 catch { }
-                return AppLimitMb() >= 4500 ? 3072 : 640;   // 3072 MB when the Xbox gives the app 5120 MB
+                return AppLimitMb() >= 4500 ? 3584 : 640;   // 3584 MB when the Xbox gives the app 5120 MB (measured peak with Firefox about 4.7 GB in total)
             }
         }
 
@@ -588,7 +589,7 @@ namespace XboxVmHost
                     if (File.Exists(SmpCfgPath) && int.TryParse(File.ReadAllText(SmpCfgPath).Trim(), out v) && Array.IndexOf(CpuCountChoices, v) >= 0) return v;
                 }
                 catch { }
-                return 4;   // measured best on a Series X: 4 CPUs about 40% faster than 2, graphics unchanged
+                return 3;   // measured best on a Series X: the app gets 3 full cores (2, 4, 6); 3 CPUs pinned beat 4 (md5 5% faster, Firefox equal)
             }
         }
 
@@ -752,7 +753,8 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); } catch { }
+            try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
 
@@ -968,7 +970,7 @@ namespace XboxVmHost
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
-                EngineButton.Content = !PgoAvailable ? "Engine: normal (this build has no PGO engine)" : (EnginePgo ? "Engine: PGO (press for normal)" : "Engine: normal (press for PGO)");
+                EngineButton.Content = !PgoAvailable ? "Engine: normal (this build has no PGO engine)" : (EnginePgo ? "Engine: PGO, recommended (press for normal)" : "Engine: normal (press for PGO)");
                 EngineButton.IsEnabled = PgoAvailable;
                 PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
@@ -1091,7 +1093,7 @@ namespace XboxVmHost
         {
             try
             {
-                if (File.Exists(EngineFlagPath)) File.Delete(EngineFlagPath); else File.WriteAllText(EngineFlagPath, "pgo");
+                if (File.Exists(EngineFlagPath)) File.Delete(EngineFlagPath); else File.WriteAllText(EngineFlagPath, "normal");
                 SetEnvVar("UWP_ENGINE", EnginePgo ? "pgo" : "normal");
                 SettingsMsg.Text = "Engine set to " + (EnginePgo ? "PGO" : "normal") + ". It is used the next time Linux starts. If Linux or the Memory test already ran since the app opened, close the app and open it again first.";
             }
@@ -1103,8 +1105,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (PinOn) { File.Delete(PinFlagPath); SettingsMsg.Text = "Pin CPUs to cores turned off: Windows places Linux's CPUs itself."; }
-                else { File.WriteAllText(PinFlagPath, "on"); SettingsMsg.Text = "Pin CPUs to cores on: each of Linux's CPUs is kept on its own Xbox core. The log shows which cores were used."; }
+                if (PinOn) { File.WriteAllText(PinFlagPath, "off"); SettingsMsg.Text = "Pin CPUs to cores turned off: Windows places Linux's CPUs itself."; }
+                else { File.Delete(PinFlagPath); SettingsMsg.Text = "Pin CPUs to cores on: each of Linux's CPUs is kept on its own Xbox core. The log shows which cores were used."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1609,6 +1611,7 @@ namespace XboxVmHost
             try
             {
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
+                SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
                 else SetEnvVar("UWP_SHADER_CACHE", null);
                 int saved = 0;

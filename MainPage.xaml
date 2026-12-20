@@ -169,7 +169,7 @@
                            FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
 
                 <Button x:Name="CpusButton" Content="Number of CPUs" Style="{StaticResource MainButton}" Click="CpusButton_Click"/>
-                <TextBlock Text="4 CPUs is the recommended choice (about 40% faster than 2). 5 and 6 were tested and give no gain (the Xbox gives the app about 4 cores). If the app crashes, try fewer."
+                <TextBlock Text="3 CPUs is the recommended choice: the Xbox gives the app 3 full cores, and with Pin CPUs on each CPU gets its own core (measured faster than 4). 4 works too; 5 and 6 give no gain."
                            FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
 
                 <Button x:Name="DiskModeButton" Content="Disk type" Style="{StaticResource MainButton}" Click="DiskModeButton_Click"/>
@@ -207,13 +207,13 @@
                     <TextBlock Text="Memory test: finds out whether memory backed by a file on the Xbox counts against the app memory limit. It stacks 512 MB pieces of file memory (up to 4 GB of the app's free storage), then fills normal memory up to 300 MB short of the limit, and removes everything afterwards. Takes a few minutes. Run it with Linux stopped."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="CaptureButton" Content="Capture everything" Style="{StaticResource MainButton}" Click="CaptureButton_Click"/>
-                    <TextBlock Text="Capture everything: for finding problems. Saves a crash logger, QEMU's debug messages and memory readings while Linux runs, and Export log adds them to the log file. Makes Linux a little slower, so turn it off for speed tests."
+                    <TextBlock Text="Capture everything: for finding problems. Saves a crash logger, QEMU's debug messages, memory readings and GPU timing (one line every 5 s) while Linux runs, and Export log adds them to the log file. Makes Linux a little slower, so turn it off for speed tests."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="EngineButton" Content="Engine" Style="{StaticResource MainButton}" Click="EngineButton_Click"/>
                     <Button x:Name="PinButton" Content="Pin CPUs to cores" Style="{StaticResource MainButton}" Click="PinButton_Click"/>
                     <Button x:Name="ShaderCacheButton" Content="Shader cache" Style="{StaticResource MainButton}" Click="ShaderCacheButton_Click"/>
                     <Button x:Name="ClearShaderCacheButton" Content="Clear shader cache" Style="{StaticResource MenuButton}" Click="ClearShaderCacheButton_Click"/>
-                    <TextBlock Text="Engine: PGO is QEMU rebuilt using a recording of which code runs most, so it may be faster. Pin CPUs: keeps each of Linux's CPUs on its own Xbox core. Shader cache: GPU programs (Firefox, desktop effects) are translated once and saved, so later starts skip that wait. Test one switch at a time."
+                    <TextBlock Text="Recommended: Engine PGO (about 5% faster, measured), Pin CPUs ON, 3 CPUs, Virtual RAM 3584 MB. Reset to defaults sets all of these. Shader cache: GPU programs are translated once and saved for later starts."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="SlotButton" Content="Disk" Style="{StaticResource MainButton}" Click="SlotButton_Click"/>
                     <Button x:Name="DiskSizeButton" Content="Disk size" Style="{StaticResource MainButton}" Click="DiskSizeButton_Click"/>

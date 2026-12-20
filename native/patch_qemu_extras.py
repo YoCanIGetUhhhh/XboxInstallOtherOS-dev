@@ -157,3 +157,35 @@ uwp_protected_close(int fd)
 
 int qemu_close_socket_osfhandle(int fd)
 ''', "protected close helper")
+
+# 4. GPU timing (only active when the app sets UWP_GPU_TIMING=1, i.e. Capture everything is on): how long the
+#    graphics steps take, summed every 5 seconds into one line of QEMU's messages. See uwp_gt_* in uwp_jit.c.
+GT_DECL = "\nlong long uwp_gt_now(void);\nvoid uwp_gt_add(int kind, long long t0);\nvoid uwp_gt_fence_create(unsigned int id);\nvoid uwp_gt_fence_done(unsigned int id);\n"
+patch("qemu-src/hw/display/virtio-gpu-virgl.c", "#include <virglrenderer.h>\n", "#include <virglrenderer.h>\n" + GT_DECL, "GPU timing declarations (virgl)")
+patch("qemu-src/hw/display/virtio-gpu-virgl.c",
+      "    virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);\n",
+      "    { long long _gt = uwp_gt_now(); virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4); uwp_gt_add(0, _gt); }\n",
+      "GPU timing: command submit")
+patch("qemu-src/hw/display/virtio-gpu-virgl.c",
+      "    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}",
+      "    uwp_gt_fence_create((unsigned int)cmd->cmd_hdr.fence_id);\n    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}",
+      "GPU timing: fence start")
+patch("qemu-src/hw/display/virtio-gpu-virgl.c",
+      "static void virgl_write_fence(void *opaque, uint32_t fence)\n{\n    VirtIOGPU *g = opaque;\n    struct virtio_gpu_ctrl_command *cmd, *tmp;\n",
+      "static void virgl_write_fence(void *opaque, uint32_t fence)\n{\n    VirtIOGPU *g = opaque;\n    struct virtio_gpu_ctrl_command *cmd, *tmp;\n    uwp_gt_fence_done(fence);\n",
+      "GPU timing: fence done")
+patch("qemu-src/hw/display/virtio-gpu-virgl.c",
+      "    virgl_renderer_poll();\n    virtio_gpu_process_cmdq(g);",
+      "    { long long _gt = uwp_gt_now(); virgl_renderer_poll(); uwp_gt_add(2, _gt); }\n    virtio_gpu_process_cmdq(g);",
+      "GPU timing: fence poll")
+patch("qemu-src/ui/egl-headless.c", "\nstatic void egl_refresh(DisplayChangeListener *dcl)\n", GT_DECL + "\nstatic void egl_refresh(DisplayChangeListener *dcl)\n", "GPU timing declarations (screen)")
+patch("qemu-src/ui/egl-headless.c",
+      "    if (uwp_present(&edpy->blit_fb)) {\n        return;\n    }\n    egl_fb_read(edpy->ds, &edpy->blit_fb);\n",
+      "    { long long _gt = uwp_gt_now(); bool _p = uwp_present(&edpy->blit_fb); if (_p) { uwp_gt_add(4, _gt); return; } }\n"
+      "    { long long _gt = uwp_gt_now(); egl_fb_read(edpy->ds, &edpy->blit_fb); uwp_gt_add(3, _gt); }\n",
+      "GPU timing: screen copy / direct present")
+patch("qemu-src/util/main-loop.c", "\nvoid main_loop_wait(int nonblocking)\n", "\nvoid uwp_gt_loop(int after);\nvoid main_loop_wait(int nonblocking)\n", "GPU timing declaration (main loop)")
+patch("qemu-src/util/main-loop.c",
+      "    ret = os_host_main_loop_wait(timeout_ns);\n    mlpoll.state",
+      "    uwp_gt_loop(0);\n    ret = os_host_main_loop_wait(timeout_ns);\n    uwp_gt_loop(1);\n    mlpoll.state",
+      "GPU timing: main loop busy time")
