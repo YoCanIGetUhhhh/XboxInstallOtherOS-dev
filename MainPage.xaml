@@ -223,8 +223,8 @@
                             Margin="0,6,0,4" Click="SpeedResetButton_Click"/>
                 </StackPanel>
                 </ScrollViewer>
-                <Border x:Name="RightScrollTrack" Grid.Row="0" Width="6" HorizontalAlignment="Right" Background="#1F000000" CornerRadius="3">
-                    <Border x:Name="RightScrollThumb" VerticalAlignment="Top" Height="40" Background="#8A8A8A" CornerRadius="3"/>
+                <Border x:Name="RightScrollTrack" Grid.Row="0" Width="5" HorizontalAlignment="Right" VerticalAlignment="Stretch" Background="#14000000" CornerRadius="2">
+                    <Border x:Name="RightScrollThumb" VerticalAlignment="Top" Height="40" Background="#808080" CornerRadius="2"/>
                 </Border>
                 <Border x:Name="MoreBelowBox" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,4"
                         Background="#CC000000" CornerRadius="4" Padding="8,2" IsHitTestVisible="False">

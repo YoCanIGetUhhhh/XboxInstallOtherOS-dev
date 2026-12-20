@@ -656,7 +656,7 @@ namespace XboxVmHost
             try
             {
                 var sv = SettingsRightScroll;
-                double ext = sv.ExtentHeight, vp = sv.ViewportHeight, track = RightScrollTrack.ActualHeight;
+                double ext = sv.ExtentHeight, vp = sv.ViewportHeight, track = sv.ActualHeight;   // not the bar's own height: that is 0 while the bar is hidden
                 if (ext <= vp + 1 || track <= 0)
                 {
                     RightScrollTrack.Visibility = Visibility.Collapsed;
