@@ -51,12 +51,45 @@ namespace XboxVmHost
         private static string CrashLogPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "crashlogger.txt"); } }
         private static string QemuDebugPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "qemu-debug.txt"); } }
         private DateTime _lastMemSample = DateTime.MinValue;
+        // Build #49 switches: engine (normal / PGO), CPU pinning, shader cache.
+        private static string EngineFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo"); } }
+        private static string PinFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on"); } }
+        private static string ShaderOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache.off"); } }
+        private static string ShaderCacheDir { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache"); } }
+        private static bool PgoAvailable { get { try { return File.Exists(Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "qemu_pgo.dll")); } catch { return false; } } }
+        private static bool EnginePgo { get { try { return PgoAvailable && File.Exists(EngineFlagPath); } catch { return false; } } }
+        private static bool PinOn { get { try { return File.Exists(PinFlagPath); } catch { return false; } } }
+        private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
+        private DateTime _vmStartedAt;
+        private long _peakMemMb;
+        private DateTime _lastPeakSample = DateTime.MinValue;
+
+        [DllImport("qemu.dll", EntryPoint = "qemu_router_engine")]
+        private static extern IntPtr qemu_router_engine();
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_build_info")]
+        private static extern IntPtr qemu_dll_build_info();
+
+        private static string EngineText()
+        {
+            string r = null, b = null;
+            try { r = Marshal.PtrToStringAnsi(qemu_router_engine()); } catch { }
+            try { b = Marshal.PtrToStringAnsi(qemu_dll_build_info()); } catch { }
+            if (r == null && b == null) return "normal (older engine without a name)";
+            return (r ?? "single engine") + (b != null ? " [" + b + "]" : "");
+        }
+
+        private static string SwitchText()
+        {
+            return "engine " + (EnginePgo ? "PGO" : "normal") + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off");
+        }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
 
         public MainPage()
         {
             this.InitializeComponent();
+            // The engine is picked once, on the first call into qemu.dll, so it is set before anything else.
+            try { SetEnvVar("UWP_ENGINE", EnginePgo ? "pgo" : "normal"); } catch { }
             // The log box follows the newest line: whenever the text grows (after layout), jump to the bottom.
             LogText.SizeChanged += (s, e) =>
             {
@@ -473,7 +506,7 @@ namespace XboxVmHost
 
         // ---- status panel ----
         // Virtual RAM, chosen with the RAM button and remembered in ram.cfg. 640 is the safe default.
-        private static readonly int[] RamChoices = { 640, 1024, 2048, 3072, 4096 };
+        private static readonly int[] RamChoices = { 640, 1024, 2048, 3072, 3584, 3840, 4096 };
         private static string RamCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "ram.cfg"); } }
         private static int VmRamMb
         {
@@ -719,6 +752,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); } catch { }
             RefreshStatus();
         }
 
@@ -934,6 +968,10 @@ namespace XboxVmHost
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
+                EngineButton.Content = !PgoAvailable ? "Engine: normal (this build has no PGO engine)" : (EnginePgo ? "Engine: PGO (press for normal)" : "Engine: normal (press for PGO)");
+                EngineButton.IsEnabled = PgoAvailable;
+                PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
+                ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
                 SharedButton.Content = SharedOn ? "Shared folder: ON (press to turn off)" : "Shared folder: off (press to turn on)";
@@ -1047,6 +1085,54 @@ namespace XboxVmHost
             }
             catch (Exception ex) { SLog("Could not change the PC access setting: " + ex.Message); }
             RefreshStatus();
+        }
+
+        private void EngineButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (File.Exists(EngineFlagPath)) File.Delete(EngineFlagPath); else File.WriteAllText(EngineFlagPath, "pgo");
+                SetEnvVar("UWP_ENGINE", EnginePgo ? "pgo" : "normal");
+                SettingsMsg.Text = "Engine set to " + (EnginePgo ? "PGO" : "normal") + ". It is used the next time Linux starts. If Linux or the Memory test already ran since the app opened, close the app and open it again first.";
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change the engine: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void PinButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PinOn) { File.Delete(PinFlagPath); SettingsMsg.Text = "Pin CPUs to cores turned off: Windows places Linux's CPUs itself."; }
+                else { File.WriteAllText(PinFlagPath, "on"); SettingsMsg.Text = "Pin CPUs to cores on: each of Linux's CPUs is kept on its own Xbox core. The log shows which cores were used."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void ShaderCacheButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (ShaderCacheOn) { File.WriteAllText(ShaderOffFlagPath, "off"); SettingsMsg.Text = "Shader cache turned off: GPU programs are translated again every time."; }
+                else { File.Delete(ShaderOffFlagPath); SettingsMsg.Text = "Shader cache on: GPU programs translated once are saved and reused on the next starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void ClearShaderCacheButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                int n = 0; long bytes = 0;
+                if (Directory.Exists(ShaderCacheDir))
+                {
+                    foreach (var f in Directory.GetFiles(ShaderCacheDir)) { try { bytes += new FileInfo(f).Length; File.Delete(f); n++; } catch { } }
+                }
+                SettingsMsg.Text = "Shader cache cleared: " + n + " saved GPU programs removed (" + (bytes / 1048576) + " MB).";
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not clear the shader cache: " + ex.Message; }
         }
 
         private void CaptureButton_Click(object sender, RoutedEventArgs e)
@@ -1520,6 +1606,18 @@ namespace XboxVmHost
                 else qemu_dll_set_panel(IntPtr.Zero);
             }
             catch (Exception ex) { Log("GPU direct not available: " + ex.Message); }
+            try
+            {
+                SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
+                if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
+                else SetEnvVar("UWP_SHADER_CACHE", null);
+                int saved = 0;
+                try { if (Directory.Exists(ShaderCacheDir)) saved = Directory.GetFiles(ShaderCacheDir, "*.bin").Length; } catch { }
+                Log("Switches: " + SwitchText() + (ShaderCacheOn ? " (" + saved + " GPU programs saved so far)" : ""));
+                Log("Engine: " + EngineText());
+            }
+            catch (Exception ex) { Log("Could not apply the switches: " + ex.Message); }
+            _vmStartedAt = DateTime.Now; _peakMemMb = 0;
             try { SetEnvVar("UWP_ANGLE_SUFFIX", VmScreen.Contains("new ANGLE") ? "_new" : null); } catch (Exception ex) { Log("Could not choose the ANGLE files: " + ex.Message); }
 
             if (_frameBuf == null) _frameBuf = new byte[2560 * 1600 * 4];   // must match MAX_W x MAX_H in native/uwp_display.c
@@ -1807,6 +1905,12 @@ namespace XboxVmHost
             if (_vmDone) Log("The virtual PC stopped, code " + _vmResult + ". The app is still open.");
             else Log("The virtual PC did not stop within 15 s. Close the app and open it again.");
             if (!_gotFrame) Log("Note: no picture was ever received from the virtual screen.");
+            try
+            {
+                var ran = DateTime.Now - _vmStartedAt;
+                Log("Run summary: " + SwitchText() + "; " + SpeedText + "; RAM " + VmRamMb + " MB; ran " + (int)ran.TotalMinutes + " min " + ran.Seconds + " s; peak app memory " + _peakMemMb + " MB of " + AppLimitMb() + " MB");
+            }
+            catch { }
             Log("--- QEMU messages ---");
             try { Log(ReadSharedText(QemuOutPath)); } catch (Exception ex) { Log("(none: " + ex.Message + ")"); }
             Log("--- end ---");
@@ -1861,6 +1965,11 @@ namespace XboxVmHost
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
             if (_tablet) FlushAbs();
+            if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
+            {
+                _lastPeakSample = DateTime.UtcNow;
+                try { long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576); if (m > _peakMemMb) _peakMemMb = m; } catch { }
+            }
             if (CaptureOn && (DateTime.UtcNow - _lastMemSample).TotalSeconds >= 5)
             {
                 _lastMemSample = DateTime.UtcNow;

@@ -146,3 +146,82 @@ __declspec(dllexport) int qemu_dll_crashlog_install(const unsigned short *path)
     cl_write("[crash logger] on\r\n");
     return 1;
 }
+
+/* ---- CPU pinning (Settings > Pin CPUs to cores) -----------------------------------------------------------
+   With UWP_PIN_CPUS=1 each emulated CPU thread is kept on its own core (one logical CPU per physical core first),
+   using CPU Sets, the API games use on Xbox. The list Windows reports is printed once, for the log. */
+__declspec(dllimport) int __stdcall GetSystemCpuSetInformation(void *, unsigned long, unsigned long *, void *, unsigned long);
+__declspec(dllimport) int __stdcall SetThreadSelectedCpuSets(void *, const unsigned long *, unsigned long);
+__declspec(dllimport) void *__stdcall GetCurrentThread(void);
+__declspec(dllimport) void *__stdcall GetCurrentProcess(void);
+#include <stdlib.h>
+
+static volatile int pin_state;          /* 0 = not read, 1 = reading, 2 = ready */
+static unsigned long pin_ids[64];
+static int pin_count;
+
+static void pin_read_sets(void)
+{
+    static unsigned char buf[16384];
+    unsigned long len = 0, ids_core[64], ids_rest[64];
+    unsigned char seen[256] = {0};
+    int nc = 0, nr = 0;
+    char line[1600];
+    int pos = 0;
+    if (!GetSystemCpuSetInformation(buf, sizeof buf, &len, GetCurrentProcess(), 0)) {
+        fprintf(stderr, "uwp_pin: Windows did not give the CPU list (error %lu)\n", GetLastError());
+        return;
+    }
+    pos += snprintf(line + pos, sizeof line - pos, "uwp_pin: CPU sets (id/core/flags):");
+    for (unsigned long off = 0; off + 20 <= len; ) {
+        unsigned long size = *(unsigned long *)(buf + off), type = *(unsigned long *)(buf + off + 4);
+        if (size < 20) break;
+        if (type == 0) {
+            unsigned long id = *(unsigned long *)(buf + off + 8);
+            unsigned char core = buf[off + 15], flags = buf[off + 19];
+            if (pos < (int)sizeof line - 24) pos += snprintf(line + pos, sizeof line - pos, " %lu/%u/%u", id, core, flags);
+            int parked = flags & 1, taken = (flags & 2) && !(flags & 4);
+            if (!parked && !taken) {
+                if (!seen[core] && nc < 64) { seen[core] = 1; ids_core[nc++] = id; }
+                else if (nr < 64) ids_rest[nr++] = id;
+            }
+        }
+        off += size;
+    }
+    fprintf(stderr, "%s\n", line);
+    for (int i = 0; i < nc && pin_count < 64; i++) pin_ids[pin_count++] = ids_core[i];
+    for (int i = 0; i < nr && pin_count < 64; i++) pin_ids[pin_count++] = ids_rest[i];
+}
+
+/* Reads a setting the app put in the environment (SetEnvironmentVariable; the C runtime's getenv may not see it). */
+__declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableW(const unsigned short *, unsigned short *, unsigned long);
+int uwp_env(const char *name, char *out, int cap)
+{
+    unsigned short wname[64], wval[600];
+    int i;
+    for (i = 0; name[i] && i < 63; i++) wname[i] = (unsigned char)name[i];
+    wname[i] = 0;
+    unsigned long n = GetEnvironmentVariableW(wname, wval, 600);
+    if (n == 0 || n >= 600 || cap <= 0) { if (cap > 0) out[0] = 0; return 0; }
+    for (i = 0; i < (int)n && i < cap - 1; i++) out[i] = wval[i] < 128 ? (char)wval[i] : '_';
+    out[i] = 0;
+    return i;
+}
+
+void uwp_pin_vcpu(int index)
+{
+    char e[8];
+    if (!uwp_env("UWP_PIN_CPUS", e, sizeof e) || e[0] != '1') return;
+    if (__sync_bool_compare_and_swap(&pin_state, 0, 1)) { pin_read_sets(); __sync_synchronize(); pin_state = 2; }
+    while (pin_state != 2) { }
+    if (pin_count <= 0) { fprintf(stderr, "uwp_pin: no CPU sets to pin to, vCPU %d left to Windows\n", index); return; }
+    unsigned long id = pin_ids[index % pin_count];
+    int ok = SetThreadSelectedCpuSets(GetCurrentThread(), &id, 1);
+    fprintf(stderr, "uwp_pin: vCPU %d -> CPU set %lu: %s\n", index, id, ok ? "pinned" : "refused");
+}
+
+/* Which engine this DLL is (normal or PGO), for the log. */
+#ifndef UWP_FLAVOR
+#define UWP_FLAVOR "normal"
+#endif
+__declspec(dllexport) const char *qemu_dll_build_info(void) { return "QEMU engine: " UWP_FLAVOR; }
