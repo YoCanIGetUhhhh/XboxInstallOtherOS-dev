@@ -204,7 +204,7 @@ jobs:
           echo "HMP option: '$HMP_OPT'"
           XC="-O3 -march=znver2 -mtune=znver2"; XL=""
           # PGO engine, first pass: an instrumented build that records which code runs during the training run.
-          if [ "${{ matrix.flavor }}" = "pgo" ]; then XC="$XC -fprofile-generate -fprofile-update=atomic"; XL="-fprofile-generate"; fi
+          if [ "${{ matrix.flavor }}" = "pgo" ]; then XC="$XC -fprofile-generate -fprofile-update=atomic -Wno-coverage-mismatch -Wno-missing-profile"; XL="-fprofile-generate"; fi
           echo "compiler flags: $XC   linker flags: $XL"
           ../configure $HMP_OPT --cc="ccache gcc" --static --target-list=x86_64-softmmu --without-default-features --enable-tcg --enable-slirp --enable-opengl --enable-virglrenderer --enable-vvfat --enable-lto --disable-werror --extra-cflags="$XC" ${XL:+--extra-ldflags="$XL"} 2>&1 | tee configure.log
 
@@ -274,8 +274,10 @@ jobs:
         run: |
           set -o pipefail
           cd qemu-src/build
-          USE="-fprofile-use -fprofile-partial-training -fprofile-correction -Wno-missing-profile"
-          sed -i "s/-fprofile-generate -fprofile-update=atomic/$USE/g; s/-fprofile-generate/$USE/g" build.ninja
+          # Swap each training flag for one profile-use flag, one word for one word (some commands keep flags in quotes):
+          #   -fprofile-generate -> -fprofile-use, -fprofile-update=atomic -> -fprofile-partial-training (code the
+          #   training never ran keeps normal optimisation), -Wno-coverage-mismatch -> -fprofile-correction
+          sed -i "s/-fprofile-generate/-fprofile-use/g; s/-fprofile-update=atomic/-fprofile-partial-training/g; s/-Wno-coverage-mismatch/-fprofile-correction/g" build.ninja
           echo "instrumentation flags left in build.ninja: $(grep -c 'fprofile-generate' build.ninja)"
           echo "profile-use flags in build.ninja: $(grep -c 'fprofile-use' build.ninja)"
           if grep -q 'fprofile-generate' build.ninja; then echo "::error::build.ninja still has instrumentation flags"; exit 1; fi
