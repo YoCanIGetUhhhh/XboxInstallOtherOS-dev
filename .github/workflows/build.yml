@@ -253,8 +253,11 @@ jobs:
         timeout-minutes: 60
         run: |
           set -e
-          BIOS=$(cygpath -m qemu-src/pc-bios)
-          DLL=$(cygpath -m qemu-src/build/qemu.dll)
+          # absolute Windows-style paths: the runner and QEMU are Windows programs, and the commands below run from pgo-tools
+          BIOS=$(cygpath -m "$PWD/qemu-src/pc-bios")
+          DLL=$(cygpath -m "$PWD/qemu-src/build/qemu.dll")
+          ls -l "$(cygpath -u "$DLL")"
+          objdump -p qemu-src/build/qemu.dll | grep "DLL Name" | sort -u
           cd pgo-tools
           for round in 1 2; do
             rm -f train-serial.txt
