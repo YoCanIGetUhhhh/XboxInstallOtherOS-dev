@@ -45,6 +45,12 @@ namespace XboxVmHost
         // Sound: an Intel HD Audio card in Linux, played on the Xbox through XAudio2 (QEMU driver "xaudio2").
         private static string SoundFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "sound.on"); } }
         private static bool SoundOn { get { try { return File.Exists(SoundFlagPath); } catch { return false; } } }
+        // Capture everything: crash logger inside qemu.dll + QEMU debug messages + memory readings, all written to disk as they happen.
+        private static string CaptureFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "capture.on"); } }
+        private static bool CaptureOn { get { try { return File.Exists(CaptureFlagPath); } catch { return false; } } }
+        private static string CrashLogPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "crashlogger.txt"); } }
+        private static string QemuDebugPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "qemu-debug.txt"); } }
+        private DateTime _lastMemSample = DateTime.MinValue;
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
 
@@ -67,6 +73,8 @@ namespace XboxVmHost
                     sb.Append("It was starting: ").Append(File.ReadAllText(FlagPath)).Append("\n");
                     try { if (File.Exists(LogPath)) sb.Append("--- app steps ---\n").Append(ReadLogTail(LogPath)); } catch { }
                     try { if (File.Exists(QemuOutPath)) sb.Append("--- QEMU messages (last thing it said before the crash) ---\n").Append(ReadSharedText(QemuOutPath)); } catch { }
+                    try { if (File.Exists(CrashLogPath)) sb.Append("--- crash logger ---\n").Append(ReadSharedText(CrashLogPath)).Append("\n"); } catch { }
+                    try { if (File.Exists(QemuDebugPath)) sb.Append("--- QEMU debug messages (end) ---\n").Append(ReadLogTail(QemuDebugPath)).Append("\n"); } catch { }
                     File.WriteAllText(CrashPath, sb.ToString());
                     File.Delete(FlagPath);
                 }
@@ -628,6 +636,16 @@ namespace XboxVmHost
             try { CpuModelButton.Focus(FocusState.Keyboard); } catch { }
         }
 
+        // Escape, or B on the controller, also goes back from the Settings page.
+        private void SettingsGrid_KeyDown(object sender, Windows.UI.Xaml.Input.KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape || e.Key == Windows.System.VirtualKey.GamepadB)
+            {
+                e.Handled = true;
+                SpeedBackButton_Click(sender, e);
+            }
+        }
+
         private void SpeedBackButton_Click(object sender, RoutedEventArgs e)
         {
             SettingsGrid.Visibility = Visibility.Collapsed;
@@ -889,6 +907,7 @@ namespace XboxVmHost
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
+                CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
                 SharedButton.Content = SharedOn ? "Shared folder: ON (press to turn off)" : "Shared folder: off (press to turn on)";
                 BootDiskButton.IsEnabled = haveDisk && !_qemuUsed;
@@ -955,7 +974,10 @@ namespace XboxVmHost
                 if (string.IsNullOrWhiteSpace(text)) { Log("Nothing to export yet - the log is empty."); return; }
                 Directory.CreateDirectory(ExportFolderPath);
                 string name = "log-" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") + ".txt";
-                File.WriteAllText(Path.Combine(ExportFolderPath, name), text.TrimEnd('\r', '\n') + "\r\n");
+                var ex2 = new StringBuilder(text.TrimEnd('\r', '\n') + "\r\n");
+                try { if (File.Exists(CrashLogPath)) ex2.Append("\r\n--- crash logger ---\r\n").Append(ReadSharedText(CrashLogPath)); } catch { }
+                try { if (File.Exists(QemuDebugPath)) ex2.Append("\r\n--- QEMU debug messages (end) ---\r\n").Append(ReadLogTail(QemuDebugPath)); } catch { }
+                File.WriteAllText(Path.Combine(ExportFolderPath, name), ex2.ToString());
                 Log("Log saved to: LocalState\\log-exports\\" + name);
             }
             catch (Exception ex) { Log("Could not export the log: " + ex.GetType().Name + ": " + ex.Message); }
@@ -967,6 +989,8 @@ namespace XboxVmHost
             try { File.Delete(LogPath); } catch { }
             try { File.Delete(CrashPath); } catch { }
             try { File.Delete(QemuOutPath); } catch { }
+            try { File.Delete(CrashLogPath); } catch { }
+            try { File.Delete(QemuDebugPath); } catch { }
         }
 
         private static bool MouseOn { get { return true; } }   // always on: the Xbox arrow is the only pointing device UWP apps get
@@ -995,6 +1019,17 @@ namespace XboxVmHost
                 }
             }
             catch (Exception ex) { SLog("Could not change the PC access setting: " + ex.Message); }
+            RefreshStatus();
+        }
+
+        private void CaptureButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (CaptureOn) { File.Delete(CaptureFlagPath); SettingsMsg.Text = "Capture everything turned off."; }
+                else { File.WriteAllText(CaptureFlagPath, "on"); SettingsMsg.Text = "Capture everything on: the next time Linux starts, a crash logger, QEMU's own debug messages and memory readings are saved. This makes Linux a little slower - turn it off for speed tests."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
         }
 
@@ -1056,6 +1091,9 @@ namespace XboxVmHost
         private static extern void MemTestTouch(IntPtr view, ulong fromMb, ulong toMb);
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_close")]
         private static extern void MemTestClose(IntPtr view);
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_crashlog_install", CharSet = CharSet.Unicode)]
+        private static extern int qemu_dll_crashlog_install(string path);
+
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_memtest_error")]
         private static extern uint MemTestError();
 
@@ -1325,6 +1363,21 @@ namespace XboxVmHost
                 list.AddRange(new string[] { "-device", "VGA,edid=on,xres=" + wh[0] + ",yres=" + wh[1] });
             }
             list.AddRange(extra);
+            if (CaptureOn)
+            {
+                // QEMU's own debug messages go to a file; only the quiet, useful categories (wrong things the guest did, unsupported features).
+                try { File.Delete(QemuDebugPath); } catch { }
+                list.AddRange(new string[] { "-D", QemuDebugPath, "-d", "guest_errors,unimp" });
+                try { File.Delete(CrashLogPath); } catch { }
+                try { Log("Capture everything: crash logger " + (qemu_dll_crashlog_install(CrashLogPath) == 1 ? "on" : "could not start") + "; QEMU debug file LocalState\\qemu-debug.txt"); } catch (Exception ex) { Log("Capture everything: crash logger not available: " + ex.Message); }
+                try
+                {
+                    var v = Windows.ApplicationModel.Package.Current.Id.Version;
+                    Log("Capture: app " + v.Major + "." + v.Minor + "." + v.Build + "." + v.Revision + "; settings: " + SpeedText + "; RAM " + VmRamMb + " MB; network " + (NetOn ? "on" : "off") + ", sound " + (SoundOn ? "on" : "off") + ", shared " + (SharedOn ? "on" : "off") + ", PC access " + (PcOn ? "on" : "off"));
+                    Log("Capture: memory " + (Windows.System.MemoryManager.AppMemoryUsage / 1048576) + " MB used of " + (Windows.System.MemoryManager.AppMemoryUsageLimit / 1048576) + " MB");
+                }
+                catch { }
+            }
             string[] args = list.ToArray();
             string[] savedArgs = (string[])args.Clone();
             for (int i = 0; i < savedArgs.Length; i++) if (savedArgs[i] == biosDir) savedArgs[i] = "{BIOS}";
@@ -1715,6 +1768,11 @@ namespace XboxVmHost
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
             if (_tablet) FlushAbs();
+            if (CaptureOn && (DateTime.UtcNow - _lastMemSample).TotalSeconds >= 5)
+            {
+                _lastMemSample = DateTime.UtcNow;
+                try { File.AppendAllText(LogPath, "mem " + DateTime.Now.ToString("HH:mm:ss") + ": " + (Windows.System.MemoryManager.AppMemoryUsage / 1048576) + " MB of " + (Windows.System.MemoryManager.AppMemoryUsageLimit / 1048576) + " MB\n"); } catch { }
+            }
             if (_debugOn)
             {
                 try { VmDebug.Text = "mouse  raw:" + _dbgMouse + "  window:" + _dbgPtr + "  page:" + _dbgXaml + "  type:" + _dbgType + "  keys:" + _dbgKeysSent; } catch { }

@@ -82,3 +82,67 @@ __declspec(dllexport) void qemu_dll_memtest_close(void *base)
     mt_map = NULL;
     mt_file = (void *)-1;
 }
+
+/* ---- Crash logger (Settings > Capture everything) ---------------------------------------------------------
+   Writes a line to a text file the moment something fatal happens inside the app (bad memory access, illegal
+   instruction, stack overflow, abort), before Windows closes it. Looks at the problem only; it never changes
+   what happens next (the handler returns "keep looking"). Calls used: AddVectoredExceptionHandler, CreateFile2,
+   WriteFile, GetCurrentThreadId, GetTickCount64 - all allowed in an Xbox app. */
+#include <signal.h>
+#include <string.h>
+extern char __ImageBase;
+__declspec(dllimport) void *__stdcall AddVectoredExceptionHandler(unsigned long, long (__stdcall *)(void *));
+__declspec(dllimport) int __stdcall WriteFile(void *, const void *, unsigned long, unsigned long *, void *);
+__declspec(dllimport) unsigned long __stdcall GetCurrentThreadId(void);
+__declspec(dllimport) unsigned long long __stdcall GetTickCount64(void);
+
+static void *cl_file = (void *)-1;
+static int cl_count = 0;
+
+static void cl_write(const char *s)
+{
+    unsigned long n = 0;
+    if (cl_file != (void *)-1) WriteFile(cl_file, s, (unsigned long)strlen(s), &n, NULL);
+}
+
+static long __stdcall cl_handler(void *info)
+{
+    struct rec { unsigned long code, flags; struct rec *next; void *addr; unsigned long nparams; unsigned long long p[15]; };
+    struct rec *r = *(struct rec **)info;
+    char buf[400];
+    unsigned long c = r->code;
+    if (c != 0xC0000005UL && c != 0xC000001DUL && c != 0xC0000094UL && c != 0xC00000FDUL && c != 0xC0000374UL &&
+        c != 0xC0000096UL && c != 0xC000008CUL && c != 0x80000003UL && c != 0xC0000025UL && c != 0xC0000420UL)
+        return 0;   /* ordinary exceptions many programs use on purpose: ignore */
+    if (cl_count++ >= 40) return 0;
+    snprintf(buf, sizeof buf, "[crash logger] +%llu ms  thread %lu  exception 0x%08lX at %p (qemu.dll+0x%llX)",
+             GetTickCount64(), GetCurrentThreadId(), c, r->addr,
+             (unsigned long long)((char *)r->addr - &__ImageBase));
+    cl_write(buf);
+    if (c == 0xC0000005UL && r->nparams >= 2)
+        snprintf(buf, sizeof buf, "  %s address 0x%llX", r->p[0] == 0 ? "read of" : (r->p[0] == 1 ? "write to" : "execute at"), r->p[1]);
+    else buf[0] = 0;
+    cl_write(buf);
+    cl_write("\r\n");
+    return 0;   /* EXCEPTION_CONTINUE_SEARCH */
+}
+
+static void cl_abort(int sig)
+{
+    char buf[120];
+    snprintf(buf, sizeof buf, "[crash logger] +%llu ms  thread %lu  signal %d (abort or illegal operation in the C runtime)\r\n",
+             GetTickCount64(), GetCurrentThreadId(), sig);
+    cl_write(buf);
+}
+
+/* Returns 1 when the logger is on. Safe to call more than once. */
+__declspec(dllexport) int qemu_dll_crashlog_install(const unsigned short *path)
+{
+    if (cl_file != (void *)-1) return 1;
+    cl_file = CreateFile2(path, 0x00100004 /* SYNCHRONIZE + append data */, 3 /* share read+write */, 4 /* OPEN_ALWAYS */, NULL);
+    if (cl_file == (void *)-1) return 0;
+    AddVectoredExceptionHandler(1, cl_handler);
+    signal(SIGABRT, cl_abort);
+    cl_write("[crash logger] on\r\n");
+    return 1;
+}

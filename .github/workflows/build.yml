@@ -16,9 +16,9 @@ on:
         type: string
         default: ""
       qemu_ref:
-        description: "QEMU version to build (only when the QEMU box is ticked). Default v11.2.0; v10.2.4 is the safe older fallback."
+        description: "QEMU version to build (only when the QEMU box is ticked). Default v10.0.0 (the version known to work on the Xbox). v11.2.0 crashes at start on the Xbox (run #44)."
         type: string
-        default: "v11.2.0"
+        default: "v10.0.0"
       make_release:
         description: "Also publish the finished package as a public Release (a download page anyone can use without a GitHub account)."
         type: boolean
@@ -101,7 +101,7 @@ jobs:
 
       - name: Get the QEMU source
         env:
-          QEMU_REF: ${{ inputs.qemu_ref || 'v11.2.0' }}
+          QEMU_REF: ${{ inputs.qemu_ref || 'v10.0.0' }}
         run: |
           echo "Building QEMU $QEMU_REF"
           git clone --depth 1 --branch "$QEMU_REF" https://github.com/qemu/qemu.git qemu-src
