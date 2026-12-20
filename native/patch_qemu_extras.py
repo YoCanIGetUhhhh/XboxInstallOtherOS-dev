@@ -116,3 +116,44 @@ patch("qemu-src/accel/tcg/tcg-accel-ops-mttcg.c",
 patch("qemu-src/accel/tcg/tcg-accel-ops-mttcg.c",
       "    rcu_register_thread();\n    force_rcu.notifier.notify = mttcg_force_rcu;",
       "    rcu_register_thread();\n    uwp_pin_vcpu(cpu->cpu_index);\n    force_rcu.notifier.notify = mttcg_force_rcu;", "pinning call in the vCPU thread")
+
+# 3. util/oslib-win32.c uses mingw's __try1/__except1, an inline-asm block with a fixed label (.l_endw). The PGO
+#    rebuild may copy that block (tail duplication), which defines the label twice and fails the build. Move it
+#    into its own small function that the optimiser is told not to copy or inline.
+patch("qemu-src/util/oslib-win32.c",
+      '''    __try1(win32_close_exception_handler) {
+        /*
+         * close() returns EBADF since we PROTECT_FROM_CLOSE the underlying
+         * handle, but the FD is actually freed
+         */
+        if (close(fd) < 0 && errno != EBADF) {
+            return -1;
+        }
+    }
+    __except1 {
+    }
+''',
+      '''    if (uwp_protected_close(fd) < 0) {
+        return -1;
+    }
+''', "protected close moved out (PGO-safe)")
+patch("qemu-src/util/oslib-win32.c",
+      "\nint qemu_close_socket_osfhandle(int fd)\n",
+      '''
+static int __attribute__((noinline, noclone, optimize("no-tracer", "no-unroll-loops", "no-peel-loops", "no-reorder-blocks-and-partition")))
+uwp_protected_close(int fd)
+{
+    int r = 0;
+    __try1(win32_close_exception_handler) {
+        /* close() returns EBADF since we PROTECT_FROM_CLOSE the underlying handle, but the FD is actually freed */
+        if (close(fd) < 0 && errno != EBADF) {
+            r = -1;
+        }
+    }
+    __except1 {
+    }
+    return r;
+}
+
+int qemu_close_socket_osfhandle(int fd)
+''', "protected close helper")
