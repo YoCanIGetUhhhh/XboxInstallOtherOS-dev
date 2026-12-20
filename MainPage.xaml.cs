@@ -1144,59 +1144,112 @@ namespace XboxVmHost
             var _ = Dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => { try { SettingsMsg.Text = text; } catch { } });
         }
 
+        // Memory test, step 2 of the investigation: Windows refused one big mapping (1 GB+) but allowed 512 MB, and those
+        // 512 MB did not show up in "app memory used". Now: stack several 512 MB file mappings (one file each), write to all
+        // of them, then ALSO fill normal memory towards the limit. If the app holds more than the limit in total and keeps
+        // running, file-backed memory really does not count. Every step is written to the log file first, so a crash still
+        // leaves the answer behind.
+        [DllImport("api-ms-win-core-memory-l1-1-3.dll", EntryPoint = "CreateFileMappingFromApp", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr MtCreateMapping(Microsoft.Win32.SafeHandles.SafeFileHandle file, IntPtr attributes, uint protect, ulong maxSize, string name);
+        [DllImport("api-ms-win-core-memory-l1-1-3.dll", EntryPoint = "MapViewOfFileFromApp", SetLastError = true)]
+        private static extern IntPtr MtMapView(IntPtr mapping, uint access, ulong offset, UIntPtr size);
+        [DllImport("api-ms-win-core-memory-l1-1-0.dll", EntryPoint = "UnmapViewOfFile")]
+        private static extern bool MtUnmap(IntPtr view);
+        [DllImport("api-ms-win-core-handle-l1-1-0.dll", EntryPoint = "CloseHandle")]
+        private static extern bool MtCloseHandle(IntPtr handle);
+
+        private static long UsedMb() { try { return (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL)); } catch { return -1; } }
+
+        private void MemTestStep(string text)
+        {
+            try { File.AppendAllText(LogPath, text + "\n"); } catch { }
+            MemTestProgress(text);
+        }
+
         private string RunMemTest()
         {
             const long MB = 1024L * 1024L;
-            string path = Path.Combine(ApplicationData.Current.LocalFolder.Path, "memtest.bin");
+            const long Chunk = 512;
+            string dir = ApplicationData.Current.LocalFolder.Path;
             long limitMb = AppLimitMb();
-            long freeBytes = FreeBytes();
-            long sizeMb = Math.Min(4096, (freeBytes < 0 ? 0 : freeBytes / MB) - 512);
             if (limitMb <= 0) return "Memory test: the app memory limit could not be read, so the test was not run.";
-            if (sizeMb < 1024) return "Memory test needs about 1.5 GB of free storage for the app, and only " + FreeText() + " is free. Free some space and try again.";
-            IntPtr view = IntPtr.Zero;
+            long freeMb = Math.Max(0, FreeBytes() / MB);
+            long maxFileMb = Math.Min(4096, ((freeMb - 768) / Chunk) * Chunk);
+            if (maxFileMb < Chunk) return "Memory test needs about 1.3 GB of free storage for the app, and only " + FreeText() + " is free. Free some space and try again.";
+
+            var streams = new List<FileStream>();
+            var maps = new List<IntPtr>();
+            var views = new List<IntPtr>();
+            var normal = new List<IntPtr>();
+            var paths = new List<string>();
+            long beforeMb = UsedMb(), fileMb = 0, normalMb = 0;
+            string fileStop = "", normalStop = "";
             try
             {
-                try { File.Delete(path); } catch { }
-                CreateRawDisk(path, sizeMb * MB);
-                long beforeMb = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
-                var refused = new List<string>();
-                foreach (long tryMb in new long[] { 4096, 2048, 1024, 512, 256 })
+                MemTestStep("=== MEMORY TEST 2 (" + DateTime.Now.ToString("HH:mm:ss") + "): limit " + limitMb + " MB, app memory " + beforeMb + " MB, storage free " + freeMb + " MB ===");
+                // Phase 1: stack 512 MB file mappings.
+                for (int n = 0; fileMb < maxFileMb; n++)
                 {
-                    if (tryMb > sizeMb) continue;
-                    MemTestProgress("Memory test: mapping " + tryMb + " MB of file-backed memory...");
-                    view = MemTestMap(path, (ulong)(tryMb * MB));
-                    if (view != IntPtr.Zero) { sizeMb = tryMb; break; }
-                    refused.Add(tryMb + " MB (error " + MemTestError() + ")");
+                    string path = Path.Combine(dir, "memtest" + n + ".bin");
+                    try { File.Delete(path); } catch { }
+                    CreateRawDisk(path, Chunk * MB);
+                    paths.Add(path);
+                    var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
+                    streams.Add(fs);
+                    IntPtr map = MtCreateMapping(fs.SafeFileHandle, IntPtr.Zero, 0x04 /* PAGE_READWRITE */, (ulong)(Chunk * MB), null);
+                    if (map == IntPtr.Zero) { fileStop = "file piece " + (n + 1) + " refused (making the mapping, error " + Marshal.GetLastWin32Error() + ")"; break; }
+                    maps.Add(map);
+                    IntPtr view = MtMapView(map, 0x02 /* FILE_MAP_WRITE */, 0, (UIntPtr)(ulong)(Chunk * MB));
+                    if (view == IntPtr.Zero) { fileStop = "file piece " + (n + 1) + " refused (mapping it in, error " + Marshal.GetLastWin32Error() + ")"; break; }
+                    views.Add(view);
+                    MemTestTouch(view, 0, (ulong)Chunk);
+                    fileMb += Chunk;
+                    MemTestStep("Memory test: file memory " + fileMb + " MB mapped and written, app memory " + UsedMb() + " MB of " + limitMb + " MB");
                 }
-                string refusedText = refused.Count > 0 ? " Refused first: " + string.Join(", ", refused) + "." : "";
-                if (view == IntPtr.Zero) return "Memory test: Windows refused every size." + refusedText + " App memory used " + beforeMb + " MB of " + limitMb + " MB.";
-                long startMb = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
-                long mapJump = startMb - beforeMb;
-                long done = 0, used = startMb;
-                string stopped = "";
-                while (done < sizeMb)
+                long afterFileMb = UsedMb();
+
+                // Phase 2: with the file memory still held, fill normal memory towards the limit (stops 300 MB short).
+                const long NormalChunk = 256;
+                while (true)
                 {
-                    long next = Math.Min(sizeMb, done + 128);
-                    MemTestTouch(view, (ulong)done, (ulong)next);
-                    done = next;
-                    used = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
-                    MemTestProgress("Memory test: " + done + " of " + sizeMb + " MB touched, app memory used " + used + " MB (limit " + limitMb + " MB)...");
-                    if (used >= limitMb - 400) { stopped = " Stopped early to stay under the limit."; break; }
+                    long used = UsedMb();
+                    if (used + NormalChunk > limitMb - 300) { normalStop = "stopped 300 MB short of the limit, as planned"; break; }
+                    IntPtr p;
+                    try { p = Marshal.AllocHGlobal((IntPtr)(NormalChunk * MB)); }
+                    catch (Exception ex) { normalStop = "Windows refused more normal memory (" + ex.GetType().Name + ")"; break; }
+                    normal.Add(p);
+                    MemTestTouch(p, 0, (ulong)NormalChunk);
+                    normalMb += NormalChunk;
+                    MemTestStep("Memory test: + normal memory " + normalMb + " MB, app memory " + UsedMb() + " MB of " + limitMb + " MB");
                 }
-                long grew = used - startMb;
-                if (mapJump > sizeMb / 2)
-                    return "Memory test: mapped " + sizeMb + " MB; app memory jumped from " + beforeMb + " MB to " + startMb + " MB just by mapping it (limit " + limitMb + " MB)."
-                        + refusedText + " File-backed memory is charged in full as soon as it is mapped, so it does not give more room.";
-                string verdict = grew < done / 4
-                    ? "File-backed memory barely counts against the limit, so more virtual RAM may be possible."
-                    : "File-backed memory counts about like normal memory, so it does not give more room.";
-                return "Memory test: mapped " + sizeMb + " MB (app memory " + beforeMb + " MB before, " + startMb + " MB after mapping), touched " + done + " MB; app memory used went to " + used
-                    + " MB (limit " + limitMb + " MB, grew " + grew + " MB while touching)." + refusedText + stopped + " " + verdict;
+                long endMb = UsedMb();
+                long held = beforeMb + fileMb + normalMb;
+                string verdict;
+                if (fileMb >= 1024 && held > limitMb)
+                    verdict = "RESULT: the app held " + held + " MB in total (" + fileMb + " MB file memory + " + normalMb + " MB normal + " + beforeMb + " MB app), MORE than the " + limitMb
+                        + " MB limit, and kept running. File-backed memory does not count, so Linux could get more RAM this way.";
+                else if (fileMb < 1024)
+                    verdict = "RESULT: only " + fileMb + " MB of file memory could be mapped, so stacking does not give useful extra room.";
+                else
+                    verdict = "RESULT: file memory seems to count after all: the app held " + held + " MB in total before reaching the limit.";
+                string res = "Memory test 2: file memory " + fileMb + " MB (app memory " + beforeMb + " -> " + afterFileMb + " MB)" + (fileStop != "" ? ", " + fileStop : "")
+                    + "; then normal memory " + normalMb + " MB (app memory -> " + endMb + " MB of " + limitMb + " MB), " + normalStop + ". " + verdict;
+                MemTestStep(res);
+                return res;
+            }
+            catch (Exception ex)
+            {
+                string res = "Memory test 2 stopped: " + ex.GetType().Name + " - " + ex.Message + " (file memory " + fileMb + " MB, normal " + normalMb + " MB, app memory " + UsedMb() + " MB)";
+                MemTestStep(res);
+                return res;
             }
             finally
             {
-                try { if (view != IntPtr.Zero) MemTestClose(view); } catch { }
-                try { File.Delete(path); } catch { }
+                foreach (var p in normal) { try { Marshal.FreeHGlobal(p); } catch { } }
+                foreach (var v in views) { try { MtUnmap(v); } catch { } }
+                foreach (var m in maps) { try { MtCloseHandle(m); } catch { } }
+                foreach (var f in streams) { try { f.Dispose(); } catch { } }
+                foreach (var path in paths) { try { File.Delete(path); } catch { } }
             }
         }
 

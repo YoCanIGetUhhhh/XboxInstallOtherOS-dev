@@ -188,7 +188,7 @@
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <ScrollViewer x:Name="SettingsRightScroll" Grid.Row="0" Margin="0,0,16,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
+                <ScrollViewer x:Name="SettingsRightScroll" Grid.Row="0" Margin="0,0,12,0" VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"
                               ViewChanged="SettingsRightScroll_ViewChanged" SizeChanged="SettingsRightScroll_SizeChanged">
                 <StackPanel SizeChanged="SettingsRightScroll_SizeChanged">
                     <Button x:Name="RamButton" Content="Virtual RAM" Style="{StaticResource MainButton}"
@@ -204,7 +204,7 @@
                     <TextBlock Text="Shared folder: put files in LocalState\shared with the Device Portal (up to 1950 MB); Linux sees them read-only (drive label SHARED). PC access: SSH / FileZilla to this Xbox, port 2222, needs Network ON."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="MemTestButton" Content="Memory test" Style="{StaticResource MainButton}" Click="MemTestButton_Click"/>
-                    <TextBlock Text="Memory test: finds out whether memory backed by a file on the Xbox counts against the app memory limit. It tries 4 GB, then smaller sizes if Windows refuses, uses the app's free storage for about a minute and removes it afterwards. Run it with Linux stopped."
+                    <TextBlock Text="Memory test: finds out whether memory backed by a file on the Xbox counts against the app memory limit. It stacks 512 MB pieces of file memory (up to 4 GB of the app's free storage), then fills normal memory up to 300 MB short of the limit, and removes everything afterwards. Takes a few minutes. Run it with Linux stopped."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="CaptureButton" Content="Capture everything" Style="{StaticResource MainButton}" Click="CaptureButton_Click"/>
                     <TextBlock Text="Capture everything: for finding problems. Saves a crash logger, QEMU's debug messages and memory readings while Linux runs, and Export log adds them to the log file. Makes Linux a little slower, so turn it off for speed tests."
@@ -223,10 +223,10 @@
                             Margin="0,6,0,4" Click="SpeedResetButton_Click"/>
                 </StackPanel>
                 </ScrollViewer>
-                <Border x:Name="RightScrollTrack" Grid.Row="0" Width="10" HorizontalAlignment="Right" Background="#40000000" CornerRadius="5">
-                    <Border x:Name="RightScrollThumb" VerticalAlignment="Top" Height="40" Background="#E02E7D5B" CornerRadius="5"/>
+                <Border x:Name="RightScrollTrack" Grid.Row="0" Width="6" HorizontalAlignment="Right" Background="#1F000000" CornerRadius="3">
+                    <Border x:Name="RightScrollThumb" VerticalAlignment="Top" Height="40" Background="#8A8A8A" CornerRadius="3"/>
                 </Border>
-                <Border x:Name="MoreBelowBox" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,4"
+                <Border x:Name="MoreBelowBox" Grid.Row="0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,16,4"
                         Background="#CC000000" CornerRadius="4" Padding="8,2" IsHitTestVisible="False">
                     <TextBlock Text="More settings below - scroll down" FontSize="12" Foreground="White"/>
                 </Border>
@@ -236,7 +236,7 @@
                         <ColumnDefinition Width="12"/>
                         <ColumnDefinition Width="200"/>
                     </Grid.ColumnDefinitions>
-                    <ScrollViewer Grid.Column="0" MaxHeight="64" VerticalScrollBarVisibility="Auto" IsTabStop="False">
+                    <ScrollViewer Grid.Column="0" MaxHeight="140" VerticalScrollBarVisibility="Auto" IsTabStop="False">
                         <TextBlock x:Name="SettingsMsg" FontSize="13" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,0"/>
                     </ScrollViewer>
                     <Button Grid.Column="2" x:Name="SpeedBackButton" Content="Back" Style="{StaticResource CreateButton}"
