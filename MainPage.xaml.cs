@@ -634,6 +634,7 @@ namespace XboxVmHost
             SettingsGrid.Visibility = Visibility.Visible;
             RefreshStatus();
             try { CpuModelButton.Focus(FocusState.Keyboard); } catch { }
+            var _u = Dispatcher.RunAsync(CoreDispatcherPriority.Low, UpdateRightScroll);
         }
 
         // Escape, or B on the controller, also goes back from the Settings page.
@@ -644,6 +645,32 @@ namespace XboxVmHost
                 e.Handled = true;
                 SpeedBackButton_Click(sender, e);
             }
+        }
+
+        // Always-visible scroll bar for the right-hand settings column (the built-in one hides itself on Xbox).
+        private void SettingsRightScroll_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e) { UpdateRightScroll(); }
+        private void SettingsRightScroll_SizeChanged(object sender, SizeChangedEventArgs e) { UpdateRightScroll(); }
+
+        private void UpdateRightScroll()
+        {
+            try
+            {
+                var sv = SettingsRightScroll;
+                double ext = sv.ExtentHeight, vp = sv.ViewportHeight, track = RightScrollTrack.ActualHeight;
+                if (ext <= vp + 1 || track <= 0)
+                {
+                    RightScrollTrack.Visibility = Visibility.Collapsed;
+                    MoreBelowBox.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                RightScrollTrack.Visibility = Visibility.Visible;
+                double th = Math.Max(30, track * vp / ext);
+                double top = (track - th) * sv.VerticalOffset / (ext - vp);
+                RightScrollThumb.Height = th;
+                RightScrollThumb.Margin = new Thickness(0, Math.Max(0, Math.Min(track - th, top)), 0, 0);
+                MoreBelowBox.Visibility = sv.VerticalOffset < ext - vp - 4 ? Visibility.Visible : Visibility.Collapsed;
+            }
+            catch { }
         }
 
         private void SpeedBackButton_Click(object sender, RoutedEventArgs e)
@@ -1131,10 +1158,20 @@ namespace XboxVmHost
             {
                 try { File.Delete(path); } catch { }
                 CreateRawDisk(path, sizeMb * MB);
-                MemTestProgress("Memory test: mapping " + sizeMb + " MB of file-backed memory...");
-                view = MemTestMap(path, (ulong)(sizeMb * MB));
-                if (view == IntPtr.Zero) return "Memory test: Windows refused to map the file (error " + MemTestError() + ").";
+                long beforeMb = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
+                var refused = new List<string>();
+                foreach (long tryMb in new long[] { 4096, 2048, 1024, 512, 256 })
+                {
+                    if (tryMb > sizeMb) continue;
+                    MemTestProgress("Memory test: mapping " + tryMb + " MB of file-backed memory...");
+                    view = MemTestMap(path, (ulong)(tryMb * MB));
+                    if (view != IntPtr.Zero) { sizeMb = tryMb; break; }
+                    refused.Add(tryMb + " MB (error " + MemTestError() + ")");
+                }
+                string refusedText = refused.Count > 0 ? " Refused first: " + string.Join(", ", refused) + "." : "";
+                if (view == IntPtr.Zero) return "Memory test: Windows refused every size." + refusedText + " App memory used " + beforeMb + " MB of " + limitMb + " MB.";
                 long startMb = (long)(MemoryManager.AppMemoryUsage / (1024UL * 1024UL));
+                long mapJump = startMb - beforeMb;
                 long done = 0, used = startMb;
                 string stopped = "";
                 while (done < sizeMb)
@@ -1147,11 +1184,14 @@ namespace XboxVmHost
                     if (used >= limitMb - 400) { stopped = " Stopped early to stay under the limit."; break; }
                 }
                 long grew = used - startMb;
+                if (mapJump > sizeMb / 2)
+                    return "Memory test: mapped " + sizeMb + " MB; app memory jumped from " + beforeMb + " MB to " + startMb + " MB just by mapping it (limit " + limitMb + " MB)."
+                        + refusedText + " File-backed memory is charged in full as soon as it is mapped, so it does not give more room.";
                 string verdict = grew < done / 4
                     ? "File-backed memory barely counts against the limit, so more virtual RAM may be possible."
                     : "File-backed memory counts about like normal memory, so it does not give more room.";
-                return "Memory test: touched " + done + " MB of file-backed memory; app memory used went from " + startMb + " MB to " + used
-                    + " MB (limit " + limitMb + " MB, grew " + grew + " MB)." + stopped + " " + verdict;
+                return "Memory test: mapped " + sizeMb + " MB (app memory " + beforeMb + " MB before, " + startMb + " MB after mapping), touched " + done + " MB; app memory used went to " + used
+                    + " MB (limit " + limitMb + " MB, grew " + grew + " MB while touching)." + refusedText + stopped + " " + verdict;
             }
             finally
             {
