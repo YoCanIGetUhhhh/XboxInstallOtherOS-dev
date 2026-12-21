@@ -86,6 +86,11 @@ namespace XboxVmHost
         private static string ShaderOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache.off"); } }
         private static string ShaderCacheDir { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache"); } }
         private static bool PinOn { get { try { return !File.Exists(PinFlagPath); } catch { return true; } } }
+        // Fast guest clock: with the HPET timer present, Linux keeps the TSC as its clock, so reading the time is a quick
+        // in-program call. Without it Linux falls back to the acpi_pm timer and every time reading becomes a slow emulated
+        // port access (measured 8-130x slower per call under QEMU TCG).
+        private static string HpetOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "hpet.off"); } }
+        private static bool HpetOn { get { try { return !File.Exists(HpetOffFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
         private DateTime _vmStartedAt;
         private long _peakMemMb;
@@ -107,7 +112,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -779,7 +784,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1000,6 +1005,7 @@ namespace XboxVmHost
                 EngineButton.Content = nEng <= 1 ? "Engine: this build has one engine" : "Engine: " + EngineLabel + " (press to change)";
                 EngineButton.IsEnabled = nEng > 1;
                 PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
+                HpetButton.Content = HpetOn ? "Fast guest clock (HPET): ON (press to turn off)" : "Fast guest clock (HPET): off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1139,6 +1145,17 @@ namespace XboxVmHost
             {
                 if (PinOn) { File.WriteAllText(PinFlagPath, "off"); SettingsMsg.Text = "Pin CPUs to cores turned off: Windows places Linux's CPUs itself."; }
                 else { File.Delete(PinFlagPath); SettingsMsg.Text = "Pin CPUs to cores on: each of Linux's CPUs is kept on its own Xbox core. The log shows which cores were used."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void HpetButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (HpetOn) { File.WriteAllText(HpetOffFlagPath, "off"); SettingsMsg.Text = "Fast guest clock turned off (old behaviour, HPET off). Used the next time Linux starts."; }
+                else { File.Delete(HpetOffFlagPath); SettingsMsg.Text = "Fast guest clock on (HPET on): Linux can keep the fast TSC clock. Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1555,7 +1572,7 @@ namespace XboxVmHost
             list.AddRange(new string[] {
                 "qemu-system-x86_64",
                 "-L", biosDir,
-                "-M", "pc,usb=off,hpet=off",
+                "-M", HpetOn ? "pc,usb=off" : "pc,usb=off,hpet=off",
                 "-accel", "tcg,thread=" + (VmCpus > 1 ? "multi" : "single") + ",tb-size=" + VmTbMb,
                 "-cpu", VmCpuModel,
                 "-smp", VmCpus.ToString(),
