@@ -128,8 +128,7 @@ static struct audio_pcm_ops xa_pcm_ops = {
 };
 
 static struct audio_driver xa_audio_driver = {
-    .name           = "xaudio2",
-    .descr          = "XAudio2 sound output (Xbox app)",
+    .name           = "xaudio2",   /* (no .descr: QEMU 10.2 removed it, and 10.0 never reads it) */
     .init           = xa_audio_init,
     .fini           = xa_audio_fini,
     .pcm_ops        = &xa_pcm_ops,

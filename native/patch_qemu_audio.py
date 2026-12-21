@@ -28,5 +28,14 @@ edit("audio/audio_template.h", "    case AUDIODEV_DRIVER_NONE:\n        return d
      "    case AUDIODEV_DRIVER_NONE:\n        return dev->u.none.TYPE;\n"
      "    case AUDIODEV_DRIVER_XAUDIO2:\n        return dev->u.xaudio2.TYPE;\n", "template")
 edit("audio/audio.c", "        CASE(NONE, none, );\n", "        CASE(NONE, none, );\n        CASE(XAUDIO2, xaudio2, );\n", "pdos")
+# QEMU 11 has two more driver lists in audio.c (audio_get_pdo_out / audio_get_pdo_in). A driver missing from
+# them makes QEMU stop at start-up (abort() in audio_validate_opts): that was the QEMU 11.2 crash on the Xbox.
+a = open(root + "audio/audio.c", encoding="utf-8").read()
+for d in ("out", "in"):
+    old = "    case AUDIODEV_DRIVER_NONE:\n        return dev->u.none.%s;\n" % d
+    if old in a:
+        edit("audio/audio.c", old, old + "    case AUDIODEV_DRIVER_XAUDIO2:\n        return dev->u.xaudio2.%s;\n" % d,
+             "pdo_" + d)
+        print("QEMU 11 driver list audio_get_pdo_%s: xaudio2 added" % d)
 edit("audio/meson.build", "  'noaudio.c',\n", "  'noaudio.c',\n  'xaudio2audio.c',\n", "meson")
 print("QEMU audio driver xaudio2 added")

@@ -16,7 +16,7 @@ on:
         type: string
         default: ""
       qemu_ref:
-        description: "QEMU version to build (only when the QEMU box is ticked). Default v10.0.0 (the version known to work on the Xbox). v11.2.0 crashes at start on the Xbox (run #44)."
+        description: "QEMU version to build (only when the QEMU box is ticked). Default v10.0.0 (the version known to work on the Xbox). v11.2.0 used to stop at start because of the sound driver (fixed in 1.2.85.0)."
         type: string
         default: "v10.0.0"
       pgo:
