@@ -112,7 +112,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -784,7 +784,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1006,6 +1006,7 @@ namespace XboxVmHost
                 EngineButton.IsEnabled = nEng > 1;
                 PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
                 HpetButton.Content = HpetOn ? "Fast guest clock (HPET): ON (press to turn off)" : "Fast guest clock (HPET): off (press to turn on)";
+                PadButton.Content = PadOn ? "Controller in Linux: ON (press to turn off)" : "Controller in Linux: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1145,6 +1146,17 @@ namespace XboxVmHost
             {
                 if (PinOn) { File.WriteAllText(PinFlagPath, "off"); SettingsMsg.Text = "Pin CPUs to cores turned off: Windows places Linux's CPUs itself."; }
                 else { File.Delete(PinFlagPath); SettingsMsg.Text = "Pin CPUs to cores on: each of Linux's CPUs is kept on its own Xbox core. The log shows which cores were used."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void PadButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (PadOn) { File.WriteAllText(PadOffFlagPath, "off"); SettingsMsg.Text = "Controller turned off inside Linux. Used the next time Linux starts."; }
+                else { File.Delete(PadOffFlagPath); SettingsMsg.Text = "Controller on inside Linux: stick = pointer, A/B = clicks, Y = on-screen keyboard. Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1688,6 +1700,7 @@ namespace XboxVmHost
             _vmDone = false;
             _vmResult = -999;
             _tablet = MouseOn;
+            PadResetState(); _padActive = PadOn;
             _havePos = false; _havePosX = false; _gotCore = false; _gotRawMouse = false;
             _debugOn = false; VmDebug.Visibility = _debugOn ? Visibility.Visible : Visibility.Collapsed;
 
@@ -2023,6 +2036,7 @@ namespace XboxVmHost
             if (!_vmActive) return;
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
+            if (_padActive) { try { PollPad(); } catch { } }
             if (_tablet) FlushAbs();
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
@@ -2120,7 +2134,9 @@ namespace XboxVmHost
                     return;
             }
             int vk = (int)e.VirtualKey;
-            if (vk >= 195 && vk <= 218) return;
+            // Controller buttons also arrive as "keys": the controller is read directly instead (Controller.cs),
+            // so these are kept away from the on-screen controls behind the virtual screen.
+            if (vk >= 195 && vk <= 218) { if (_padActive) e.Handled = true; return; }
             CoreWindow w = Window.Current.CoreWindow;
             // Emergency stop from a real keyboard: Ctrl + Alt + Shift + Q
             if (down && e.VirtualKey == VirtualKey.Q && KeyDownNow(w, VirtualKey.Control) &&
@@ -2273,6 +2289,7 @@ namespace XboxVmHost
         private bool _gotRawMouse, _havePos;
         private Windows.Foundation.Point _lastPos;
         private bool _tablet;
+        private bool _padActive;
         private int _dbgPtr, _dbgXaml;
         private bool _gotCore, _havePosX, _debugOn;
         private Windows.Foundation.Point _lastPosX;

@@ -546,6 +546,36 @@ jobs:
           name: qemudll-q1120
           path: qemudll-q1120
 
+      - name: Or reuse the PGO engine from an earlier run
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.with_qemu && inputs.reuse_run != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-pgo
+          path: qemudll-pgo
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+
+      - name: Or reuse the QEMU 10.2.4 engine from an earlier run
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.with_qemu && inputs.reuse_run != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1024
+          path: qemudll-q1024
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+
+      - name: Or reuse the QEMU 11.2.0 engine from an earlier run
+        if: ${{ github.event_name == 'workflow_dispatch' && !inputs.with_qemu && inputs.reuse_run != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1120
+          path: qemudll-q1120
+          run-id: ${{ inputs.reuse_run }}
+          github-token: ${{ github.token }}
+
       - name: Put the QEMU DLL files next to the app
         shell: pwsh
         run: |
