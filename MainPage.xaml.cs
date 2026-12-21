@@ -91,6 +91,14 @@ namespace XboxVmHost
         // port access (measured 8-130x slower per call under QEMU TCG).
         private static string HpetOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "hpet.off"); } }
         private static bool HpetOn { get { try { return !File.Exists(HpetOffFlagPath); } catch { return true; } } }
+        // CPU tuning for emulation: hide CPU features that make Linux and its programs pick paths QEMU emulates slowly.
+        //  erms/fsrm/fsrs/fzrm/fsrc: "fast REP MOVSB/STOSB" - Linux and glibc then copy and clear memory one byte per
+        //    emulated step; without them they use 8-32 byte moves (measured 3-20x faster copies, -15% on the benchmark).
+        //  la57: 5-level page tables - one more level on every page walk (measured ~15-20% slower page faults and fork).
+        //  pku: protection keys - QEMU empties its whole TLB on every WRPKRU (used by some browser JITs).
+        private const string CpuTuneSuffix = ",-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku";
+        private static string CpuTuneOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cputune.off"); } }
+        private static bool CpuTuneOn { get { try { return !File.Exists(CpuTuneOffFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
         private DateTime _vmStartedAt;
         private long _peakMemMb;
@@ -112,7 +120,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -784,7 +792,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1005,6 +1013,7 @@ namespace XboxVmHost
                 EngineButton.Content = nEng <= 1 ? "Engine: this build has one engine" : "Engine: " + EngineLabel + " (press to change)";
                 EngineButton.IsEnabled = nEng > 1;
                 PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
+                CpuTuneButton.Content = CpuTuneOn ? "CPU tuning for emulation: ON (press to turn off)" : "CPU tuning for emulation: off (press to turn on)";
                 HpetButton.Content = HpetOn ? "Fast guest clock (HPET): ON (press to turn off)" : "Fast guest clock (HPET): off (press to turn on)";
                 PadButton.Content = PadOn ? "Controller in Linux: ON (press to turn off)" : "Controller in Linux: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
@@ -1157,6 +1166,17 @@ namespace XboxVmHost
             {
                 if (PadOn) { File.WriteAllText(PadOffFlagPath, "off"); SettingsMsg.Text = "Controller turned off inside Linux. Used the next time Linux starts."; }
                 else { File.Delete(PadOffFlagPath); SettingsMsg.Text = "Controller on inside Linux: stick = pointer, A/B = clicks, Y = on-screen keyboard. Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void CpuTuneButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (CpuTuneOn) { File.WriteAllText(CpuTuneOffFlagPath, "off"); SettingsMsg.Text = "CPU tuning turned off: Linux sees every CPU feature again (old behaviour). Used the next time Linux starts."; }
+                else { File.Delete(CpuTuneOffFlagPath); SettingsMsg.Text = "CPU tuning on: features that QEMU emulates slowly are hidden from Linux. Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1586,7 +1606,7 @@ namespace XboxVmHost
                 "-L", biosDir,
                 "-M", HpetOn ? "pc,usb=off" : "pc,usb=off,hpet=off",
                 "-accel", "tcg,thread=" + (VmCpus > 1 ? "multi" : "single") + ",tb-size=" + VmTbMb,
-                "-cpu", VmCpuModel,
+                "-cpu", VmCpuModel + (CpuTuneOn ? CpuTuneSuffix : ""),
                 "-smp", VmCpus.ToString(),
                 "-m", memoryMb,
                 "-nodefaults",
