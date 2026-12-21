@@ -5,9 +5,12 @@ set -u
 R=$(cygpath -m "$(pwd)")   # Windows-style path (D:/...): QEMU and the runner are Windows programs
 OUT="$R/bench-results.txt"
 : > "$OUT"
-BIOS="$R/normal/pc-bios"
-run_one() {   # $1 = flavor, $2 = round
-    local dll="$R/$1/qemu.dll" ser="$R/serial-$1-$2.txt"
+ENGINES=""
+for e in normal pgo q1024 q1120; do [ -f "$R/$e/qemu.dll" ] && ENGINES="$ENGINES $e"; done
+echo "engines to compare:$ENGINES"
+run_one() {   # $1 = engine folder, $2 = round
+    local dll="$R/$1/qemu.dll" ser="$R/serial-$1-$2.txt" BIOS="$R/$1/pc-bios"
+    [ -d "$BIOS" ] || BIOS="$R/normal/pc-bios"
     rm -f "$ser"
     ( cd tools && ./pgo_runner.exe "$dll" "$R/out-$1-$2.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
         -accel tcg,thread=multi,tb-size=512 -cpu max -smp 4 -m 1024 -nodefaults -display none -monitor none \
@@ -16,26 +19,32 @@ run_one() {   # $1 = flavor, $2 = round
     tail -n 1 "$R/runner-$1-$2.txt"
 }
 for round in 1 2 3; do
-    run_one normal $round
-    run_one pgo $round
+    for e in $ENGINES; do run_one $e $round; done
 done
 python - "$OUT" <<'PYEOF' | tee -a "$GITHUB_STEP_SUMMARY" "$OUT.summary"
 import sys, collections, statistics
 d = collections.defaultdict(lambda: collections.defaultdict(list))
+order = []
 for line in open(sys.argv[1]):
     p = line.split()
     if len(p) == 4 and p[3].replace('.', '', 1).isdigit():
         d[p[2]][p[0]].append(float(p[3]))
+        if p[0] not in order: order.append(p[0])
+names = {"normal": "10.0 normal", "pgo": "10.0 PGO", "q1024": "10.2.4 PGO", "q1120": "11.2.0"}
 print("## Speed comparison on the build machine (seconds, lower is better; median of 3 runs)\n")
-print("| test | normal | PGO | PGO change |")
-print("|---|---|---|---|")
-tn = tp = 0
+print("| test | " + " | ".join(names.get(e, e) for e in order) + " |")
+print("|---" * (len(order) + 1) + "|")
+tot = collections.defaultdict(float)
 for t in d:
-    if "normal" in d[t] and "pgo" in d[t]:
-        n, g = statistics.median(d[t]["normal"]), statistics.median(d[t]["pgo"])
-        if t != "boot": tn += n; tp += g
-        print("| %s | %.2f | %.2f | %+.1f%% |" % (t, n, g, (g - n) / n * 100 if n else 0))
-if tn:
-    print("| **all tests** | **%.2f** | **%.2f** | **%+.1f%%** |" % (tn, tp, (tp - tn) / tn * 100))
+    row = []
+    for e in order:
+        if d[t][e]:
+            m = statistics.median(d[t][e]); row.append("%.2f" % m)
+            if t != "boot": tot[e] += m
+        else:
+            row.append("-")
+    print("| %s | %s |" % (t, " | ".join(row)))
+base = tot.get("normal") or 0
+print("| **all tests** | " + " | ".join("**%.2f**%s" % (tot[e], (" (%+.1f%%)" % ((tot[e] - base) / base * 100)) if base and e != "normal" else "") for e in order) + " |")
 PYEOF
 cat "$OUT.summary" >> "$OUT"

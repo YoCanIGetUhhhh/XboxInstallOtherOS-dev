@@ -213,7 +213,7 @@
                     <Button x:Name="PinButton" Content="Pin CPUs to cores" Style="{StaticResource MainButton}" Click="PinButton_Click"/>
                     <Button x:Name="ShaderCacheButton" Content="Shader cache" Style="{StaticResource MainButton}" Click="ShaderCacheButton_Click"/>
                     <Button x:Name="ClearShaderCacheButton" Content="Clear shader cache" Style="{StaticResource MenuButton}" Click="ClearShaderCacheButton_Click"/>
-                    <TextBlock Text="Recommended: Engine PGO (about 5% faster, measured), Pin CPUs ON, 3 CPUs, Virtual RAM 3584 MB. Reset to defaults sets all of these. Shader cache: GPU programs are translated once and saved for later starts."
+                    <TextBlock Text="Recommended: Engine QEMU 10.0 PGO (about 5% faster, measured), Pin CPUs ON, 3 CPUs, Virtual RAM 3584 MB. Reset to defaults sets all of these. The QEMU 10.2.4 and 11.2.0 engines are for testing. Shader cache: GPU programs are translated once and saved for later starts."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="SlotButton" Content="Disk" Style="{StaticResource MainButton}" Click="SlotButton_Click"/>
                     <Button x:Name="DiskSizeButton" Content="Disk size" Style="{StaticResource MainButton}" Click="DiskSizeButton_Click"/>

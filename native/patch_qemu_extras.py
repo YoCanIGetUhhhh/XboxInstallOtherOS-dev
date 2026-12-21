@@ -166,10 +166,22 @@ patch("qemu-src/hw/display/virtio-gpu-virgl.c",
       "    virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4);\n",
       "    { long long _gt = uwp_gt_now(); virgl_renderer_submit_cmd(buf, cs.hdr.ctx_id, cs.size / 4); uwp_gt_add(0, _gt); }\n",
       "GPU timing: command submit")
-patch("qemu-src/hw/display/virtio-gpu-virgl.c",
-      "    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}",
-      "    uwp_gt_fence_create((unsigned int)cmd->cmd_hdr.fence_id);\n    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}",
-      "GPU timing: fence start")
+def patch_any(path, variants, what):
+    """Like patch(), for code that differs between QEMU versions: uses the first variant found exactly once."""
+    s = open(path).read()
+    for old, new in variants:
+        if s.count(old) == 1:
+            open(path, "w").write(s.replace(old, new, 1))
+            print("patch_qemu_extras: %s OK" % what)
+            return
+    raise SystemExit("patch_qemu_extras: could not find %s in %s (no variant matched)" % (what, path))
+
+patch_any("qemu-src/hw/display/virtio-gpu-virgl.c", [
+      ("    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}",      # QEMU 10.x
+       "    uwp_gt_fence_create((unsigned int)cmd->cmd_hdr.fence_id);\n    virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, cmd->cmd_hdr.type);\n}"),
+      ("    ret = virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, 0);\n",                   # QEMU 11.x
+       "    uwp_gt_fence_create((unsigned int)cmd->cmd_hdr.fence_id);\n    ret = virgl_renderer_create_fence(cmd->cmd_hdr.fence_id, 0);\n"),
+  ], "GPU timing: fence start")
 patch("qemu-src/hw/display/virtio-gpu-virgl.c",
       "static void virgl_write_fence(void *opaque, uint32_t fence)\n{\n    VirtIOGPU *g = opaque;\n    struct virtio_gpu_ctrl_command *cmd, *tmp;\n",
       "static void virgl_write_fence(void *opaque, uint32_t fence)\n{\n    VirtIOGPU *g = opaque;\n    struct virtio_gpu_ctrl_command *cmd, *tmp;\n    uwp_gt_fence_done(fence);\n",

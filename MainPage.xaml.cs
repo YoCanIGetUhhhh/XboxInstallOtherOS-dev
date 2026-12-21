@@ -53,12 +53,38 @@ namespace XboxVmHost
         private DateTime _lastMemSample = DateTime.MinValue;
         // Build #49 switches: engine (normal / PGO), CPU pinning, shader cache.
         // PGO engine and CPU pinning are the defaults (measured faster); these files record a choice to turn them OFF.
-        private static string EngineFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.normal"); } }
+        // Engines in the package (file name without .dll, label, own firmware folder). The first one present is the default.
+        private static readonly string[][] EngineList = {
+            new[] { "qemu_pgo", "QEMU 10.0 PGO, recommended", "" },
+            new[] { "qemu_1024", "QEMU 10.2.4 PGO, test", "pc-bios-1024" },
+            new[] { "qemu_1120", "QEMU 11.2.0, test", "pc-bios-1120" },
+            new[] { "qemu_normal", "QEMU 10.0 normal", "" },
+        };
+        private static string EngineFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.cfg"); } }
+        private static string InstallDir { get { return Windows.ApplicationModel.Package.Current.InstalledLocation.Path; } }
+        private static List<string[]> AvailableEngines
+        {
+            get
+            {
+                var l = new List<string[]>();
+                try { foreach (var e in EngineList) if (File.Exists(Path.Combine(InstallDir, e[0] + ".dll"))) l.Add(e); } catch { }
+                return l;
+            }
+        }
+        private static string[] CurrentEngine
+        {
+            get
+            {
+                var av = AvailableEngines;
+                if (av.Count == 0) return null;
+                try { string c = File.ReadAllText(EngineFlagPath).Trim(); foreach (var e in av) if (e[0] == c) return e; } catch { }
+                return av[0];
+            }
+        }
+        private static string EngineLabel { get { var e = CurrentEngine; return e == null ? "single engine" : e[1]; } }
         private static string PinFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.off"); } }
         private static string ShaderOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache.off"); } }
         private static string ShaderCacheDir { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "shadercache"); } }
-        private static bool PgoAvailable { get { try { return File.Exists(Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "qemu_pgo.dll")); } catch { return false; } } }
-        private static bool EnginePgo { get { try { return PgoAvailable && !File.Exists(EngineFlagPath); } catch { return false; } } }
         private static bool PinOn { get { try { return !File.Exists(PinFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
         private DateTime _vmStartedAt;
@@ -81,7 +107,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + (EnginePgo ? "PGO" : "normal") + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -90,7 +116,7 @@ namespace XboxVmHost
         {
             this.InitializeComponent();
             // The engine is picked once, on the first call into qemu.dll, so it is set before anything else.
-            try { SetEnvVar("UWP_ENGINE", EnginePgo ? "pgo" : "normal"); } catch { }
+            try { var ce = CurrentEngine; SetEnvVar("UWP_ENGINE", ce != null ? ce[0] : "qemu_pgo"); } catch { }
             // The log box follows the newest line: whenever the text grows (after layout), jump to the bottom.
             LogText.SizeChanged += (s, e) =>
             {
@@ -970,8 +996,9 @@ namespace XboxVmHost
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
-                EngineButton.Content = !PgoAvailable ? "Engine: normal (this build has no PGO engine)" : (EnginePgo ? "Engine: PGO, recommended (press for normal)" : "Engine: normal (press for PGO)");
-                EngineButton.IsEnabled = PgoAvailable;
+                int nEng = AvailableEngines.Count;
+                EngineButton.Content = nEng <= 1 ? "Engine: this build has one engine" : "Engine: " + EngineLabel + " (press to change)";
+                EngineButton.IsEnabled = nEng > 1;
                 PinButton.Content = PinOn ? "Pin CPUs to cores: ON (press to turn off)" : "Pin CPUs to cores: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
@@ -1093,9 +1120,14 @@ namespace XboxVmHost
         {
             try
             {
-                if (File.Exists(EngineFlagPath)) File.Delete(EngineFlagPath); else File.WriteAllText(EngineFlagPath, "normal");
-                SetEnvVar("UWP_ENGINE", EnginePgo ? "pgo" : "normal");
-                SettingsMsg.Text = "Engine set to " + (EnginePgo ? "PGO" : "normal") + ". It is used the next time Linux starts. If Linux or the Memory test already ran since the app opened, close the app and open it again first.";
+                var av = AvailableEngines;
+                var cur = CurrentEngine;
+                int idx = 0;
+                for (int i = 0; i < av.Count; i++) if (cur != null && av[i][0] == cur[0]) idx = i;
+                var next = av[(idx + 1) % av.Count];
+                File.WriteAllText(EngineFlagPath, next[0]);
+                SetEnvVar("UWP_ENGINE", next[0]);
+                SettingsMsg.Text = "Engine set to " + next[1] + ". It is used the next time Linux starts. If Linux or the Memory test already ran since the app opened, close the app and open it again first.";
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change the engine: " + ex.Message; }
             RefreshStatus();
@@ -1510,6 +1542,13 @@ namespace XboxVmHost
             InitVm();
 
             string biosDir = Path.Combine(Windows.ApplicationModel.Package.Current.InstalledLocation.Path, "pc-bios");
+            try
+            {
+                // an engine from another QEMU version brings its own firmware folder
+                var eng = CurrentEngine;
+                if (eng != null && eng[2] != "" && Directory.Exists(Path.Combine(InstallDir, eng[2]))) biosDir = Path.Combine(InstallDir, eng[2]);
+            }
+            catch { }
             try { File.Delete(QemuOutPath); } catch { }
 
             var list = new List<string>();

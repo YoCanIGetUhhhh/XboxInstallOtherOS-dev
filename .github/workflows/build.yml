@@ -20,7 +20,7 @@ on:
         type: string
         default: "v10.0.0"
       pgo:
-        description: "Also build the PGO engine (profile-guided, tuned on a training run) and put both engines in the package, plus a speed comparison on the build machine. Adds about an hour."
+        description: "Also build the extra engines (QEMU 10.0 PGO, QEMU 10.2.4 PGO, QEMU 11.2.0) into the package, smoke-test each on the build machine and compare their speed. Adds about an hour."
         type: boolean
         default: true
       make_release:
@@ -35,8 +35,8 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      matrix:
-        flavor: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pgo) && '["normal","pgo"]' || '["normal"]') }}
+      # name = engine label, ref = QEMU version, flavor = normal or pgo (profile-guided). "normal" uses the qemu_ref input.
+      matrix: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pgo) && '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"},{"name":"pgo","ref":"v10.0.0","flavor":"pgo"},{"name":"q1024","ref":"v10.2.4","flavor":"pgo"},{"name":"q1120","ref":"v11.2.0","flavor":"normal"}]}' || '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"}]}') }}
     defaults:
       run:
         shell: msys2 {0}
@@ -61,14 +61,16 @@ jobs:
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-libslirp
             mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-gdb
 
       - name: Restore the compiled QEMU files from earlier builds
         if: ${{ matrix.flavor == 'normal' }}
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-qemu-${{ github.run_id }}
+          key: ccache-qemu-${{ matrix.name }}-${{ github.run_id }}
           restore-keys: |
+            ccache-qemu-${{ matrix.name }}-
             ccache-qemu-
 
       - name: Point the compile cache at that folder
@@ -112,7 +114,7 @@ jobs:
 
       - name: Get the QEMU source
         env:
-          QEMU_REF: ${{ inputs.qemu_ref || 'v10.0.0' }}
+          QEMU_REF: ${{ matrix.name == 'normal' && (inputs.qemu_ref || 'v10.0.0') || matrix.ref }}
         run: |
           echo "Building QEMU $QEMU_REF"
           git clone --depth 1 --branch "$QEMU_REF" https://github.com/qemu/qemu.git qemu-src
@@ -222,7 +224,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ccache-qemu-${{ github.run_id }}
+          key: ccache-qemu-${{ matrix.name }}-${{ github.run_id }}
 
       - name: Find the UWP-allowed function list (WindowsApp.lib)
         shell: pwsh
@@ -234,8 +236,7 @@ jobs:
       - name: Turn QEMU into a DLL
         run: FLAVOR="${{ matrix.flavor == 'pgo' && 'pgo-training' || 'normal' }}" EXTRA_LINK="${{ matrix.flavor == 'pgo' && '-fprofile-generate' || '' }}" bash native/link_dll.sh
 
-      - name: "PGO: get a small Linux for the training run"
-        if: ${{ matrix.flavor == 'pgo' }}
+      - name: Get a small test Linux (PGO training run and smoke test)
         run: |
           set -e
           mkdir -p pgo-tools
@@ -290,6 +291,21 @@ jobs:
           G=$(strings qemu-src/build/qemu.dll | grep -c '\.gcda' || true)
           echo "profile-recording traces left in qemu.dll: $G"
           if [ "$G" -gt 0 ]; then echo "::error::qemu.dll is still the instrumented training build"; exit 1; fi
+
+      - name: "Smoke test: boot the test Linux on this engine with the Xbox app's devices (debugger catches any crash)"
+        continue-on-error: true
+        timeout-minutes: 45
+        run: bash native/pgo/smoke.sh "${{ matrix.name }} (QEMU ${{ matrix.ref }}, ${{ matrix.flavor }})"
+
+      - name: Keep the smoke test result
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-${{ matrix.name }}
+          path: smoke-*.txt
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Check the DLL against the UWP-allowed list
         id: audit
@@ -412,13 +428,13 @@ jobs:
       - name: Save the DLL files
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.flavor == 'pgo' && 'qemudll-pgo' || 'qemudll' }}
+          name: ${{ matrix.name == 'normal' && 'qemudll' || format('qemudll-{0}', matrix.name) }}
           path: qemudll/
           retention-days: 14
           if-no-files-found: warn
 
       - name: "PGO: keep the training tools for the speed comparison"
-        if: ${{ always() && matrix.flavor == 'pgo' }}
+        if: ${{ always() && matrix.name == 'pgo' }}
         uses: actions/upload-artifact@v4
         with:
           name: pgo-tools
@@ -447,16 +463,29 @@ jobs:
           name: qemudll
           path: normal
       - name: Get the PGO engine
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: qemudll-pgo
           path: pgo
+      - name: Get the QEMU 10.2.4 engine
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1024
+          path: q1024
+      - name: Get the QEMU 11.2.0 engine
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1120
+          path: q1120
       - name: Get the test Linux
         uses: actions/download-artifact@v4
         with:
           name: pgo-tools
           path: tools
-      - name: "Speed comparison: normal vs PGO engine, same tests, alternating (3 rounds each)"
+      - name: "Speed comparison: every engine, same tests, alternating (3 rounds each)"
         run: bash native/pgo/bench.sh
       - name: Save the speed comparison
         if: always()
@@ -501,15 +530,38 @@ jobs:
           name: qemudll-pgo
           path: qemudll-pgo
 
+      - name: Get the QEMU 10.2.4 engine (when it was built)
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.with_qemu && inputs.pgo) }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1024
+          path: qemudll-q1024
+
+      - name: Get the QEMU 11.2.0 engine (when it was built)
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.with_qemu && inputs.pgo) }}
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: qemudll-q1120
+          path: qemudll-q1120
+
       - name: Put the QEMU DLL files next to the app
         shell: pwsh
         run: |
-          # Both engines present: qemu_normal.dll + qemu_pgo.dll, and the small router becomes qemu.dll (Settings picks one).
-          if ((Test-Path qemudll\qemu.dll) -and (Test-Path qemudll-pgo\qemu.dll) -and (Test-Path qemudll\router\qemu_router.dll)) {
+          # Several engines: each gets its own file name, the small router becomes qemu.dll (Settings picks the engine).
+          # Engines from another QEMU version also bring their own firmware folder (pc-bios-1024, pc-bios-1120).
+          $extra = @(@("qemudll-pgo", "qemu_pgo.dll", ""), @("qemudll-q1024", "qemu_1024.dll", "pc-bios-1024"), @("qemudll-q1120", "qemu_1120.dll", "pc-bios-1120"))
+          $have = @($extra | Where-Object { Test-Path "$($_[0])\qemu.dll" })
+          if ((Test-Path qemudll\qemu.dll) -and ($have.Count -gt 0) -and (Test-Path qemudll\router\qemu_router.dll)) {
             Move-Item qemudll\qemu.dll qemu_normal.dll -Force
-            Move-Item qemudll-pgo\qemu.dll qemu_pgo.dll -Force
+            foreach ($e in $have) {
+              Move-Item "$($e[0])\qemu.dll" $e[1] -Force
+              if ($e[2] -ne "" -and (Test-Path "$($e[0])\pc-bios")) { New-Item -ItemType Directory -Force $e[2] | Out-Null; Get-ChildItem "$($e[0])\pc-bios" | Move-Item -Destination $e[2] -Force }
+              Write-Host "Engine added: $($e[1])"
+            }
             Move-Item qemudll\router\qemu_router.dll qemu.dll -Force
-            Write-Host "Package carries both engines (normal + PGO) with the router as qemu.dll"
+            Write-Host "Package carries qemu_normal.dll plus $($have.Count) more engine(s), with the router as qemu.dll"
           } else {
             Write-Host "Only the normal engine goes into this package"
           }

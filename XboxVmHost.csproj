@@ -90,6 +90,7 @@
   <ItemGroup>
     <Content Include="*.dll" />
     <Content Include="pc-bios\*.bin" />
+    <Content Include="pc-bios-*\*.bin" />
   </ItemGroup>
   <ItemGroup>
     <ApplicationDefinition Include="App.xaml">
