@@ -14,6 +14,8 @@
   jc2       The second-level lookup of the next block needs no function call, and its table is four times as large.
   lazy      Flags and XMM/YMM registers stay in host registers across memory accesses; also fixes flags that were lost
             when the store of a SETcc instruction had a page fault.
+  ahead     Flags are not stored if the next block overwrites them before anything reads them.
+  fixes     Errors of QEMU 10.0 itself that a program in the guest can run into.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -21,7 +23,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

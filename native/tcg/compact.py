@@ -91,6 +91,13 @@ static void tcg_find_linked_goto_tb(TCGOp *op)
             return;
         }
         if (op->opc == INDEX_op_set_label && arg_label(op->args[0]) == l) {
+            TCGOp *prev = QTAILQ_PREV(op, link);
+
+            /* Not if the code before the label goes on there (LOOPNE). */
+            if (!(tcg_op_defs[prev->opc].flags & TCG_OPF_BB_EXIT) &&
+                prev->opc != INDEX_op_br) {
+                return;
+            }
             op = QTAILQ_NEXT(op, link);
             if (op && op->opc == INDEX_op_goto_tb) {
                 l->goto_tb = op->args[0] + 1;
