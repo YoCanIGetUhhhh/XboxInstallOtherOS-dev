@@ -1,0 +1,36 @@
+"""CPU speed work on QEMU 10.0's code generator (x86-64 guest on x86-64 host). Applies the steps below in order.
+
+  pcid      The guest may switch between programs without losing its translated addresses and block lookups (PCID).
+  jc        Finding the next translated block happens inside the generated code, with two levels of tables.
+  layout    The code that runs is packed tightly; headers, slow paths and exits live in a separate area.
+  compact   Shorter instructions for the CPU fields that are used most; conditional jumps go straight to the next block.
+  tune1     Cheaper second-level lookups; protecting a code page no longer searches whole tables.
+  thunks    Slow paths of memory accesses keep all registers.
+  simd      SSE/AVX/FMA instructions run directly on the host CPU.
+  flags     Leaves out compiler flags that only slow the helpers down.
+
+Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
+import builtins, os, runpy, sys
+
+here = os.path.dirname(os.path.abspath(__file__))
+root = sys.argv[1].rstrip("/\\")
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "simd", "group", "x87", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
+    sys.exit("these patches are only for QEMU 10.0")
+
+real_open = builtins.open
+def text_open(f, mode="r", *a, **k):
+    if "b" not in mode:                      # same bytes on Windows as on Linux
+        k.setdefault("encoding", "utf-8")
+        if "w" in mode:
+            k.setdefault("newline", "\n")
+    return real_open(f, mode, *a, **k)
+builtins.open = text_open
+
+for s in steps:
+    sys.argv = [s + ".py", root]
+    try:
+        runpy.run_path(os.path.join(here, s + ".py"), run_name="__main__")
+    except AssertionError as e:
+        sys.exit("PATCH FAILED in step %s: %s" % (s, e))
+    print("step %-8s applied" % s)
