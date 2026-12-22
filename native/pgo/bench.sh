@@ -13,7 +13,7 @@ run_one() {   # $1 = engine folder, $2 = round
     [ -d "$BIOS" ] || BIOS="$R/normal/pc-bios"
     # as the app's "CPU tuning" does
     local cpu=max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku
-    [ "$1" = turbo ] && cpu=max,-la57,-pku
+    [ "$1" = turbo ] && cpu=max,-la57,-pku,-3dnow,-3dnowext
     rm -f "$ser"
     ( cd tools && ./pgo_runner.exe "$dll" "$R/out-$1-$2.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
         -accel tcg,thread=multi,tb-size=512 -cpu $cpu -smp 4 -m 1536 -nodefaults -display none -monitor none \

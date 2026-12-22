@@ -9,6 +9,8 @@
   strings   REP MOVS and REP STOS copy or fill whole pages at once.
   simd      SSE/AVX/FMA instructions run directly on the host CPU.
   pin       RAX, RCX, RDX, RBX, RSP, RBP, RSI and RDI stay in host registers while generated code runs.
+  group     Memory accesses close to each other share one address check.
+  x87       x87 and MMX instructions (all games up to about 2005) run directly on the host CPU.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""

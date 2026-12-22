@@ -4,6 +4,9 @@ set -e
 cd "$(dirname "$0")"
 gcc -O2 -static -s -w -o cputest cputest.c
 ./cputest gen > /dev/null
-d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref $d/; mknod $d/dev/console c 5 1
+for b in 64 32; do      # without the instructions whose last digits depend on the CPU
+    gcc -O1 -m$b -msse2 -static -s -w -DNOTRANS -o x87test$b x87test.c; ./x87test$b hgen x87-$b.ref 20000 2026
+done
+d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref x87-64.ref x87-32.ref x87test64 x87test32 $d/; mknod $d/dev/console c 5 1
 (cd $d; find . | cpio -o -H newc --quiet) | gzip -9n > cputest.cpio.gz
 rm -rf $d cputest; ls -l cputest.cpio.gz

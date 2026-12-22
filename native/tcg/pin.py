@@ -468,6 +468,24 @@ static int pin_for_output(TCGContext *s, const TCGOp *op, int i)
     return -1;
 }
 
+/*
+ * Can output @ts of the current operation be in the pinned register @pin?
+ * If that is on the way to another global (see la_claim_pin), the old value
+ * of the global is not needed after the operation.
+ */
+static bool pin_take(TCGContext *s, int pin, TCGTemp *ts)
+{
+    TCGTemp *cur = s->reg_to_temp[pin];
+
+    if (cur && cur != ts) {
+        if (!cur->pinned || ts->pinned) {
+            return false;
+        }
+        temp_dead(s, cur);
+    }
+    return true;
+}
+
 static void tcg_reg_alloc_do_movi(TCGContext *s, TCGTemp *ots,
                                   tcg_target_ulong val, TCGLifeData arg_life,
                                   TCGRegSet preferred_regs)
@@ -540,7 +558,8 @@ static void tcg_reg_alloc_do_movi(TCGContext *s, TCGTemp *ots,
 """        if (ots->val_type == TEMP_VAL_REG) {
             oreg = ots->reg;
         } else if (pin_for_output(s, op, 0) >= 0 &&
-                   s->reg_to_temp[pin_for_output(s, op, 0)] == NULL) {
+                   pin_for_output(s, op, 0) != ireg &&
+                   pin_take(s, pin_for_output(s, op, 0), ots)) {
             oreg = pin_for_output(s, op, 0);
         } else {
             /* Make sure to not spill the input register during allocation. */
@@ -626,9 +645,7 @@ static void tcg_reg_alloc_do_movi(TCGContext *s, TCGTemp *ots,
                     if (pin >= 0) {
                         TCGTemp *ots = arg_temp(op->args[arg_ct->alias_index]);
 
-                        if (!tcg_regset_test_reg(i_required_regs, pin) ||
-                            (s->reg_to_temp[pin] != NULL &&
-                             s->reg_to_temp[pin] != ots)) {
+                        if (!tcg_regset_test_reg(i_required_regs, pin)) {
                             pin = -1;
                         }
                         for (int j = nb_oargs;
@@ -640,6 +657,9 @@ static void tcg_reg_alloc_do_movi(TCGContext *s, TCGTemp *ots,
                                  its->reg == pin)) {
                                 pin = -1;
                             }
+                        }
+                        if (pin >= 0 && !pin_take(s, pin, ots)) {
+                            pin = -1;
                         }
                     }
                 }
@@ -674,10 +694,9 @@ static void tcg_reg_alloc_do_movi(TCGContext *s, TCGTemp *ots,
                     reg = new_args[arg_ct->alias_index];
                 } else if (pin >= 0 &&
                            tcg_regset_test_reg(arg_ct->regs, pin) &&
-                           (s->reg_to_temp[pin] == NULL ||
-                            s->reg_to_temp[pin] == ts) &&
                            !(arg_ct->newreg &&
-                             tcg_regset_test_reg(i_pins, pin))) {
+                             tcg_regset_test_reg(i_pins, pin)) &&
+                           pin_take(s, pin, ts)) {
                     reg = pin;
                 } else if (arg_ct->newreg) {
                     reg = tcg_reg_alloc(s, arg_ct->regs,

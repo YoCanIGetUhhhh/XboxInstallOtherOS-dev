@@ -96,12 +96,13 @@ namespace XboxVmHost
         //  la57: 5-level page tables - one more level on every page walk (measured ~15-20% slower page faults and fork).
         //  pku: protection keys - QEMU empties its whole TLB on every WRPKRU (used by some browser JITs).
         // The Turbo engine copies and clears whole pages at once for REP MOVSB/STOSB, so there the first group stays visible.
+        //  3dnow: Turbo runs x87, MMX, SSE and AVX directly on the CPU, but today's CPUs no longer have 3DNow; old games then use SSE.
         private static string CpuTuneSuffix
         {
             get
             {
                 var e = CurrentEngine;
-                return (e != null && e[0] == "qemu_turbo" ? "" : ",-erms,-fsrm,-fsrs,-fzrm,-fsrc") + ",-la57,-pku";
+                return (e != null && e[0] == "qemu_turbo" ? ",-3dnow,-3dnowext" : ",-erms,-fsrm,-fsrs,-fzrm,-fsrc") + ",-la57,-pku";
             }
         }
         private static string CpuTuneOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cputune.off"); } }

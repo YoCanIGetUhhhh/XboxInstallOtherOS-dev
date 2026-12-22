@@ -13,7 +13,7 @@ dd if=/dev/zero of=smoke.img bs=1M count=64 2>/dev/null
 result=FAIL
 # as the app's "CPU tuning" does
 CPU=max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku
-case "$L" in turbo*) CPU=max,-la57,-pku;; esac
+case "$L" in turbo*) CPU=max,-la57,-pku,-3dnow,-3dnowext;; esac
 run() {   # $1 = variant, rest = sound arguments
     local v=$1; shift
     rm -f smoke-serial.txt smoke-out.txt gdb.txt
