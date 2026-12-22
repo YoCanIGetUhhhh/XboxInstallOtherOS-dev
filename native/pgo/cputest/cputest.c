@@ -148,14 +148,14 @@ static int simd_main(int c,char**v){
   FILE*f=fopen(gen?"simd.ref":"/simd.ref",gen?"wb":"rb"); if(!f){ printf("no ref\n"); return 2; }
   if(gen){ fwrite(&n2,4,1,f); fwrite(&seed,8,1,f);} else { if(fread(&n2,4,1,f)!=1||fread(&seed,8,1,f)!=1) return 2; }
   total=n1+n2; if(getenv("only")) only=atoi(getenv("only"));
-  s_code=mmap((void*)0x10000000,65536,7,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); s_mem=mmap((void*)0x20000000,s_MEMSZ+8192,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
+  s_code=mmap((void*)0x10000000,65536,7,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); { int fd=memfd_create("m",0); ftruncate(fd,s_MEMSZ+8192); s_mem=mmap((void*)0x20000000,s_MEMSZ+8192,3,MAP_SHARED|MAP_FIXED,fd,0); }
   struct sigaction sa={0}; sa.sa_handler=s_onsig; sa.sa_flags=SA_NODEFER; sigaction(SIGILL,&sa,0); sigaction(SIGSEGV,&sa,0); sigaction(SIGFPE,&sa,0); sigaction(SIGBUS,&sa,0); sigaction(SIGTRAP,&sa,0);
   int bad=0, sigs=0; static int badop[2048]; double t0=now();
   for(int k=0;k<total;k++){
     rs=seed+k*0x9E3779B97F4A7C15ull; if(!rs)rs=1; for(int i=0;i<4;i++) rnd();
     int idx[40],n=1; if(k<n1) idx[0]=k/30; else { n=2+rnd()%30; for(int i=0;i<n;i++) idx[i]=rnd()%s_NT; }
     s_St in,s; s_mkstate(&in); s_fill(s_mem,s_MEMSZ); if(only==k) memcpy(s_mem0,s_mem,s_MEMSZ);
-    s_build(n,idx,0); s=in; s_sig=0; int reps=(k%8)==0?2:1; (void)reps;
+    s_build(n,idx,0); s=in; s_sig=0; madvise(s_mem,s_MEMSZ+8192,MADV_DONTNEED); /* page faults inside of blocks */ int reps=(k%8)==0?2:1; (void)reps;
     if(!sigsetjmp(s_jb,1)) ((void(*)(s_St*))s_code)(&s); else sigs++;
     s_Rec r; memset(&r,0,sizeof r); r.s=s; r.s.fl&=0x8d5; r.s.mxcsr&=~0x3f; r.mh=s_hash(s_mem,s_MEMSZ); r.s_sig=s_sig;
     uint64_t h=s_hash(&r,sizeof r),q;
@@ -241,7 +241,7 @@ static int int_main(int c,char**v){
   int gen=c>1; int total=40000; uint64_t seed=99;
   FILE*f=fopen(gen?"int.ref":"/int.ref",gen?"wb":"rb"); if(!f){ printf("no ref\n"); return 2; }
   if(gen){ fwrite(&total,4,1,f); fwrite(&seed,8,1,f);} else { if(fread(&total,4,1,f)!=1||fread(&seed,8,1,f)!=1) return 2; }
-  i_code=mmap((void*)0x10000000,65536,7,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); i_mem=mmap((void*)0x20000000,i_MEMSZ+8192,3,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
+  i_code=mmap((void*)0x10000000,65536,7,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0); { int fd=memfd_create("m",0); ftruncate(fd,i_MEMSZ+8192); i_mem=mmap((void*)0x20000000,i_MEMSZ+8192,3,MAP_SHARED|MAP_FIXED,fd,0); }
   static uint8_t altst[65536]; stack_t ss={.ss_sp=altst,.ss_size=65536}; sigaltstack(&ss,0);
   struct sigaction sa={0}; sa.sa_handler=i_onsig; sa.sa_flags=SA_NODEFER|SA_ONSTACK; sigaction(SIGILL,&sa,0); sigaction(SIGSEGV,&sa,0); sigaction(SIGFPE,&sa,0); sigaction(SIGBUS,&sa,0); sigaction(SIGTRAP,&sa,0);
   int bad=0,sigs=0; double t0=now();
@@ -249,7 +249,7 @@ static int int_main(int c,char**v){
     rs=seed+k*0x9E3779B97F4A7C15ull; if(!rs)rs=1; for(int i=0;i<4;i++) rnd();
     i_St in; for(int i=0;i<16;i++){ in.g[i]=rnd(); if(rnd()&1) in.g[i]=(int64_t)in.g[i]>>(rnd()&63); if(rnd()%8==0) in.g[i]=0; } in.g[14]=(uint64_t)i_mem; in.fl=0x202|(rnd()&i_F_ALL); in.mh=0;
     for(int i=0;i<i_MEMSZ+4096;i+=8){ uint64_t x=rnd(); memcpy(i_mem+i,&x,8); }
-    i_build(1+rnd()%25); __builtin___clear_cache((char*)i_code,(char*)i_cp); i_St s=in; i_sig=0;
+    i_build(1+rnd()%25); __builtin___clear_cache((char*)i_code,(char*)i_cp); i_St s=in; i_sig=0; madvise(i_mem,i_MEMSZ+8192,MADV_DONTNEED);
     if(!sigsetjmp(i_jb,1)) ((void(*)(i_St*))i_code)(&s); else { sigs++; s=in; }
     s.fl&=i_F_ALL; s.mh=i_hash(i_mem,i_MEMSZ+4096)+i_sig; s.g[4]=s.g[15]=0;
     uint64_t h=i_hash(&s,sizeof s),q;

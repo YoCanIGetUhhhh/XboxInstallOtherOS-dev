@@ -11,6 +11,9 @@
   pin       RAX, RCX, RDX, RBX, RSP, RBP, RSI and RDI stay in host registers while generated code runs.
   group     Memory accesses close to each other share one address check.
   x87       x87 and MMX instructions (all games up to about 2005) run directly on the host CPU.
+  jc2       The second-level lookup of the next block needs no function call, and its table is four times as large.
+  lazy      Flags and XMM/YMM registers stay in host registers across memory accesses; also fixes flags that were lost
+            when the store of a SETcc instruction had a page fault.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -18,7 +21,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
