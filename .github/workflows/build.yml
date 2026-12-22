@@ -20,7 +20,7 @@ on:
         type: string
         default: "v10.0.0"
       pgo:
-        description: "Also build the extra engines (QEMU 10.0 PGO, QEMU 10.2.4 PGO, QEMU 11.2.0) into the package, smoke-test each on the build machine and compare their speed. Adds about an hour."
+        description: "Also build the extra engines (QEMU 10.0 fast, QEMU 10.0 PGO, QEMU 11.2.0) into the package, smoke-test each on the build machine and compare their speed. Adds about an hour."
         type: boolean
         default: true
       make_release:
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       # name = engine label, ref = QEMU version, flavor = normal or pgo (profile-guided). "normal" uses the qemu_ref input.
-      matrix: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pgo) && '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"},{"name":"pgo","ref":"v10.0.0","flavor":"pgo"},{"name":"q1024","ref":"v10.2.4","flavor":"pgo"},{"name":"q1120","ref":"v11.2.0","flavor":"normal"}]}' || '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"}]}') }}
+      matrix: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pgo) && '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"},{"name":"pgo","ref":"v10.0.0","flavor":"pgo"},{"name":"fast","ref":"v10.0.0","flavor":"pgo"},{"name":"q1120","ref":"v11.2.0","flavor":"normal"}]}' || '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"}]}') }}
     defaults:
       run:
         shell: msys2 {0}
@@ -190,7 +190,11 @@ jobs:
           grep -n "BytesPerSector = 512" qemu-src/block/file-win32.c
 
       - name: Engine extras (shader cache, CPU pinning)
-        run: python native/patch_qemu_extras.py
+        run: |
+          set -e
+          python native/patch_qemu_extras.py
+          # The "fast" engine: block lookup inside the generated code
+          if [ "${{ matrix.name }}" = "fast" ]; then python native/patch_qemu_tcg.py; fi
 
       - name: Configure QEMU
         run: |
@@ -245,7 +249,10 @@ jobs:
           BASE=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
           MINI=$(curl -fsSL --retry 3 "$BASE/latest-releases.yaml" | grep -o 'alpine-minirootfs-[0-9.]*-x86_64\.tar\.gz' | head -1 || true)
           if [ -n "$MINI" ]; then curl -fsSL --retry 3 -o rootfs.tar.gz "$BASE/$MINI"; else curl -fsSL --retry 3 -o rootfs.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-minirootfs-3.21.3-x86_64.tar.gz; fi
-          python ../native/pgo/make_initrd.py rootfs.tar.gz ../native/pgo/init.sh initrd.gz
+          # The "fast" engine also trains on JavaScript (Node.js); its test Linux is used for the speed comparison too.
+          EXTRA=""
+          if [ "${{ matrix.name }}" = "fast" ]; then python ../native/pgo/make_node_tar.py ../native/pgo/web.js extra.tar; EXTRA=extra.tar; fi
+          python ../native/pgo/make_initrd.py rootfs.tar.gz ../native/pgo/init.sh initrd.gz $EXTRA
           gcc -O2 -static -o pgo_runner.exe ../native/pgo/pgo_runner.c
           ls -l
 
@@ -260,9 +267,11 @@ jobs:
           ls -l "$(cygpath -u "$DLL")"
           objdump -p qemu-src/build/qemu.dll | grep "DLL Name" | sort -u
           cd pgo-tools
+          CPU=max
+          if [ "${{ matrix.name }}" = "fast" ]; then CPU=max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku; fi   # as the app's "CPU tuning" does
           for round in 1 2; do
             rm -f train-serial.txt
-            ./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu max -smp 4 -m 1024 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot
+            ./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot
             echo "--- round $round results:"; grep -a "BENCH" train-serial.txt || { echo "no results"; tail -c 3000 train-serial.txt; cat train-out-$round.txt; exit 1; }
           done
           cd ..
@@ -434,7 +443,7 @@ jobs:
           if-no-files-found: warn
 
       - name: "PGO: keep the training tools for the speed comparison"
-        if: ${{ always() && matrix.name == 'pgo' }}
+        if: ${{ always() && matrix.name == 'fast' }}
         uses: actions/upload-artifact@v4
         with:
           name: pgo-tools
@@ -468,12 +477,12 @@ jobs:
         with:
           name: qemudll-pgo
           path: pgo
-      - name: Get the QEMU 10.2.4 engine
+      - name: Get the fast engine
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: qemudll-q1024
-          path: q1024
+          name: qemudll-fast
+          path: fast
       - name: Get the QEMU 11.2.0 engine
         continue-on-error: true
         uses: actions/download-artifact@v4
@@ -530,13 +539,13 @@ jobs:
           name: qemudll-pgo
           path: qemudll-pgo
 
-      - name: Get the QEMU 10.2.4 engine (when it was built)
+      - name: Get the fast engine (when it was built)
         if: ${{ github.event_name != 'workflow_dispatch' || (inputs.with_qemu && inputs.pgo) }}
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: qemudll-q1024
-          path: qemudll-q1024
+          name: qemudll-fast
+          path: qemudll-fast
 
       - name: Get the QEMU 11.2.0 engine (when it was built)
         if: ${{ github.event_name != 'workflow_dispatch' || (inputs.with_qemu && inputs.pgo) }}
@@ -556,13 +565,13 @@ jobs:
           run-id: ${{ inputs.reuse_run }}
           github-token: ${{ github.token }}
 
-      - name: Or reuse the QEMU 10.2.4 engine from an earlier run
+      - name: Or reuse the fast engine from an earlier run
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.with_qemu && inputs.reuse_run != '' }}
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
-          name: qemudll-q1024
-          path: qemudll-q1024
+          name: qemudll-fast
+          path: qemudll-fast
           run-id: ${{ inputs.reuse_run }}
           github-token: ${{ github.token }}
 
@@ -580,8 +589,8 @@ jobs:
         shell: pwsh
         run: |
           # Several engines: each gets its own file name, the small router becomes qemu.dll (Settings picks the engine).
-          # Engines from another QEMU version also bring their own firmware folder (pc-bios-1024, pc-bios-1120).
-          $extra = @(@("qemudll-pgo", "qemu_pgo.dll", ""), @("qemudll-q1024", "qemu_1024.dll", "pc-bios-1024"), @("qemudll-q1120", "qemu_1120.dll", "pc-bios-1120"))
+          # Engines from another QEMU version also bring their own firmware folder (pc-bios-1120).
+          $extra = @(@("qemudll-pgo", "qemu_pgo.dll", ""), @("qemudll-fast", "qemu_fast.dll", ""), @("qemudll-q1120", "qemu_1120.dll", "pc-bios-1120"))
           $have = @($extra | Where-Object { Test-Path "$($_[0])\qemu.dll" })
           if ((Test-Path qemudll\qemu.dll) -and ($have.Count -gt 0) -and (Test-Path qemudll\router\qemu_router.dll)) {
             Move-Item qemudll\qemu.dll qemu_normal.dll -Force

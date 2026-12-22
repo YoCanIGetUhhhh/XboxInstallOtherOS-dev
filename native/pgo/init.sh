@@ -23,6 +23,11 @@ run shell    'i=0; while [ $i -lt 150000 ]; do i=$((i+1)); done'
 run spawn    'for i in $(seq 1 400); do /bin/true; done'
 run tar      'tar -cf - /bin /lib /usr /etc | gzip -c | md5sum'
 run awk      'seq 1 200000 | awk "{ s += \$1 * \$1 } END { print s }"'
+# JavaScript in the same kind of engine a browser uses (only if it was packed into this Linux)
+if [ -x /usr/bin/node ]; then
+    run jsstart 'node -e 0'
+    node /web.js 1
+fi
 echo "BENCH-END"
 sync
 poweroff -f

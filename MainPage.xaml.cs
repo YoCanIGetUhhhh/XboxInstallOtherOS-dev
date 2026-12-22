@@ -55,8 +55,8 @@ namespace XboxVmHost
         // PGO engine and CPU pinning are the defaults (measured faster); these files record a choice to turn them OFF.
         // Engines in the package (file name without .dll, label, own firmware folder). The first one present is the default.
         private static readonly string[][] EngineList = {
-            new[] { "qemu_pgo", "QEMU 10.0 PGO, recommended", "" },
-            new[] { "qemu_1024", "QEMU 10.2.4 PGO, test", "pc-bios-1024" },
+            new[] { "qemu_fast", "QEMU 10.0 Fast, recommended", "" },
+            new[] { "qemu_pgo", "QEMU 10.0 PGO, previous", "" },
             new[] { "qemu_1120", "QEMU 11.2.0, test", "pc-bios-1120" },
             new[] { "qemu_normal", "QEMU 10.0 normal", "" },
         };

@@ -1,5 +1,5 @@
 """Builds a gzip'd initramfs (newc cpio) straight from Alpine's minirootfs tarball plus our /init, without
-   unpacking it on Windows (keeps symlinks and file modes exactly). Usage: make_initrd.py rootfs.tar.gz init.sh out.gz"""
+   unpacking it on Windows (keeps symlinks and file modes exactly). Usage: make_initrd.py rootfs.tar.gz init.sh out.gz [more.tar ...]"""
 import gzip, io, stat, sys, tarfile
 
 src, init_path, out_path = sys.argv[1:4]
@@ -10,7 +10,8 @@ def add(name, mode, data=b"", rdev=(0, 0)):
     ino[0] += 1
     entries.append((name.lstrip("./") or ".", mode, data, rdev, ino[0]))
 
-with tarfile.open(src, "r:gz") as t:
+for part in [src] + sys.argv[4:]:
+  with tarfile.open(part, "r:*") as t:
     for m in t.getmembers():
         name = m.name
         if name in (".", "./"):

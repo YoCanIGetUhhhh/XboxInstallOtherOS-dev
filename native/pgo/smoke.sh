@@ -18,7 +18,7 @@ run() {   # $1 = variant, rest = sound arguments
     local t0=$(date +%s)
     timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 25" -ex "info registers rip" \
         --args ./pgo_runner.exe "$DLL" "$R/pgo-tools/smoke-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
-        -accel tcg,thread=multi,tb-size=512 -cpu max -smp 3 -m 1024 -nodefaults -monitor none -serial file:smoke-serial.txt \
+        -accel tcg,thread=multi,tb-size=512 -cpu max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku -smp 3 -m 1536 -nodefaults -monitor none -serial file:smoke-serial.txt \
         -display none -device VGA,edid=on,xres=1280,yres=720 \
         -drive file=smoke.img,format=raw,if=none,id=hd0,cache=writeback -object iothread,id=io0 \
         -device virtio-blk-pci,drive=hd0,serial=VM1,iothread=io0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 \

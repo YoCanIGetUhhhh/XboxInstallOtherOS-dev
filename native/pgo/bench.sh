@@ -6,14 +6,14 @@ R=$(cygpath -m "$(pwd)")   # Windows-style path (D:/...): QEMU and the runner ar
 OUT="$R/bench-results.txt"
 : > "$OUT"
 ENGINES=""
-for e in normal pgo q1024 q1120; do [ -f "$R/$e/qemu.dll" ] && ENGINES="$ENGINES $e"; done
+for e in normal pgo fast q1120; do [ -f "$R/$e/qemu.dll" ] && ENGINES="$ENGINES $e"; done
 echo "engines to compare:$ENGINES"
 run_one() {   # $1 = engine folder, $2 = round
     local dll="$R/$1/qemu.dll" ser="$R/serial-$1-$2.txt" BIOS="$R/$1/pc-bios"
     [ -d "$BIOS" ] || BIOS="$R/normal/pc-bios"
     rm -f "$ser"
     ( cd tools && ./pgo_runner.exe "$dll" "$R/out-$1-$2.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
-        -accel tcg,thread=multi,tb-size=512 -cpu max -smp 4 -m 1024 -nodefaults -display none -monitor none \
+        -accel tcg,thread=multi,tb-size=512 -cpu max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku -smp 4 -m 1536 -nodefaults -display none -monitor none \
         -serial "file:$ser" -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot ) > "$R/runner-$1-$2.txt" 2>&1
     grep -a "^BENCH [a-z0-9]* [0-9.]*" "$ser" | sed "s/^BENCH /$1 $2 /" >> "$OUT" || echo "$1 $2 FAILED" >> "$OUT"
     tail -n 1 "$R/runner-$1-$2.txt"
@@ -30,7 +30,7 @@ for line in open(sys.argv[1]):
     if len(p) == 4 and p[3].replace('.', '', 1).isdigit():
         d[p[2]][p[0]].append(float(p[3]))
         if p[0] not in order: order.append(p[0])
-names = {"normal": "10.0 normal", "pgo": "10.0 PGO", "q1024": "10.2.4 PGO", "q1120": "11.2.0"}
+names = {"normal": "10.0 normal", "pgo": "10.0 PGO", "fast": "10.0 fast", "q1120": "11.2.0"}
 print("## Speed comparison on the build machine (seconds, lower is better; median of 3 runs)\n")
 print("| test | " + " | ".join(names.get(e, e) for e in order) + " |")
 print("|---" * (len(order) + 1) + "|")
