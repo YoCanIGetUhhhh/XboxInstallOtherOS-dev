@@ -50,7 +50,7 @@ case "$L" in turbo*)
         rm -f cputest-serial.txt cputest-out.txt
         timeout 600 ./pgo_runner.exe "$DLL" "$R/pgo-tools/cputest-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
             -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp $smp -m 1024 -nodefaults -display none -monitor none -serial file:cputest-serial.txt \
-            -kernel vmlinuz -initrd "$R/native/pgo/cputest/cputest.cpio.gz" -append "console=ttyS0 quiet loglevel=3 panic=-1" -no-reboot > /dev/null 2>&1
+            -kernel vmlinuz -initrd "$R/native/pgo/cputest/cputest.cpio.gz" -append "console=ttyS0 quiet loglevel=3 panic=-1 $([ $smp = 1 ] || echo mitigations=off)" -no-reboot > /dev/null 2>&1
         r=$(grep -a "^CPUTEST" cputest-serial.txt 2>/dev/null | tr -d '\r')
         echo "=== CPU test with $smp virtual CPU(s): ${r:-CPUTEST FAIL (no result)}" >> "$OUT"
         grep -a "TEST\|^speed   4096" cputest-serial.txt 2>/dev/null >> "$OUT"

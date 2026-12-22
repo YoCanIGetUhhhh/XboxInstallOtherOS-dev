@@ -81,6 +81,7 @@ FM(0x90),FM(0xa0),FM(0xb0),{2,1,0xdb,16,"LV"},{2,1,0xdc,16,"LVh"},{2,1,0xdd,16,"
 {3,1,0x14,1,"LVgiS"},{3,1,0x15,2,"LVgiS"},{3,1,0x16,4,"LVgiwS"},{3,1,0x17,4,"LVgiS"},{3,1,0x18,16,"V1hi"},{3,1,0x38,16,"V1hi"},{3,1,0x19,16,"V1iS"},{3,1,0x39,16,"V1iS"},
 {3,1,0x1d,8,"V2iS"},{3,1,0x20,1,"LVhgi"},{3,1,0x21,4,"LVhi"},{3,1,0x22,4,"LVhgiw"},/* dpps and dppd: AMD and Intel differ when there are several NaNs */ {3,1,0x42,16,"LV2hi"},{3,1,0x44,16,"LVhi"},
 {3,1,0x4a,16,"V2hi"},{3,1,0x4b,16,"V2hi"},{3,1,0x4c,16,"V2hi"},{3,1,0xdf,16,"LVi"},{3,1,0x62,16,"LViu"},{3,1,0x63,16,"LViu"},
+{2,0,0xc8,16,"L"},{2,0,0xc9,16,"L"},{2,0,0xca,16,"L"},{2,0,0xcb,16,"L"},{2,0,0xcc,16,"L"},{2,0,0xcd,16,"L"},{3,0,0xcc,16,"Li"},{2,0,0xcb,16,"L"},{2,0,0xcb,16,"L"},
 };
 #define s_NT ((int)(sizeof s_T/sizeof*s_T))
 #define s_MEMSZ 12288
@@ -326,6 +327,6 @@ int main(int c,char**v){
   gt_start(); if(is_init) c=1;
   int r=int_main(c,v)|simd_main(c,v); if(c==1) r|=rep_main();
   if(c==1) for(int i=0;i<2;i++){ const char*p=i?"/x87test32":"/x87test64"; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,"hrun",i?"/x87-32.ref":"/x87-64.ref",(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
-  if(c==1) for(int i=0;i<2;i++){ const char*p=i?"/looptest32":"/looptest64"; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
+  if(c==1) for(int i=0;i<4;i++){ static const char*const ps[]={"/looptest64","/looptest32","/flowtest64","/flowtest32"}; const char*p=ps[i]; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
   printf(r?"CPUTEST FAIL\n":"CPUTEST PASS\n"); gt_end(r);
 }

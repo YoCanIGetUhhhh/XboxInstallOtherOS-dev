@@ -1,13 +1,14 @@
 #!/bin/bash
-# Builds cputest.cpio.gz (needs a real x86-64 CPU with AVX2 and FMA, gcc and root for the device node)
+# Builds cputest.cpio.gz (needs a real x86-64 CPU with AVX2, FMA and SHA, gcc and root for the device node)
 set -e
 cd "$(dirname "$0")"
 gcc -O2 -static -s -w -o cputest cputest.c
 ./cputest gen > /dev/null
 for b in 64 32; do      # without the instructions whose last digits depend on the CPU
     gcc -O1 -m$b -static -s -o looptest$b looptest.c
+    gcc -O1 -m$b -static -s -w -no-pie -fno-pie $([ $b = 64 ] && echo -mno-red-zone) -pthread -o flowtest$b flowtest.c; ./flowtest$b > /dev/null
     gcc -O1 -m$b -msse2 -static -s -w -DNOTRANS -o x87test$b x87test.c; ./x87test$b hgen x87-$b.ref 20000 2026
 done
-d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref x87-64.ref x87-32.ref x87test64 x87test32 looptest64 looptest32 $d/; mknod $d/dev/console c 5 1
+d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref x87-64.ref x87-32.ref x87test64 x87test32 looptest64 looptest32 flowtest64 flowtest32 $d/; mknod $d/dev/console c 5 1
 (cd $d; find . | cpio -o -H newc --quiet) | gzip -9n > cputest.cpio.gz
 rm -rf $d cputest; ls -l cputest.cpio.gz

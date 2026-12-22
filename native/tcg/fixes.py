@@ -3,6 +3,8 @@
 
 MOV to a segment register: CS and the numbers 6 and 7 are invalid instructions. QEMU loaded CS, which made the guest's
 kernel crash, or wrote behind the table of segments.
+
+IRET: only the kernel can switch to virtual 8086 mode. QEMU let every program do it, and the kernel never got out.
 """
 import sys
 
@@ -31,5 +33,16 @@ sub("target/i386/tcg/decode-new.c.inc", [
             return false;
         }
         break;
+"""),
+])
+
+sub("target/i386/tcg/seg_helper.c", [
+("""                if (new_eflags & VM_MASK) {
+                    goto return_to_vm86;
+                }
+""", """                if ((new_eflags & VM_MASK) &&
+                    (env->hflags & HF_CPL_MASK) == 0) {
+                    goto return_to_vm86;
+                }
 """),
 ])
