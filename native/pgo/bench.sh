@@ -11,9 +11,12 @@ echo "engines to compare:$ENGINES"
 run_one() {   # $1 = engine folder, $2 = round
     local dll="$R/$1/qemu.dll" ser="$R/serial-$1-$2.txt" BIOS="$R/$1/pc-bios"
     [ -d "$BIOS" ] || BIOS="$R/normal/pc-bios"
+    # as the app's "CPU tuning" does
+    local cpu=max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku
+    [ "$1" = turbo ] && cpu=max,-la57,-pku
     rm -f "$ser"
     ( cd tools && ./pgo_runner.exe "$dll" "$R/out-$1-$2.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
-        -accel tcg,thread=multi,tb-size=512 -cpu max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku -smp 4 -m 1536 -nodefaults -display none -monitor none \
+        -accel tcg,thread=multi,tb-size=512 -cpu $cpu -smp 4 -m 1536 -nodefaults -display none -monitor none \
         -serial "file:$ser" -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot ) > "$R/runner-$1-$2.txt" 2>&1
     grep -a "^BENCH [a-z0-9]* [0-9.]*" "$ser" | sed "s/^BENCH /$1 $2 /" >> "$OUT" || echo "$1 $2 FAILED" >> "$OUT"
     tail -n 1 "$R/runner-$1-$2.txt"
@@ -21,7 +24,7 @@ run_one() {   # $1 = engine folder, $2 = round
     if [ -f tools/ff.cpio ]; then
         local fser="$R/serial-ff-$1-$2.txt"; rm -f "$fser"
         ( cd tools && timeout 900 ./pgo_runner.exe "$dll" "$R/out-ff-$1-$2.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
-            -accel tcg,thread=multi,tb-size=512 -cpu max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku -smp 4 -m 2560 -nodefaults -display none -monitor none \
+            -accel tcg,thread=multi,tb-size=512 -cpu $cpu -smp 4 -m 2560 -nodefaults -display none -monitor none \
             -serial "file:$fser" -kernel vmlinuz-ff -initrd small.cpio -drive file=ff.cpio,format=raw,if=virtio,readonly=on \
             -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet panic=-1 ffruns=3" -no-reboot ) > "$R/runner-ff-$1-$2.txt" 2>&1
         grep -a "^BENCH ff[0-9]* [0-9.]*" "$fser" | sed "s/^BENCH ff\([0-9]*\) \([0-9.]*\).*/$1 $2 firefox\1 \2/" >> "$OUT" || echo "$1 $2 FIREFOX FAILED" >> "$OUT"

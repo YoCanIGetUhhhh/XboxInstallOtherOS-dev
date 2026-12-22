@@ -95,7 +95,15 @@ namespace XboxVmHost
         //    emulated step; without them they use 8-32 byte moves (measured 3-20x faster copies, -15% on the benchmark).
         //  la57: 5-level page tables - one more level on every page walk (measured ~15-20% slower page faults and fork).
         //  pku: protection keys - QEMU empties its whole TLB on every WRPKRU (used by some browser JITs).
-        private const string CpuTuneSuffix = ",-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku";
+        // The Turbo engine copies and clears whole pages at once for REP MOVSB/STOSB, so there the first group stays visible.
+        private static string CpuTuneSuffix
+        {
+            get
+            {
+                var e = CurrentEngine;
+                return (e != null && e[0] == "qemu_turbo" ? "" : ",-erms,-fsrm,-fsrs,-fzrm,-fsrc") + ",-la57,-pku";
+            }
+        }
         private static string CpuTuneOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cputune.off"); } }
         private static bool CpuTuneOn { get { try { return !File.Exists(CpuTuneOffFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }

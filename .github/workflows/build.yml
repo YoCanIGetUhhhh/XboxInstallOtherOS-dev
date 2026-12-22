@@ -275,7 +275,7 @@ jobs:
           objdump -p qemu-src/build/qemu.dll | grep "DLL Name" | sort -u
           cd pgo-tools
           CPU=max
-          if [ "${{ matrix.name }}" = "turbo" ]; then CPU=max,-erms,-fsrm,-fsrs,-fzrm,-fsrc,-la57,-pku; fi   # as the app's "CPU tuning" does
+          if [ "${{ matrix.name }}" = "turbo" ]; then CPU=max,-la57,-pku; fi   # as the app's "CPU tuning" does
           for round in 1 2; do
             rm -f train-serial.txt
             ./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot

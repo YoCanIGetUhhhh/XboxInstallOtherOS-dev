@@ -6,7 +6,9 @@
   compact   Shorter instructions for the CPU fields that are used most; conditional jumps go straight to the next block.
   tune1     Cheaper second-level lookups; protecting a code page no longer searches whole tables.
   thunks    Slow paths of memory accesses keep all registers.
+  strings   REP MOVS and REP STOS copy or fill whole pages at once.
   simd      SSE/AVX/FMA instructions run directly on the host CPU.
+  pin       RAX, RCX, RDX, RBX, RSP, RBP, RSI and RDI stay in host registers while generated code runs.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -14,7 +16,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "simd", "group", "x87", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
