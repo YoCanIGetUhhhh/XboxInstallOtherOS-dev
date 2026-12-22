@@ -124,6 +124,19 @@ static void t9(void){ u8*a=t9_a=area(2); u8 c[16],*p; p=rel(c,0xe8,a+16,a+PG+16)
 static void t10(void){ u8*a=area(3); for(int ofs=PG-24;ofs<PG+4;ofs++) for(int k=0;k<3;k++){ memset(a,0x90,2*PG); u8 c[32],*p=c,*at=a+ofs; if(k==0) p=rel(p,0xe8,at,a+2*PG+32); else if(k==1){ *p++=0xff;*p++=0xd6; } else { p=rel(p,0xe8,at,at+16); } *p++=0x83;*p++=0xc0;*p++=1; *p++=0xc3; memcpy(at,c,p-c); p=mov(c,500+ofs); *p++=0xc3; memcpy(a+2*PG+32,c,p-c); if(k==2) memcpy(at+16,c,p-c);
   for(int i=0;i<40;i++){ int r=callA(at,a+2*PG+32); if(r!=501+ofs) FAIL("10: ofs %d kind %d got %d want %d",ofs,k,r,501+ofs); } } }
 
+/* 11: one page of code at two addresses, each time with other pages next to it: direct jumps, calls and an instruction that goes on in the next page */
+static void t11(void){ u8 c[32],*p; u8*m[2]; for(int i=0;i<2;i++) m[i]=area(3); u8*z=(u8*)0;
+  p=rel(c,0xe8,z+PG+16,z+2*PG+16); *p++=0x83;*p++=0xc0;*p++=1; *p++=0xc3; put(50,16,c,p-c);            /* call next, +1 */
+  p=rel(c,0xe9,z+PG+64,z+2*PG+16); put(50,64,c,p-c);                                                  /* jump next */
+  p=rel(c,0xe8,z+PG+128,z+16); *p++=0x83;*p++=0xc0;*p++=2; *p++=0xc3; put(50,128,c,p-c);               /* call previous, +2 */
+  c[0]=0x90; c[1]=0xb8; put(50,PG-2,c,2);                                                             /* mov eax,imm with the number in the next page */
+  p=c; *p++=0x85;*p++=0xc9; p=rel(p,0x0f85,z+PG+202,z+2*PG+16); p=rel(p,0xe9,z+PG+208,z+16); put(50,200,c,p-c); /* conditional jump next, or previous */
+  for(int k=0;k<4;k++){ int pg=51+k; p32(c,7000+k); c[4]=0xc3; put(pg,0,c,5); p=mov(c,5000+100*k); *p++=0xc3; put(pg,16,c,p-c); }
+  for(int i=0;i<2;i++){ remap(m[i],51+2*i); remap(m[i]+PG,50); remap(m[i]+2*PG,52+2*i); }
+  for(int n=0;n<4000;n++){ int i=n<40?n&1:rnd()&1, prev=5000+200*i, next=5100+200*i, r; u8*b=m[i]+PG;
+    if((r=callA(b+16,0))!=next+1) FAIL("11: call next %d: %d",i,r); if((r=callA(b+64,0))!=next) FAIL("11: jump next %d: %d",i,r); if((r=callA(b+128,0))!=prev+2) FAIL("11: call previous %d: %d",i,r);
+    if((r=callA(b+PG-2,0))!=7001+2*i) FAIL("11: two pages %d: %d",i,r); r=callA(b+200,0); if(r!=next&&r!=prev) FAIL("11: conditional %d: %d",i,r); } }
+
 int main(int ac,char**av){ gt_start(); ncpu=sysconf(_SC_NPROCESSORS_ONLN); fd=syscall(SYS_memfd_create,"code",0); if(fd<0||ftruncate(fd,64*PG)){ perror("memfd"); gt_end(1);} 
- void(*t[])(void)={t1,t2,t3,t4,t5,t6,t7,t8,t9,t10}; int only=ac>1?atoi(av[1]):0; for(int i=0;i<10;i++) if(!only||only==i+1){ double t0=now(); int b0=bad; t[i](); printf("flow %d: %s %.2f s\n",i+1,bad==b0?"ok":"FAILED",now()-t0);} 
+ void(*t[])(void)={t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11}; int only=ac>1?atoi(av[1]):0; for(int i=0;i<11;i++) if(!only||only==i+1){ double t0=now(); int b0=bad; t[i](); printf("flow %d: %s %.2f s\n",i+1,bad==b0?"ok":"FAILED",now()-t0);} 
  printf("FLOW %s (%d CPUs)\n",bad?"TEST FAILED":"TEST PASS",ncpu); if(!is_init) exit(bad!=0); gt_end(bad!=0); }

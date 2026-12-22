@@ -35,6 +35,8 @@ sub("include/tcg/tcg.h", [
 """, """    int64_t val;
     /* A bit for each global that is not stored before guest memory accesses */
     uint64_t lazy;
+    uint64_t lazy_dep;          /* if lazy_insn is the current instruction */
+    int lazy_insn;
     struct TCGTemp *mem_base;
 """),
 ("""    bool ga_more;               /* the current access is the first of a group */
@@ -50,8 +52,22 @@ sub("include/tcg/tcg.h", [
         int8_t reg;             /* or -1: a constant */
         int64_t val;
     } lazy_dirty[TCG_MAX_LAZY];
-    /* The lazy globals that instruction n - 1 reads */
+    /* Of instruction n - 1, see lazy_dep() */
     uint64_t lazy_reads[TCG_MAX_INSNS + 1];
+    uint64_t lazy_must[TCG_MAX_INSNS + 1];
+    uint64_t lazy_removed;
+"""),
+("""    /* Lifetime data of the operands.  */
+    TCGLifeData life;
+
+    /* Next and previous opcodes.  */
+""", """    /* Lifetime data of the operands.  */
+    TCGLifeData life;
+
+    /* The lazy globals that the result depends on, see lazy_dep() */
+    uint64_t lazy;
+
+    /* Next and previous opcodes.  */
 """),
 ])
 
@@ -116,30 +132,44 @@ sub("tcg/optimize.c", [
 
         def = &tcg_op_defs[opc];
 """, """        if (opc == INDEX_op_insn_start) {
-            s->lazy_reads[nb_insns++] = lazy;
-            lazy = 0;
+            s->lazy_reads[nb_insns] = lazy;
+            s->lazy_must[nb_insns++] = has_label ? lazy : must;
+            lazy = must = 0;
+            has_label = false;
+        } else if (opc == INDEX_op_set_label) {
+            has_label = true;
         }
 
         /* Calls are special. */
         if (opc == INDEX_op_call) {
-            for (i = TCGOP_CALLO(op); i < TCGOP_CALLO(op) + TCGOP_CALLI(op);
-                 i++) {
-                lazy |= arg_temp(op->args[i])->lazy;
-            }
+            nb_oargs = TCGOP_CALLO(op);
+            op->lazy = lazy_dep(op, nb_oargs, TCGOP_CALLI(op), nb_insns);
+            lazy |= op->lazy;
             fold_call(&ctx, op);
             continue;
         }
 
         def = &tcg_op_defs[opc];
         /* Now: later it might be a constant. */
-        for (i = def->nb_oargs; i < def->nb_oargs + def->nb_iargs; i++) {
-            lazy |= arg_temp(op->args[i])->lazy;
+        nb_oargs = def->nb_oargs;
+        op->lazy = lazy_dep(op, nb_oargs, def->nb_iargs, nb_insns);
+        lazy |= op->lazy;
+        keep = nb_oargs ? 0 : -1;
+        for (i = 0; i < nb_oargs; i++) {
+            TCGTemp *ts = arg_temp(op->args[i]);
+
+            if (ts->kind == TEMP_GLOBAL) {
+                /* If it is a copy of itself, it is needed only if it is used. */
+                keep = ~ts->lazy;
+            }
         }
+        s->lazy_removed = 0;
 """),
 ("""    TCGOp *op, *op_next;
     OptContext ctx = { .tcg = s };
-""", """    int nb_insns = 0;
-    uint64_t lazy = 0;
+""", """    int nb_oargs, nb_insns = 0;
+    uint64_t lazy = 0, must = 0, keep;
+    bool has_label = false;
     TCGOp *op, *op_next;
     OptContext ctx = { .tcg = s };
 """),
@@ -159,7 +189,50 @@ sub("tcg/optimize.c", [
 s = open(ROOT + "tcg/optimize.c").read()
 i = s.index("void tcg_optimize(TCGContext *s)")
 j = s.index("\n}\n", i)
-s = s[:j] + "\n    s->lazy_reads[nb_insns] = lazy;" + s[j:]
+s = s[:j] + "\n    s->lazy_reads[nb_insns] = lazy;\n    s->lazy_must[nb_insns] = has_label ? lazy : must;" + s[j:]
+a = """        tcg_debug_assert(done);
+    }
+"""
+assert s.count(a) == 1
+s = s.replace(a, """        tcg_debug_assert(done);
+        /* If the operation is not there any more */
+        must |= s->lazy_removed & keep;
+    }
+""")
+a = "/* Propagate constants and copies, fold constant expressions. */\nvoid tcg_optimize(TCGContext *s)\n"
+assert s.count(a) == 1
+s = s.replace(a, """/*
+ * After an exception, the block will not go on where it was: an instruction
+ * finds only what is in CPUArchState.  So a lazy global must exist until the
+ * last operation that needs its value, even if this operation got a constant
+ * or uses a copy.  Find the globals on which the outputs of @op depend, from
+ * the start of the current instruction on.
+ */
+static uint64_t lazy_dep(TCGOp *op, int nb_oargs, int nb_iargs, int insn)
+{
+    uint64_t dep = 0;
+    int i;
+
+    for (i = nb_oargs; i < nb_oargs + nb_iargs; i++) {
+        TCGTemp *ts = arg_temp(op->args[i]);
+
+        dep |= ts->lazy_insn == insn ? ts->lazy_dep : ts->lazy;
+    }
+    for (i = 0; i < nb_oargs; i++) {
+        TCGTemp *ts = arg_temp(op->args[i]);
+
+        ts->lazy_insn = insn;
+        ts->lazy_dep = dep;
+    }
+    return dep;
+}
+
+""" + a)
+a = """        s->temps[i].state_ptr = NULL;
+"""
+assert s.count(a) == 1
+s = s.replace(a, a + """        s->temps[i].lazy_insn = 0;
+""")
 open(ROOT + "tcg/optimize.c", "w").write(s)
 print("lazy: tcg/optimize.c end OK")
 
@@ -223,6 +296,12 @@ TCGv_ptr tcg_global_mem_new_ptr(TCGv_ptr reg, intptr_t off, const char *name)
     s->lazy_vec_used = false;
     s->current_frame_offset = s->frame_start;
 """),
+("""    QTAILQ_REMOVE(&s->ops, op, link);
+    QTAILQ_INSERT_TAIL(&s->free_ops, op, link);
+""", """    s->lazy_removed |= op->lazy;
+    QTAILQ_REMOVE(&s->ops, op, link);
+    QTAILQ_INSERT_TAIL(&s->free_ops, op, link);
+"""),
 # liveness
 ("""/*
  * liveness analysis: conditional branch: all temps are dead unless
@@ -266,11 +345,7 @@ static bool op_sets_fp_flags(const TCGOp *op, int nb_args)
     }
 }
 
-/*
- * After an exception, the block will not go on where it was: an instruction
- * finds only what is in CPUArchState.  So a global that it reads must exist
- * until then even if the optimizer has found out its value or a copy.
- */
+/* These lazy globals are needed as well, see lazy_dep(). */
 static void la_lazy_reads(TCGContext *s, uint64_t reads, int state)
 {
     for (; reads; reads &= reads - 1) {
@@ -366,12 +441,17 @@ static void la_global_sync_lazy(TCGContext *s, int ng, uint64_t reads)
 """, """            if (!(def->flags & TCG_OPF_SIDE_EFFECTS) && nb_oargs != 0 &&
                 !op_sets_fp_flags(op, nb_oargs + nb_iargs)) {
 """),
-("""        case INDEX_op_insn_start:
+("""            }
+            break;
+        case INDEX_op_insn_start:
             break;
         case INDEX_op_discard:
             /* mark the temporary as dead */
-""", """        case INDEX_op_insn_start:
-            la_lazy_reads(s, s->lazy_reads[nb_insns--], TS_DEAD);
+""", """            }
+            la_lazy_reads(s, op->lazy, TS_DEAD);
+            break;
+        case INDEX_op_insn_start:
+            la_lazy_reads(s, s->lazy_must[nb_insns--], TS_DEAD);
             break;
 #if TCG_TARGET_REG_BITS == 64 && defined(__x86_64__)
         case INDEX_op_x86_vec_flush:
@@ -384,6 +464,20 @@ static void la_global_sync_lazy(TCGContext *s, int ng, uint64_t reads)
 #endif
         case INDEX_op_discard:
             /* mark the temporary as dead */
+"""),
+("""                    *la_temp_pref(ts) = tcg_target_available_regs[ts->type];
+                    ts->state &= ~TS_DEAD;
+                }
+            }
+
+            /* Incorporate constraints for this operand.  */
+""", """                    *la_temp_pref(ts) = tcg_target_available_regs[ts->type];
+                    ts->state &= ~TS_DEAD;
+                }
+            }
+            la_lazy_reads(s, op->lazy, TS_DEAD);
+
+            /* Incorporate constraints for this operand.  */
 """),
 ("""            } else if (def->flags & TCG_OPF_SIDE_EFFECTS) {
                 la_global_sync(s, nb_globals);
@@ -524,6 +618,12 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
         case INDEX_op_set_label:
 """),
 ])
+
+s = open(ROOT + "tcg/tcg.c").read()
+a = "    TCGOP_TYPE(new_op) = TCGOP_TYPE(old_op);\n"
+assert s.count(a) == 2                                   # tcg_op_insert_before(), tcg_op_insert_after()
+s = s.replace(a, a + "    new_op->lazy = old_op->lazy;\n")
+open(ROOT + "tcg/tcg.c", "w").write(s)
 
 sub("tcg/tcg.c", [
 ("""       in memory. Keep an tcg_debug_assert for safety. */

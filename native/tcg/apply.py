@@ -19,6 +19,10 @@
   sha       SHA-1 and SHA-256 instructions run directly on the host CPU; string compares keep the other XMM registers.
   ras       Guest calls and returns use the host's return prediction: a return goes to the next block without a lookup.
   xlink     Direct jumps and calls to other guest pages are linked directly, with one compare to check the page.
+  fold      Address offsets go into the host's instruction, PUSH and POP are shorter, CMP + jump is one comparison.
+  loop      Blocks with code in two pages, STI and STAC/CLAC no longer return to the main loop.
+  tlbfast   The usual walk of the guest's page tables is one short function that remembers the last level of tables.
+  tbindex   A table instead of a search tree finds the block for an address in the generated code.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -26,7 +30,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

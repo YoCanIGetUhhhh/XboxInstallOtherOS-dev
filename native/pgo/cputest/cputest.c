@@ -327,6 +327,6 @@ int main(int c,char**v){
   gt_start(); if(is_init) c=1;
   int r=int_main(c,v)|simd_main(c,v); if(c==1) r|=rep_main();
   if(c==1) for(int i=0;i<2;i++){ const char*p=i?"/x87test32":"/x87test64"; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,"hrun",i?"/x87-32.ref":"/x87-64.ref",(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
-  if(c==1) for(int i=0;i<4;i++){ static const char*const ps[]={"/looptest64","/looptest32","/flowtest64","/flowtest32"}; const char*p=ps[i]; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
+  if(c==1) for(int i=0;i<6;i++){ static const char*const ps[]={"/looptest64","/looptest32","/flowtest64","/flowtest32","/jcctest64","/jcctest32"}; const char*p=ps[i]; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
   printf(r?"CPUTEST FAIL\n":"CPUTEST PASS\n"); gt_end(r);
 }

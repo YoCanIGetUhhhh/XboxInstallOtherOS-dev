@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """xlink.py <qemu-src> (after ras.py): direct jumps to other guest pages are linked directly.
 
-QEMU only links jumps within one guest page, since another page can be mapped to something else.  Here each jump to
-another page has a number.  A jump cache remembers for which numbers the current mapping of the target page has been
-checked since the last flush; generated code compares one word before it follows the direct jump.
+QEMU only links jumps within one guest page, since another page can be mapped to something else.  Here each physical
+page with code has a number.  For each address space there is a table with the address where such a page has been seen
+since the last flush.  A jump that is linked to blocks of one physical page compares its target address with this entry
+before it is followed, so all the jumps to a page share the check.
 """
 import sys
 
@@ -24,59 +25,60 @@ def sub(path, pairs):
 sub("accel/tcg/tb-jmp-cache.h", [
 ("""typedef struct CPUJumpCache {
 """, """/*
- * Links: direct jumps to other pages.  Each has a number, and always goes to
- * blocks of the same physical page, see tb_link_miss().  For a jump cache,
- * the link is valid if its word is the same as @link_epoch.
+ * Links: direct jumps to other pages.  Each physical page with code has a
+ * number.  If link_page[number] of a jump cache is an address in the page
+ * (with all lower bits set), this address is mapped to the page, and jumps to
+ * its blocks can be followed.  link_map finds the entry for an address.
  */
-#define TB_LINK_CHUNK_BITS  12
-#define TB_LINK_CHUNKS      128
-#define TB_LINK_MAX         (TB_LINK_CHUNKS << TB_LINK_CHUNK_BITS)
-#define TB_LINK_MAP_BITS    10
+#define TB_LINK_PAGES       65536
+#define TB_LINK_MAP_BITS    12
+#define TB_LINK_LOW         ((1 << TB_JC_PAGE_SHIFT) - 1)
 
 typedef struct CPUJumpCache {
 """),
 ("""    unsigned next_way;
 } CPUJumpCache;
 """, """    unsigned next_way;
-    bool links_used;
-    uint32_t link_epoch;
-    uint32_t *links[TB_LINK_CHUNKS];
-    /* pages with targets of valid links */
-    uint64_t link_pages[1 << (TB_JC_FILTER_BITS - 6)];
-    /* what has been found out about them in this epoch */
+    uint64_t *link_page;
+    /* groups of link_map with entries */
+    uint64_t link_used;
     struct {
         vaddr page;
-        uint32_t phys;
-        uint32_t epoch;
+        uint32_t id;
     } link_map[1 << TB_LINK_MAP_BITS];
 } CPUJumpCache;
 """),
 ("""void tb_ras_init(CPUState *cpu);
 """, """void tb_ras_init(CPUState *cpu);
 
-/* A new number, or 0 if there are none */
+/* The number of a page with code, or 0 if there are none left */
+uint32_t tb_link_page_id(tb_page_addr_t addr);
 uint32_t tb_link_new(void);
 void tb_link_reset_all(void);
-/* Can the link go to blocks of this page? */
-bool tb_link_page_ok(uint32_t id, tb_page_addr_t phys);
+/* @pc is mapped to page @id. */
 void tb_link_set_valid(CPUState *cpu, int slot, uint32_t id, vaddr pc);
-/* Without a lookup: true if @pc is known to be in the page of this link. */
-bool tb_link_try_valid(CPUState *cpu, int slot, uint32_t id, vaddr pc);
 """),
 ])
+sub("include/hw/core/cpu.h", [("""    struct CPUJumpCache *tb_jmp_cache[32];
+""", """    struct CPUJumpCache *tb_jmp_cache[32];
+    uint64_t *tb_link_page[32];     /* CPUJumpCache.link_page of each */
+""")])
 sub("accel/tcg/tb-jmp-cache.c", [
+("""#include "qemu/osdep.h"
+""", """#include "qemu/osdep.h"
+#include "qemu/memalign.h"
+"""),
 ("""static CPUJumpCache *tb_jc_new(void)
 {
-""", """static uint32_t tb_link_none[1 << TB_LINK_CHUNK_BITS];
-static uint32_t tb_link_page[TB_LINK_MAX];
+""", """static uint64_t tb_link_none[TB_LINK_PAGES];
 static uint32_t tb_link_last;
 
 uint32_t tb_link_new(void)
 {
-    if (qatomic_read(&tb_link_last) < TB_LINK_MAX - 1) {
+    if (qatomic_read(&tb_link_last) < TB_LINK_PAGES - 1) {
         uint32_t id = qatomic_inc_fetch(&tb_link_last);
 
-        if (id < TB_LINK_MAX) {
+        if (id < TB_LINK_PAGES) {
             return id;
         }
     }
@@ -86,26 +88,7 @@ uint32_t tb_link_new(void)
 /* With all blocks removed and all jump caches cleared */
 void tb_link_reset_all(void)
 {
-    memset(tb_link_page, 0, MIN(tb_link_last + 1, TB_LINK_MAX) *
-                            sizeof(tb_link_page[0]));
     tb_link_last = 0;
-}
-
-bool tb_link_page_ok(uint32_t id, tb_page_addr_t phys)
-{
-    uint32_t page = (phys >> TARGET_PAGE_BITS) + 1;
-    uint32_t old = qatomic_read(&tb_link_page[id]);
-
-    if (!old) {
-        old = qatomic_cmpxchg(&tb_link_page[id], 0, page);
-    }
-    return !old || old == page;
-}
-
-static inline uint32_t tb_jc_filter_hash(vaddr page)
-{
-    return ((uint32_t)(page >> TARGET_PAGE_BITS) * TB_JC_HASH_MUL)
-           >> (32 - TB_JC_FILTER_BITS);
 }
 
 static inline uint32_t tb_link_map_hash(vaddr page)
@@ -114,59 +97,55 @@ static inline uint32_t tb_link_map_hash(vaddr page)
            >> (32 - TB_LINK_MAP_BITS);
 }
 
-static void tb_link_mark(CPUJumpCache *jc, uint32_t id)
+/* Forget an entry of link_map. */
+static void tb_link_drop(CPUJumpCache *jc, uint32_t m)
 {
-    uint32_t **chunk = &jc->links[id >> TB_LINK_CHUNK_BITS];
+    uint32_t id = jc->link_map[m].id;
 
-    if (*chunk == tb_link_none) {
-        *chunk = g_new0(uint32_t, 1 << TB_LINK_CHUNK_BITS);
+    if (id) {
+        if (jc->link_page[id] == (jc->link_map[m].page | TB_LINK_LOW)) {
+            jc->link_page[id] = 0;
+        }
+        jc->link_map[m].id = 0;
     }
-    (*chunk)[id & ((1 << TB_LINK_CHUNK_BITS) - 1)] = jc->link_epoch;
 }
 
 void tb_link_set_valid(CPUState *cpu, int slot, uint32_t id, vaddr pc)
 {
     CPUJumpCache *jc = cpu->tb_jmp_cache[slot];
-    uint32_t h = tb_jc_filter_hash(pc), m = tb_link_map_hash(pc);
-
-    jc->links_used = true;
-    jc->link_pages[h / 64] |= 1ull << (h % 64);
-    jc->link_map[m].page = pc & TARGET_PAGE_MASK;
-    jc->link_map[m].phys = tb_link_page[id];
-    jc->link_map[m].epoch = jc->link_epoch;
-    tb_link_mark(jc, id);
-}
-
-bool tb_link_try_valid(CPUState *cpu, int slot, uint32_t id, vaddr pc)
-{
-    CPUJumpCache *jc = cpu->tb_jmp_cache[slot];
     uint32_t m = tb_link_map_hash(pc);
 
-    if (jc->link_map[m].epoch != jc->link_epoch ||
-        jc->link_map[m].page != (pc & TARGET_PAGE_MASK) ||
-        jc->link_map[m].phys != qatomic_read(&tb_link_page[id])) {
-        return false;
+    if (unlikely(jc->link_page == tb_link_none)) {
+        size_t size = TB_LINK_PAGES * sizeof(uint64_t);
+
+        if (jc == tb_jc_none) {
+            return;
+        }
+        /* Most of it is never used, and should not take memory. */
+        jc->link_page = qemu_anon_ram_alloc(size, NULL, false, false);
+        if (!jc->link_page) {
+            jc->link_page = g_malloc0(size);
+        }
+        cpu->tb_link_page[slot] = jc->link_page;
     }
-    tb_link_mark(jc, id);
-    return true;
+    /* Each entry of link_page that is in use must be found again. */
+    tb_link_drop(jc, m);
+    jc->link_map[m].page = pc & TARGET_PAGE_MASK;
+    jc->link_map[m].id = id;
+    jc->link_used |= 1ull << (m >> (TB_LINK_MAP_BITS - 6));
+    jc->link_page[id] = pc | TB_LINK_LOW;
 }
 
 static void tb_jc_clear_links(CPUJumpCache *jc)
 {
-    if (!jc->links_used) {
-        return;
-    }
-    jc->links_used = false;
-    memset(jc->link_pages, 0, sizeof(jc->link_pages));
-    if (unlikely(++jc->link_epoch == 0)) {
-        for (int i = 0; i < TB_LINK_CHUNKS; i++) {
-            if (jc->links[i] != tb_link_none) {
-                memset(jc->links[i], 0, sizeof(tb_link_none));
-            }
+    for (uint64_t u = jc->link_used; u; u &= u - 1) {
+        uint32_t m = ctz64(u) << (TB_LINK_MAP_BITS - 6);
+
+        for (int i = 0; i < 1 << (TB_LINK_MAP_BITS - 6); i++) {
+            tb_link_drop(jc, m + i);
         }
-        memset(jc->link_map, 0, sizeof(jc->link_map));
-        jc->link_epoch = 1;
     }
+    jc->link_used = 0;
 }
 
 static CPUJumpCache *tb_jc_new(void)
@@ -175,14 +154,14 @@ static CPUJumpCache *tb_jc_new(void)
 ("""    jc->next_way = 0;
     return jc;
 """, """    jc->next_way = 0;
-    jc->links_used = false;
-    jc->link_epoch = 1;
-    for (int i = 0; i < TB_LINK_CHUNKS; i++) {
-        jc->links[i] = tb_link_none;
-    }
-    memset(jc->link_pages, 0, sizeof(jc->link_pages));
+    jc->link_page = tb_link_none;
+    jc->link_used = 0;
     memset(jc->link_map, 0, sizeof(jc->link_map));
     return jc;
+"""),
+("""        cpu->tb_jmp_cache[i] = tb_jc_none;
+""", """        cpu->tb_jmp_cache[i] = tb_jc_none;
+        cpu->tb_link_page[i] = tb_link_none;
 """),
 ("""void tb_jc_clear(CPUJumpCache *jc)
 {
@@ -201,12 +180,22 @@ static CPUJumpCache *tb_jc_new(void)
         return;
     }
     {
-        uint32_t h = tb_jc_filter_hash(page);
+        uint32_t m = tb_link_map_hash(page);
 
-        if ((jc->link_pages[h / 64] >> (h % 64)) & 1) {
-            tb_jc_clear_links(jc);
+        if (jc->link_map[m].page == page) {
+            tb_link_drop(jc, m);
         }
     }
+"""),
+])
+sub("accel/tcg/cputlb.c", [
+("""    cpu->tb_jmp_cache[slot] = jc;
+""", """    cpu->tb_jmp_cache[slot] = jc;
+    cpu->tb_link_page[slot] = jc->link_page;
+"""),
+("""            cpu->tb_jmp_cache[i] = next->jc[i] ? next->jc[i] : tb_jc_none;
+""", """            cpu->tb_jmp_cache[i] = next->jc[i] ? next->jc[i] : tb_jc_none;
+            cpu->tb_link_page[i] = cpu->tb_jmp_cache[i]->link_page;
 """),
 ])
 
@@ -215,6 +204,33 @@ sub("accel/tcg/tb-maint.c", [("""    qht_reset_size(&tb_ctx.htable, CODE_GEN_HTA
 """, """    qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
     tb_remove_all();
     tb_link_reset_all();
+"""),
+("""struct PageDesc {
+    QemuSpin lock;
+""", """struct PageDesc {
+    QemuSpin lock;
+    uint32_t link_id;           /* see tb_link_page_id() */
+"""),
+("""            pd[i].first_tb = (uintptr_t)NULL;
+""", """            pd[i].first_tb = (uintptr_t)NULL;
+            pd[i].link_id = 0;
+"""),
+("""static inline PageDesc *page_find(tb_page_addr_t index)
+""", """uint32_t tb_link_page_id(tb_page_addr_t addr)
+{
+    PageDesc *pd = page_find_alloc(addr >> TARGET_PAGE_BITS, true);
+    uint32_t id = qatomic_read(&pd->link_id);
+
+    if (!id) {
+        uint32_t n = tb_link_new();
+
+        id = n ? qatomic_cmpxchg(&pd->link_id, 0, n) : 0;
+        id = id ? id : n;
+    }
+    return id;
+}
+
+static inline PageDesc *page_find(tb_page_addr_t index)
 """)])
 
 sub("accel/tcg/cpu-exec.c", [("""/* Return the current PC from CPU, which may be cached in TB. */
@@ -226,7 +242,7 @@ static vaddr log_pc(""", """static inline void tb_add_jump(TranslationBlock *tb,
  * not linked, or it is not known whether the target page is still the same in
  * this address space.  Return where to go now.
  */
-const void *tb_link_miss(CPUArchState *env, uintptr_t last_n, uint32_t id)
+const void *tb_link_miss(CPUArchState *env, uintptr_t last_n)
 {
     CPUState *cpu = env_cpu(env);
     TranslationBlock *last =
@@ -245,16 +261,6 @@ const void *tb_link_miss(CPUArchState *env, uintptr_t last_n, uint32_t id)
     cpu_get_tb_cpu_state(env, &pc, &cs_base, &flags);
     cflags = curr_cflags(cpu);
 
-    /* The usual case: other links to this page have been checked. */
-    tb = (TranslationBlock *)qatomic_read(&last->jmp_dest[n]);
-    if (tb && !((uintptr_t)tb & 1) && cflags == cpu->tcg_cflags) {
-        int slot = tb_jc_find(flags);
-
-        if (likely(slot >= 0) && tb_link_try_valid(cpu, slot, id, pc)) {
-            return tb->tc.ptr;
-        }
-    }
-
     if (check_for_breakpoints(cpu, pc, &cflags)) {
         cpu_loop_exit(cpu);
     }
@@ -266,19 +272,30 @@ const void *tb_link_miss(CPUArchState *env, uintptr_t last_n, uint32_t id)
     if (likely(tb_page_addr1(tb) == -1 && cs_base == 0 &&
                cflags == cpu->tcg_cflags &&
                QTAILQ_EMPTY(&cpu->breakpoints) &&
-               !qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC) &&
-               tb_link_page_ok(id, tb_page_addr0(tb)))) {
+               !qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC))) {
+        uint32_t id = tb_link_page_id(tb_page_addr0(tb));
         int slot = tb_jc_find(flags);
 
-        if (!qatomic_read(&last->jmp_dest[n])) {
-            tb_add_jump(last, n, tb);
-        }
         /*
-         * It can be linked to another block of the same page: that must be
-         * the same address, so @tb has just been removed.
+         * The jump compares its target with the entry of one page, forever,
+         * since another vCPU can be between the comparison and the jump.
          */
-        if (slot >= 0 && qatomic_read(&last->jmp_dest[n]) == (uintptr_t)tb) {
-            tb_link_set_valid(cpu, slot, id, pc);
+        if (id && slot >= 0) {
+            int32_t *disp = (int32_t *)(last->tc.ptr - tcg_splitwx_diff +
+                                        last->jmp_insn_offset[n] -
+                                        TB_LINK_DISP);
+            int32_t ofs = id * sizeof(uint64_t);
+            int32_t old = qatomic_read(disp);
+
+            if (!old) {
+                old = qatomic_cmpxchg(disp, 0, ofs);
+            }
+            if (!old || old == ofs) {
+                if (!qatomic_read(&last->jmp_dest[n])) {
+                    tb_add_jump(last, n, tb);
+                }
+                tb_link_set_valid(cpu, slot, id, pc);
+            }
         }
     }
     return tb->tc.ptr;
@@ -288,26 +305,28 @@ const void *tb_link_miss(CPUArchState *env, uintptr_t last_n, uint32_t id)
 static vaddr log_pc(""")])
 
 sub("include/tcg/tcg.h", [("""/* Where a guest return continues if its address has been forgotten */
-""", """const void *tb_link_miss(CPUArchState *env, uintptr_t last_n, uint32_t id);
+""", """const void *tb_link_miss(CPUArchState *env, uintptr_t last_n);
+/* From the displacement of the comparison to the one of the jump */
+#define TB_LINK_DISP 12
 /* Where a guest return continues if its address has been forgotten */
 """)])
-sub("include/tcg/tcg-opc.h", [("DEF(goto_pc, 0, 1, 2, TCG_OPF_BB_EXIT | TCG_OPF_BB_END)", "DEF(goto_pc, 0, 1, 2, TCG_OPF_BB_EXIT | TCG_OPF_BB_END)\nDEF(goto_page, 0, 0, 6, TCG_OPF_BB_EXIT | TCG_OPF_BB_END | TCG_OPF_NOT_PRESENT)")])
+sub("include/tcg/tcg-opc.h", [("DEF(goto_pc, 0, 1, 2, TCG_OPF_BB_EXIT | TCG_OPF_BB_END)", "DEF(goto_pc, 0, 1, 2, TCG_OPF_BB_EXIT | TCG_OPF_BB_END)\nDEF(goto_page, 0, 0, 5, TCG_OPF_BB_EXIT | TCG_OPF_BB_END | TCG_OPF_NOT_PRESENT)")])
 sub("include/tcg/tcg-op-common.h", [("""/* The same for a return; @slot is the one of tb_jc_slot(). */
 """, """/*
  * tcg_gen_goto_page() - a direct jump to another page
  * @how: 0 or 1: the exit of the block; 2: 64-bit addresses; 4: a jump back
- * @id: from tb_link_new()
+ * @link_ofs: tb_link_page[] for these flags, in env
  * @pc_ofs: where the page is kept in env; its lower bits do not matter
  * @delta: the distance of the pages
  * @ofs: the position in the page
  */
-void tcg_gen_goto_page(int how, uint32_t id, intptr_t jc_ofs, intptr_t pc_ofs,
+void tcg_gen_goto_page(int how, intptr_t link_ofs, intptr_t pc_ofs,
                        int32_t delta, int ofs);
 /* The same for a return; @slot is the one of tb_jc_slot(). */
 """)])
 sub("tcg/tcg-op.c", [("""void tcg_gen_return_to_pc(TCGv_i64 pc, intptr_t jc_ofs, int slot)
 {
-""", """void tcg_gen_goto_page(int how, uint32_t id, intptr_t jc_ofs, intptr_t pc_ofs,
+""", """void tcg_gen_goto_page(int how, intptr_t link_ofs, intptr_t pc_ofs,
                        int32_t delta, int ofs)
 {
     plugin_gen_disable_mem_helpers();
@@ -315,7 +334,7 @@ sub("tcg/tcg-op.c", [("""void tcg_gen_return_to_pc(TCGv_i64 pc, intptr_t jc_ofs,
     tcg_debug_assert((tcg_ctx->goto_tb_issue_mask & (1 << (how & 1))) == 0);
     tcg_ctx->goto_tb_issue_mask |= 1 << (how & 1);
 #endif
-    tcg_gen_op6(INDEX_op_goto_page, 0, how, id, jc_ofs, pc_ofs,
+    tcg_gen_op5(INDEX_op_goto_page, 0, how, link_ofs, pc_ofs,
                 (TCGArg)(tcg_target_long)delta, ofs);
 }
 
@@ -357,11 +376,11 @@ static const tcg_insn_unit *tcg_link_miss;
 {
     uintptr_t tb = (uintptr_t)tcg_splitwx_to_rx((void *)s->gen_tb);
     int n = args[0] & 1, rexw = args[0] & 2 ? P_REXW : 0;
-    uint32_t id = args[1];
-    intptr_t jc_ofs = args[2], pc_ofs = args[3], delta = args[4];
-    int ofs = args[5];
-    TCGReg t = TCG_REG_EAX, epoch = TCG_REG_ECX;
+    intptr_t link_ofs = args[1], pc_ofs = args[2], delta = args[3];
+    int ofs = args[4];
+    TCGReg pc = TCG_REG_ECX, t = TCG_REG_EAX;
     tcg_insn_unit *exit = NULL, *miss;
+    int gap;
 
     if (args[0] & 4) {
         /* This can be part of a loop: see gen_tb_start() */
@@ -373,30 +392,41 @@ static const tcg_insn_unit *tcg_link_miss;
         s->code_ptr += 4;
     }
 
-    tcg_out_modrm_offset(s, OPC_ARITH_EvIz + rexw, ARITH_ADD, TCG_AREG0,
-                         pc_ofs);
-    tcg_out32(s, delta);
-    tcg_out_ld(s, TCG_TYPE_PTR, t, TCG_AREG0, jc_ofs);
-    tcg_out_ld(s, TCG_TYPE_I32, epoch, t, offsetof(CPUJumpCache, link_epoch));
-    tcg_out_ld(s, TCG_TYPE_PTR, t, t,
-               offsetof(CPUJumpCache, links[id >> TB_LINK_CHUNK_BITS]));
-    tcg_out_modrm_offset(s, OPC_CMP_GvEv, epoch, t,
-                         (id & ((1 << TB_LINK_CHUNK_BITS) - 1)) * 4);
+    tcg_out_ld(s, TCG_TYPE_I64, pc, TCG_AREG0, pc_ofs);
+    tgen_arithi(s, ARITH_ADD + rexw, pc, delta, 0);
+    tgen_arithi(s, ARITH_OR + rexw, pc, TB_LINK_LOW, 0);
+    tcg_out_st(s, TCG_TYPE_I64, pc, TCG_AREG0, pc_ofs);
+    tcg_out_ld(s, TCG_TYPE_PTR, t, TCG_AREG0, link_ofs);
+    /*
+     * tb_link_miss() writes the displacement (once): it must be aligned.
+     * Entry 0 is never valid.
+     */
+    gap = -((uintptr_t)s->code_ptr + 3) & 3;
+    if (gap) {
+        tcg_out_nopn(s, gap);
+    }
+    tcg_out_opc(s, OPC_CMP_GvEv + P_REXW, pc, 0, t);
+    tcg_out8(s, 0x80 | LOWREGMASK(pc) << 3 | LOWREGMASK(t));
+    tcg_debug_assert(((uintptr_t)s->code_ptr & 3) == 0);
+    tcg_out32(s, 0);
     tcg_out_opc(s, OPC_JCC_long + JCC_JNE, 0, 0, 0);
     miss = s->code_ptr;
     s->code_ptr += 4;
+    /* A prefix without a meaning, instead of a NOP */
+    tcg_out8(s, 0x2e);
     tcg_out_goto_tb(s, n);
+    tcg_debug_assert(s->gen_tb->jmp_insn_offset[n] ==
+                     tcg_ptr_byte_diff(miss - 6, s->code_buf) + TB_LINK_DISP);
 
-    /* This is the cold section. */
+    /*
+     * This is the cold section, and here is where the jump goes if it is not
+     * linked.
+     */
     tcg_patch32(miss, s->code_ptr - miss - 4);
-    tcg_out_modrm_offset(s, OPC_ARITH_EvIz + rexw, ARITH_AND, TCG_AREG0,
+    tcg_out_modrm_offset(s, OPC_ARITH_EvIz + rexw, ARITH_ADD, TCG_AREG0,
                          pc_ofs);
-    tcg_out32(s, -(1 << TB_JC_PAGE_SHIFT));
-    tcg_out_modrm_offset(s, OPC_ARITH_EvIz + rexw, ARITH_OR, TCG_AREG0,
-                         pc_ofs);
-    tcg_out32(s, ofs);
+    tcg_out32(s, ofs - TB_LINK_LOW);
     tcg_out_movi(s, TCG_TYPE_PTR, TCG_REG_EDX, tb | n);
-    tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_R8, id);
     tcg_out_jmp(s, tcg_link_miss);
 
     if (exit) {
@@ -431,11 +461,10 @@ void tb_target_set_jmp_target(const TranslationBlock *tb, int n,
     tcg_out_ldst_thunks(s);
 }""", """    tcg_out_ras_stubs(s);
 
-    /* RDX and R8 are the parameters of tb_link_miss(). */
+    /* RDX is the parameter of tb_link_miss(). */
     tcg_link_miss = tcg_splitwx_to_rx(s->code_ptr);
     tcg_out_pins(s, false, ALL_GENERAL_REGS);
     tcg_out_mov(s, TCG_TYPE_PTR, tcg_target_call_iarg_regs[1], TCG_REG_EDX);
-    tcg_out_mov(s, TCG_TYPE_I32, tcg_target_call_iarg_regs[2], TCG_REG_R8);
     tcg_out_mov(s, TCG_TYPE_PTR, tcg_target_call_iarg_regs[0], TCG_AREG0);
     tcg_out_call_begin(s);
     tcg_out_branch(s, 1, (const tcg_insn_unit *)tb_link_miss);
@@ -459,18 +488,14 @@ sub("target/i386/tcg/translate.c", [
         int64_t delta = (new_pc & TARGET_PAGE_MASK) -
                         (s->pc_save & TARGET_PAGE_MASK);
         int slot = gen_goto_eip_slot(s);
-        uint32_t id = 0;
 
         if (slot >= 0 && delta == (int32_t)delta) {
-            id = tb_link_new();
-        }
-        if (id) {
             bool back = CODE64(s) ? delta < 0
                                   : (uint32_t)new_pc < (uint32_t)s->pc_save;
 
-            tcg_gen_goto_page(tb_num | CODE64(s) << 1 | back << 2, id,
+            tcg_gen_goto_page(tb_num | CODE64(s) << 1 | back << 2,
                               (intptr_t)offsetof(X86CPU,
-                                                 parent_obj.tb_jmp_cache[slot]) -
+                                                 parent_obj.tb_link_page[slot]) -
                               (intptr_t)offsetof(X86CPU, env),
                               offsetof(CPUX86State, eip), delta,
                               new_pc & ~TARGET_PAGE_MASK);
