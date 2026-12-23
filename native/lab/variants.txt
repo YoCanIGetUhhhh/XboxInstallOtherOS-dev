@@ -1,7 +1,7 @@
 # name | steps (files in native/tcg or native/lab) | settings for the run (environment, or cpu=... smp=...)
-rounds=5 ffruns=3 smp=2
-t65 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex |
-tiny | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny |
-t68 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags |
+rounds=6 ffruns=3 smp=2
 t69 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet |
-t69saved | =t69 | store=1
+t70 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern |
+t71 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack |
+idle0 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack idle | QEMU_IDLE_POLL=0
+idle50 | =idle0 | QEMU_IDLE_POLL=50
