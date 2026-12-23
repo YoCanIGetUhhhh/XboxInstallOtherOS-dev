@@ -82,6 +82,8 @@ open(ROOT + "include/tcg/tcg.h", "w").write(s)
 sub("include/exec/translation-block.h", [("""#define TB_STORE_NONE     0
 """, """    /* TB_CHECK_RANGE | TB_CHECK_NONE, see tb_note_crossing() */
     uint8_t range_checks;
+    /* There is or will be a better one, with more checks. */
+    bool superseded;
 #define TB_STORE_NONE     0
 """)])
 
@@ -753,6 +755,9 @@ void tcg_x86_slow_access(CPUArchState *env, const uint8_t *rec, uint64_t *regs,
     }
     x86_slow_access(env, rec, regs, vregs, &addr, &oi);
     if ((addr & ~TARGET_PAGE_MASK) + memop_size(get_memop(oi)) > TARGET_PAGE_SIZE) {
+        if (rec[8] & 128) {
+            return;     /* X86_SLOW_RANGE */
+        }
         /* Do not wait for an exception the next time. */
         tb_note_crossing((uintptr_t)rec + 5 + (int32_t)ldl_he_p(rec + 1), TB_CHECK_RANGE);
     } else if (!(rec[8] & 64)) {
@@ -785,6 +790,7 @@ sub("accel/tcg/tb-internal.h", [("""bool tb_invalidate_phys_page_unwind(tb_page_
 void tb_note_crossing(uintptr_t ra, int check);
 /* From tcg_flat_exception() */
 void tb_note_exception(void);
+void tb_supersede(TranslationBlock *tb);
 """)])
 sub("accel/tcg/cpu-exec.c", [("""            next_tb = cpu_tb_exec(cpu, tb, tb_exit);
 """, """            next_tb = cpu_tb_exec(cpu, tb, tb_exit);
@@ -829,11 +835,10 @@ void tb_note_crossing(uintptr_t ra, int check)
         return;
     }
     phys_pc = tb_page_addr0(tb);
-    if (phys_pc == -1) {
-        return;
+    if (phys_pc != -1) {
+        set_bit_atomic(tb_crossing_hash(phys_pc) * 2 + (check >> 1), tb_crossing);
+        tb_supersede(tb);
     }
-    set_bit_atomic(tb_crossing_hash(phys_pc) * 2 + (check >> 1), tb_crossing);
-    tb_phys_invalidate(tb, -1);
 }
 
 static TranslationBlock *tb_from_store(CPUState *cpu, vaddr pc, uint64_t cs_base,
@@ -844,11 +849,45 @@ static TranslationBlock *tb_from_store(CPUState *cpu, vaddr pc, uint64_t cs_base
             tb->flags != flags || tb->cflags != cflags ||
             (tb_crossing_checks(phys_pc) & ~tb->range_checks) ||
 """),
+("""    TranslationBlock *tb, *existing_tb;
+
+    while ((tb = tcg_store_next(key1, &pos))) {
+""", """    TranslationBlock *tb, *existing_tb, *best = NULL;
+
+ again:
+    while ((tb = tcg_store_next(key1, &pos))) {
+"""),
+("""            !tcg_guest_ahead_same(cpu, pc, host_pc, flags, tb->ahead) ||
+            qatomic_cmpxchg(&tb->store_state, TB_STORE_DORMANT,
+                            TB_STORE_ACTIVE) != TB_STORE_DORMANT) {
+            continue;
+        }
+
+        tb->pc = pc;
+""", """            !tcg_guest_ahead_same(cpu, pc, host_pc, flags, tb->ahead)) {
+            continue;
+        }
+        /* One with more checks was made because it needs them. */
+        if (!best || tb->range_checks > best->range_checks) {
+            best = tb;
+        }
+    }
+    if ((tb = best)) {
+        if (qatomic_cmpxchg(&tb->store_state, TB_STORE_DORMANT,
+                            TB_STORE_ACTIVE) != TB_STORE_DORMANT) {
+            best = NULL;
+            pos = key1;
+            goto again;
+        }
+
+        tb->pc = pc;
+"""),
 ("""    tcg_ctx->gen_tb = tb;
     tcg_ctx->bail_slot = -1;
 """, """    tcg_ctx->gen_tb = tb;
     tcg_ctx->bail_slot = -1;
     tb->range_checks = tb_crossing_checks(phys_pc);
+    tb->superseded = false;
     tcg_ctx->range_checks = tb->range_checks;
 """),
 ])
@@ -859,8 +898,99 @@ if '#include "tb-internal.h"' not in s:
     sys.exit("flat.py: tb-internal.h")
 open(ROOT + "accel/tcg/cputlb.c", "w").write(s)
 
+sub("accel/tcg/cpu-exec.c", [("""        tb->flags == desc->flags &&
+        tb_cflags(tb) == desc->cflags) {
+        /* check next page if needed */
+""", """        tb->flags == desc->flags &&
+        tb_cflags(tb) == desc->cflags && !qatomic_read(&tb->superseded)) {
+        /* check next page if needed */
+""")])
+sub("accel/tcg/tb-maint.c", [
+("""            tb_page_addr0(a) == tb_page_addr0(b) &&
+            tb_page_addr1(a) == tb_page_addr1(b));
+}
+""", """            tb_page_addr0(a) == tb_page_addr0(b) &&
+            tb_page_addr1(a) == tb_page_addr1(b) &&
+            a->range_checks == b->range_checks);
+}
+"""),
+("""/*
+ * In user-mode, call with mmap_lock held.
+ * In !user-mode, if @rm_from_page_list is set, call with the TB's pages'
+ * locks held.
+ */
+""", """/*
+ * Do not look for this block any more: there will be a better one for the same
+ * code.  It is still right, so it does not matter if it runs once more: other
+ * address spaces can have it in their jump caches.  And if the guest changes
+ * the code, both are removed.
+ */
+void tb_supersede(TranslationBlock *tb)
+{
+    int slot = tb_jc_find(tb->flags);
+    CPUState *cpu;
+
+    qatomic_set(&tb->superseded, true);
+    smp_mb();
+    tb_jmp_unlink(tb);
+    CPU_FOREACH(cpu) {
+        if (slot >= 0) {
+            tb_jc_forget(qatomic_read(&cpu->tb_jmp_cache[slot]), tb);
+        }
+    }
+}
+
+/*
+ * In user-mode, call with mmap_lock held.
+ * In !user-mode, if @rm_from_page_list is set, call with the TB's pages'
+ * locks held.
+ */
+"""),
+])
+sub("accel/tcg/tb-jmp-cache.h", [("""void tb_jc_clear(CPUJumpCache *jc);
+""", """void tb_jc_clear(CPUJumpCache *jc);
+/* Remove the entries for this block, whatever its address is. */
+void tb_jc_forget(CPUJumpCache *jc, const TranslationBlock *tb);
+""")])
+sub("accel/tcg/tb-jmp-cache.c", [("""static void tb_jc_drop_work(CPUState *cpu, run_on_cpu_data data)
+{
+""", """/* Also for the jump cache of another vCPU that is running */
+void tb_jc_forget(CPUJumpCache *jc, const TranslationBlock *tb)
+{
+    /* The lower bits of the set only depend on the offset in the page. */
+    const uint32_t low = tb_jc_l2_hash(tb->pc) & ((1 << TB_JC_PAGE_BITS) - 1);
+
+    if (jc == tb_jc_none) {
+        return;
+    }
+    for (int i = 0; i < ARRAY_SIZE(jc->used); i++) {
+        for (uint64_t used = qatomic_read(&jc->used[i]); used; used &= used - 1) {
+            TBJumpEntry *e = jc->l2[(i * 64 + ctz64(used)) << TB_JC_PAGE_BITS | low];
+
+            for (int j = 0; j < 2; j++) {
+                if (qatomic_read(&e[j].code) == tb->tc.ptr) {
+                    qatomic_set(&e[j].code, tcg_code_gen_epilogue);
+                    smp_mb();
+                    tb_jc_remove_l1(jc, qatomic_read(&e[j].pc));
+                }
+            }
+        }
+    }
+}
+
+static void tb_jc_drop_work(CPUState *cpu, run_on_cpu_data data)
+{
+""")])
+
 # the store: other code
 s = open(ROOT + "tcg/store.c.inc").read()
+a = "        tb->cflags &= ~CF_INVALID;\n"
+if s.count(a) != 1:
+    sys.exit("flat.py: store: superseded")
+s = s.replace(a, a + """        if (tb->superseded) {
+            tb->key = 0;
+        }
+""")
 a = "    uint64_t w[3] = { id, cpuinfo, sizeof(TranslationBlock) };\n"
 if s.count(a) != 1:
     sys.exit("flat.py: store_program_id")
@@ -930,6 +1060,14 @@ sub("tcg/tcg.c", [
 """),
 ])
 sub("tcg/i386/tcg-target.c.inc", [
+("""#define X86_SLOW_FILL    64     /* only the TLB, see tcg_out_x86_group_slow() */
+""", """#define X86_SLOW_FILL    64     /* only the TLB, see tcg_out_x86_group_slow() */
+#define X86_SLOW_RANGE   128    /* the block has checks for the end of a page */
+"""),
+("""    fl |= l->nb_lazy ? X86_SLOW_LAZY : 0;
+""", """    fl |= l->nb_lazy ? X86_SLOW_LAZY : 0;
+    fl |= s->range_checks & TB_CHECK_RANGE ? X86_SLOW_RANGE : 0;
+"""),
 ("""/* The access itself: @g is the distance from the guest to the host address. */
 static void tcg_out_x86_access(TCGContext *s, TCGReg data, TCGReg addr, int disp, TCGReg g,
                                MemOpIdx oi, TCGType type, bool is_ld, uint32_t fpu_insn)

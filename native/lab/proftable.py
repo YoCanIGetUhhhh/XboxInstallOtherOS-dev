@@ -9,7 +9,7 @@ for n in N:
         ip, sym, dso = int(m[1], 16), re.sub(r"\.(isra|part|constprop|cold|lto_priv)[.0-9]*", "", m[2].split("+")[0]), m[3]
         if ip >> 63 or "kernel" in dso or "kallsyms" in dso: k = "kernel: " + sym; g = "KERNEL"
         elif "qemu" in dso or "bin/" in dso or dso.rstrip("/").split("/")[-1] == n: k = "emulator: " + sym; g = "EMULATOR"
-        elif "anon" in dso or "unknown" in dso or "JIT" in dso or dso.startswith("//"): k = g = "GENERATED CODE"
+        elif "anon" in dso or "unknown" in dso or re.search(r"perf-\d+.map", dso) or "JIT" in dso or dso.startswith("//"): k = g = "GENERATED CODE"
         else: k = "library: " + dso.split("/")[-1] + " " + sym; g = "LIBRARIES"
         c[k] += 1 / F; c["ALL"] += 1 / F
         if k != g: c[g] += 1 / F
