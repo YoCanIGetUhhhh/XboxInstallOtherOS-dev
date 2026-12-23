@@ -62,6 +62,7 @@ jobs:
           cd test
           gcc --version | head -1
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          python -m pip install -q zstandard
           which zstd; U=http://archive.ubuntu.com/ubuntu
           python ../native/gpu/get_kernel_gpu.py $U noble-updates
           python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
