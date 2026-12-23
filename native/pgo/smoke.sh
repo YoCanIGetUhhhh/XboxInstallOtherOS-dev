@@ -46,16 +46,20 @@ if [ "$result" = FAIL ]; then
 fi
 # Turbo has its own code generator changes: compare 60000 random programs with the results of a real CPU
 case "$L" in turbo*)
-    for smp in 1 3; do
+    # "saved": with the code that the first start has written to a file, see native/tcg/store.c.inc
+    rm -f codestore.bin
+    for run in 1 3 "3 fill" "3 saved" "3 saved"; do
+        smp=${run%% *}; store=""; [ "$run" = "$smp" ] || store="$R/pgo-tools/codestore.bin"
         rm -f cputest-serial.txt cputest-out.txt
-        timeout 600 ./pgo_runner.exe "$DLL" "$R/pgo-tools/cputest-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
+        UWP_TB_STORE="$store" timeout 600 ./pgo_runner.exe "$DLL" "$R/pgo-tools/cputest-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
             -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp $smp -m 1024 -nodefaults -display none -monitor none -serial file:cputest-serial.txt \
             -kernel vmlinuz -initrd "$R/native/pgo/cputest/cputest.cpio.gz" -append "console=ttyS0 quiet loglevel=3 panic=-1 $([ $smp = 1 ] || echo mitigations=off)" -no-reboot > /dev/null 2>&1
         r=$(grep -a "^CPUTEST" cputest-serial.txt 2>/dev/null | tr -d '\r')
-        echo "=== CPU test with $smp virtual CPU(s): ${r:-CPUTEST FAIL (no result)}" >> "$OUT"
+        echo "=== CPU test with $run virtual CPU(s): ${r:-CPUTEST FAIL (no result)}" >> "$OUT"
+        grep -a "^translations:" cputest-out.txt 2>/dev/null >> "$OUT"
         grep -a "TEST\|^speed   4096" cputest-serial.txt 2>/dev/null >> "$OUT"
         if [ "$r" != "CPUTEST PASS" ]; then
-            echo "::warning::CPU test failed on engine $L with $smp virtual CPU(s)"
+            echo "::warning::CPU test failed on engine $L with $run virtual CPU(s)"
             grep -a -A12 "^DIFF" cputest-serial.txt 2>/dev/null | head -n 60 >> "$OUT"
             tail -c 1200 cputest-serial.txt >> "$OUT" 2>/dev/null; tail -n 15 cputest-out.txt >> "$OUT" 2>/dev/null
         fi

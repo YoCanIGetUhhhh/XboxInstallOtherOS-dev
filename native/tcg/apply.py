@@ -23,6 +23,10 @@
   loop      Blocks with code in two pages, STI and STAC/CLAC no longer return to the main loop.
   tlbfast   The usual walk of the guest's page tables is one short function that remembers the last level of tables.
   tbindex   A table instead of a search tree finds the block for an address in the generated code.
+  tiny      Translated blocks take a third less memory, and their code does not depend on where the program is loaded.
+  evict     When the memory for translated code is full, only its oldest part is thrown away, not everything.
+  store     Translated code is saved in a file and used again after the next start.
+  fpflags   Calculations of QEMU itself do not leave flags in the guest's MXCSR.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -30,7 +34,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

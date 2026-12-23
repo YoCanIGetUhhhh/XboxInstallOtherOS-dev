@@ -108,6 +108,12 @@ namespace XboxVmHost
         private static string CpuTuneOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cputune.off"); } }
         private static bool CpuTuneOn { get { try { return !File.Exists(CpuTuneOffFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
+        // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
+        // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
+        private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
+        private static string CodeStorePath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.bin"); } }
+        private static bool CodeStoreOn { get { try { return !File.Exists(CodeStoreOffFlagPath); } catch { return true; } } }
+        private static long CodeStoreMb { get { try { return File.Exists(CodeStorePath) ? new FileInfo(CodeStorePath).Length / 1048576 : 0; } catch { return 0; } } }
         private DateTime _vmStartedAt;
         private long _peakMemMb;
         private DateTime _lastPeakSample = DateTime.MinValue;
@@ -128,7 +134,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -158,6 +164,8 @@ namespace XboxVmHost
                     try { if (File.Exists(QemuDebugPath)) sb.Append("--- QEMU debug messages (end) ---\n").Append(ReadLogTail(QemuDebugPath)).Append("\n"); } catch { }
                     File.WriteAllText(CrashPath, sb.ToString());
                     File.Delete(FlagPath);
+                    // After a real crash (not just a closed app) start without the saved code, in case it was the reason.
+                    try { if (File.Exists(CrashLogPath) && new FileInfo(CrashLogPath).Length > 0 && ReadSharedText(CrashLogPath).Contains("0xC0000")) File.Delete(CodeStorePath); } catch { }
                 }
                 if (File.Exists(CrashPath)) shown = ReadLogTail(CrashPath);
                 else
@@ -800,7 +808,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1024,6 +1032,9 @@ namespace XboxVmHost
                 CpuTuneButton.Content = CpuTuneOn ? "CPU tuning for emulation: ON (press to turn off)" : "CPU tuning for emulation: off (press to turn on)";
                 HpetButton.Content = HpetOn ? "Fast guest clock (HPET): ON (press to turn off)" : "Fast guest clock (HPET): off (press to turn on)";
                 PadButton.Content = PadOn ? "Controller in Linux: ON (press to turn off)" : "Controller in Linux: off (press to turn on)";
+                CodeStoreButton.Content = CodeStoreOn ? "Faster starts: ON (press to turn off)" : "Faster starts: off (press to turn on)";
+                ClearCodeStoreButton.Content = "Clear saved code (" + CodeStoreMb + " MB)";
+                ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1198,6 +1209,29 @@ namespace XboxVmHost
                 else { File.Delete(HpetOffFlagPath); SettingsMsg.Text = "Fast guest clock on (HPET on): Linux can keep the fast TSC clock. Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void CodeStoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (CodeStoreOn) { File.WriteAllText(CodeStoreOffFlagPath, "off"); SettingsMsg.Text = "Faster starts turned off: everything is translated again each time. Used the next time Linux starts."; }
+                else { File.Delete(CodeStoreOffFlagPath); SettingsMsg.Text = "Faster starts on: translated code is saved (up to 512 MB) and used again. Linux and programs start faster from the second time on (engine QEMU 10.0 Turbo)."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void ClearCodeStoreButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                long mb = CodeStoreMb;
+                File.Delete(CodeStorePath);
+                SettingsMsg.Text = "Saved code removed (" + mb + " MB). The next start is a slow one again and saves it anew.";
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not remove the saved code: " + ex.Message; }
             RefreshStatus();
         }
 
@@ -1710,6 +1744,19 @@ namespace XboxVmHost
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
                 else SetEnvVar("UWP_SHADER_CACHE", null);
+                {
+                    var ce = CurrentEngine;
+                    bool use = CodeStoreOn && ce != null && ce[0] == "qemu_turbo";
+                    long free = 0;
+                    try { free = FreeBytes(); } catch { }
+                    if (use && CodeStoreMb == 0 && free > 0 && free < 1024L * 1024 * 1024)
+                    {
+                        use = false;
+                        Log("Faster starts: not used, less than 1 GB of storage is free for the app.");
+                    }
+                    SetEnvVar("UWP_TB_STORE", use ? CodeStorePath : null);
+                    if (use) Log("Faster starts: " + (CodeStoreMb > 0 ? CodeStoreMb + " MB of translated code saved so far." : "nothing saved yet, from the next start on it is used."));
+                }
                 int saved = 0;
                 try { if (Directory.Exists(ShaderCacheDir)) saved = Directory.GetFiles(ShaderCacheDir, "*.bin").Length; } catch { }
                 Log("Switches: " + SwitchText() + (ShaderCacheOn ? " (" + saved + " GPU programs saved so far)" : ""));
