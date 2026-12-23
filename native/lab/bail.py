@@ -533,9 +533,29 @@ static void tcg_out_x86_retry(TCGContext *s, TCGLabelQemuLdst *l)
 # the common code
 ("""static void tcg_out_goto_pc_miss(TCGContext *s)
 {
-""", """static const tcg_insn_unit *tcg_out_goto_pc_miss(TCGContext *s)
+""", """/*
+ * @no_group: the block is one with CF_NO_GROUP.  If it has been removed, the
+ * main loop would only start the same block as before again.
+ */
+static const tcg_insn_unit *tcg_out_goto_pc_miss(TCGContext *s, bool no_group)
 {
     const tcg_insn_unit *start = tcg_splitwx_to_rx(s->code_ptr);
+"""),
+("""    tcg_insn_unit *found, *slow, *undo;
+
+""", """    tcg_insn_unit *found, *slow, *undo, *gone = NULL;
+
+"""),
+("""    tcg_out_ld(s, TCG_TYPE_PTR, code, e2, offsetof(TBJumpEntry, code));
+    tcg_out_st(s, TCG_TYPE_PTR, pc, e1, offsetof(TBJumpEntry, pc));
+""", """    tcg_out_ld(s, TCG_TYPE_PTR, code, e2, offsetof(TBJumpEntry, code));
+    if (no_group) {
+        tcg_out_lea_code(s, t, tcg_code_gen_epilogue);
+        tgen_arithr(s, ARITH_CMP + P_REXW, code, t);
+        tcg_out_opc(s, OPC_JCC_short + JCC_JE, 0, 0, 0);
+        gone = s->code_ptr++;
+    }
+    tcg_out_st(s, TCG_TYPE_PTR, pc, e1, offsetof(TBJumpEntry, pc));
 """),
 ("""    tcg_goto_pc_miss = tcg_splitwx_to_rx(s->code_ptr);
 
@@ -546,6 +566,9 @@ static void tcg_out_x86_retry(TCGContext *s, TCGLabelQemuLdst *l)
     tcg_out_pins(s, false, ALL_GENERAL_REGS);
 }
 """, """    tcg_patch8(slow, s->code_ptr - slow - 1);
+    if (gone) {
+        tcg_patch8(gone, s->code_ptr - gone - 1);
+    }
     tcg_out_pins(s, false, ALL_GENERAL_REGS);
     return start;
 }
@@ -568,7 +591,8 @@ static void tcg_out_goto_pc_lookup(TCGContext *s, const void *func)
 static void tcg_out_bail_stub(TCGContext *s)
 {
     const TCGReg pc = TCG_REG_ECX, t = TCG_REG_EAX, jc = TCG_REG_EDX;
-    const tcg_insn_unit *miss = tcg_out_goto_pc_miss(s);
+    const TCGReg code = TCG_REG_R10;
+    const tcg_insn_unit *miss = tcg_out_goto_pc_miss(s, true);
 
     tcg_out_goto_pc_lookup(s, tb_lookup_no_group);
 
@@ -598,8 +622,12 @@ static void tcg_out_bail_stub(TCGContext *s)
                          offsetof(TBJumpEntry, pc));
     tcg_out_opc(s, OPC_JCC_long + JCC_JNE, 0, 0, 0);
     tcg_out32(s, tcg_pcrel_diff(s, miss) - 4);
-    tcg_out_modrm_offset(s, OPC_GRP5, EXT5_JMPN_Ev, t,
-                         offsetof(TBJumpEntry, code));
+    tcg_out_ld(s, TCG_TYPE_PTR, code, t, offsetof(TBJumpEntry, code));
+    tcg_out_lea_code(s, jc, tcg_code_gen_epilogue);
+    tgen_arithr(s, ARITH_CMP + P_REXW, code, jc);
+    tcg_out_opc(s, OPC_JCC_long + JCC_JE, 0, 0, 0);
+    tcg_out32(s, tcg_pcrel_diff(s, miss) - 4);
+    tcg_out_modrm(s, OPC_GRP5, EXT5_JMPN_Ev, code);
 }
 """),
 ("""    tcg_out_goto_pc_miss(s);
@@ -609,7 +637,7 @@ static void tcg_out_bail_stub(TCGContext *s)
     tcg_out_ld(s, TCG_TYPE_PTR, TCG_REG_ESP, TCG_AREG0, NEG_OFS(ras_sp));
     tcg_out_pins(s, true, tcg_target_call_clobber_regs);
     tcg_out_modrm(s, OPC_GRP5, EXT5_JMPN_Ev, TCG_REG_EAX);
-""", """    tcg_goto_pc_miss = tcg_out_goto_pc_miss(s);
+""", """    tcg_goto_pc_miss = tcg_out_goto_pc_miss(s, false);
     tcg_out_goto_pc_lookup(s, helper_lookup_tb_ptr);
     tcg_out_bail_stub(s);
 """),

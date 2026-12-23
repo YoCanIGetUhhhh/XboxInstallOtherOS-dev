@@ -10,7 +10,7 @@ jobs:
   lab:
     strategy:
       fail-fast: false
-      matrix: {copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}     # the machines differ: look at "Model name" in the log; from 3 on only those with counters
+      matrix: {copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]}     # the machines differ: look at "Model name" in the log; from 3 on only those with counters
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
