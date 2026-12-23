@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bigtlb.py <qemu-src> (after flat.py): the TLB can have up to 32768 entries for each mode instead of 4096.
+"""bigtlb.py <qemu-src> (after flat.py): the TLB can have up to 16384 entries for each mode instead of 4096.
 
 Generated code uses the tables of flat.py, so the size of the TLB does not slow it down any more, and three of four new
 entries threw away one that was still in use: a browser needs more than 16 MB.

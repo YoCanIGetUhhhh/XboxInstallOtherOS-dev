@@ -71,6 +71,8 @@ static inline bool ramblock_offset(RAMBlock *block, const void *host,
 
 /* All of the guest's main memory, if it has gaps; otherwise both are 0 */
 extern uintptr_t ram_gapped_start, ram_gapped_size;
+/* In accel/tcg: can and may generated code use memory with gaps? */
+bool tcg_wants_gapped_ram(void);
 """),
 ("""    uint64_t host_addr_offset =
             (uint64_t)(uintptr_t)(host_addr - (void *)rb->host);
@@ -283,10 +285,6 @@ s = open(ROOT + "system/physmem.c").read()
 a = '#include "exec/ram_addr.h"\n'
 if s.count(a) != 1:
     sys.exit("gap.py: physmem.c: include")
-s = s.replace(a, a + """
-/* In accel/tcg: can and may generated code use memory with gaps? */
-bool tcg_wants_gapped_ram(void);
-""")
 if '#include "qemu/units.h"' not in s:
     s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#include "qemu/units.h"\n', 1)
 open(ROOT + "system/physmem.c", "w").write(s)
@@ -339,7 +337,6 @@ s += """
  * Memory with gaps is for the shorter address checks of generated code, see
  * tcg_out_flat_check().  UWP_FLAT=0 in the environment switches both off.
  */
-bool tcg_wants_gapped_ram(void);
 bool tcg_wants_gapped_ram(void)
 {
 #ifdef _WIN32

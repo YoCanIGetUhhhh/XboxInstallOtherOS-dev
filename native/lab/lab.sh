@@ -29,16 +29,17 @@ cat > one.sh <<'EOS'
 #!/bin/bash
 # one.sh name round
 n=$1; r=$2; smp=$SMP; cpu=max,-la57,-pku,-3dnow,-3dnowext; store=; tb=512
-for x in $(cat bin/$n.set); do case $x in store=1) store=$PWD/$n.store;; smp=*) smp=${x#smp=};; cpu=*) cpu=${x#cpu=};; tb=*) tb=${x#tb=};; *) export "$x";; esac; done
+vsmp=1; vthr=1
+for x in $(cat bin/$n.set); do case $x in store=1) store=$PWD/$n.store;; vthr=*) vthr=${x#vthr=}; vsmp=;; pin=*) export LAB_PIN=$(python3 ../native/lab/pinorder.py ${x#pin=});; smp=*) smp=${x#smp=};; cpu=*) cpu=${x#cpu=};; tb=*) tb=${x#tb=};; *) export "$x";; esac; done
 [ -n "$store" ] && export UWP_TB_STORE=$store
 echo ${THP:-madvise} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled > /dev/null    # never: 4 KB pages only, as on Windows
 PERF=; [ -n "$HWC" ] && PERF="perf stat -x, -o stat.$n -e $HWC"
 /usr/bin/time -o time.$n -f "%U %S %e" $PERF timeout 900 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp $smp -m 2560 -nodefaults -kernel vmlinuz -initrd small.cpio \
   -drive file=ff.cpio,format=raw,if=virtio,readonly=on,file.locking=off -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet loglevel=3 panic=-1 ffruns=$FFRUNS" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > out.$n
 if [ $r != fill ]; then
-  UWP_TB_STORE= timeout 300 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp 1 -m 1500 -nodefaults -kernel vmlinuz -initrd vid.cpio \
-    -append "console=ttyS0 quiet loglevel=3 panic=-1 vthreads=1 vruns=2" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > vid.$n
-  V=$(grep -a "^VID /" vid.$n | sed 's/.*VID .//; s/_.* utime=/ /; s/s stime.*//' | sort -k2 -n | awk '!($1 in m){m[$1]=$2; o[++k]=$1} END{for(i=1;i<=k;i++) printf "%s %s ", o[i], m[o[i]]}')
+  UWP_TB_STORE= timeout 300 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp ${vsmp:-$smp} -m 1500 -nodefaults -kernel vmlinuz -initrd vid.cpio \
+    -append "console=ttyS0 quiet loglevel=3 panic=-1 vthreads=$vthr vruns=2" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > vid.$n
+  V=$(grep -a "^VID /" vid.$n | if [ $vthr = 1 ]; then sed 's/.*VID .//; s/_.* utime=/ /; s/s stime.*//'; else sed 's/.*VID .//; s/_.* rtime=/ /; s/s *$//'; fi | sort -k2 -n | awk '!($1 in m){m[$1]=$2; o[++k]=$1} END{for(i=1;i<=k;i++) printf "%s %s ", o[i], m[o[i]]}')
 fi
 [ -n "$HWC" ] && [ $r != fill ] && awk -F, -v n=$n '/^[0-9]/{printf "%s %s %s\n", n, $3, $1}' stat.$n >> hw.txt
 t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') sys $(echo $t | awk '{print $2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') $V sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
@@ -50,7 +51,7 @@ if perf stat -e cycles,instructions true 2>&1 | grep -q "[0-9] *instructions"; t
   export HWC=$E; perf stat -e cpu/event=0x80,umask=0x4,name=icache_stall/,cpu/event=0x24,umask=0x24,name=l2_code_miss/,cpu/event=0xad,umask=0x80,name=resteer/,cpu/event=0x9c,umask=0x1,name=fe_bubbles/ true > /dev/null 2>&1 &&
   export HWC=$E,cpu/event=0x80,umask=0x4,name=icache_stall/,cpu/event=0x24,umask=0x24,name=l2_code_miss/,cpu/event=0xad,umask=0x80,name=resteer/,cpu/event=0x9c,umask=0x1,name=fe_bubbles/
 fi
-echo "counters: $HWC"; : > hw.txt
+lscpu -e; echo "counters: $HWC"; : > hw.txt
 for n in "${names[@]}"; do grep -q store=1 bin/$n.set && bash one.sh $n fill; done
 : > results.txt
 for r in $(seq $rounds); do for n in "${names[@]}"; do bash one.sh $n $r | tee -a results.txt; done; done

@@ -70,6 +70,12 @@ extern uintptr_t tcg_flat_crossing;
 #define TB_CHECK_NONE   2       /* ... of a page which is not in the table */
 /* An exception in generated code or in the table: true to go on at *@pc */
 bool tcg_flat_exception(uintptr_t addr, uintptr_t *pc);
+/*
+ * Generated code which reads from @addr with the stack pointer @stack.  Returns
+ * TCG_FLAT_SLOW if an exception has led to the slow path.
+ */
+extern uint64_t (*tcg_flat_test)(const void *addr, void *stack);
+#define TCG_FLAT_SLOW  0x51
 
 void tcg_x86_slow_access(""")])
 s = open(ROOT + "include/tcg/tcg.h").read()
@@ -96,6 +102,7 @@ FLAT_C = r'''/*
  * SPDX-License-Identifier: LGPL-2.1-or-later
  */
 #include "qemu/units.h"
+#include "qemu/timer.h"
 #ifndef _WIN32
 #include <sys/mman.h>
 #include <signal.h>
@@ -103,7 +110,9 @@ FLAT_C = r'''/*
 #endif
 
 bool tcg_flat;
+uint64_t (*tcg_flat_test)(const void *addr, void *stack);
 uintptr_t tcg_flat_crossing;
+extern unsigned int tcg_max_ctxs;
 static int tcg_flat_crossing_check;
 
 /* The parts that get their memory at once: 16 KB of the table are 8 MB of the guest. */
@@ -183,18 +192,25 @@ static void flat_decommit(void *p)
 #endif
 }
 
-/* A table for the pages from @lo to @hi */
+/* The addresses for all tables */
+#define FLAT_GUARD          (64 * KiB)
+static char *flat_area;
+static size_t flat_area_size;
+
+/* A table for the pages from @lo to @hi.  Only for the main thread. */
 static int64_t *flat_new(int64_t lo, int64_t hi, uint32_t *total)
 {
-    const size_t guard = 64 * KiB;
+    const size_t guard = FLAT_GUARD;
     size_t size = (hi - lo) * 8 + 2 * guard;
     unsigned i = qatomic_read(&flat_nb_tables);
     FlatTable *t = &flat_tables[i];
-    void *p;
+    void *p = flat_area;
 
-    if (i == FLAT_MAX_TABLES || !(p = flat_reserve(size))) {
+    if (i == FLAT_MAX_TABLES || size > flat_area_size) {
         return NULL;
     }
+    flat_area += size;
+    flat_area_size -= size;
     t->start = (uintptr_t)p;
     t->end = t->start + size;
     t->lo = lo;
@@ -384,30 +400,118 @@ static bool flat_handler_init(void)
 }
 #endif
 
-/* Before the first vCPU is made: is the memory of the guest as it has to be? */
+/*
+ * The file with the number of starts in a row which have ended within the first
+ * seconds, from the environment variable UWP_FLAT_MARK.  After two of them the
+ * tables are not used any more: maybe this system does not like the exceptions.
+ */
+static FILE *flat_mark_open(bool wr)
+{
+#ifdef _WIN32
+    /* getenv() does not see what the program has set after its start. */
+    wchar_t path[600];
+    DWORD n = GetEnvironmentVariableW(L"UWP_FLAT_MARK", path, ARRAY_SIZE(path));
+
+    return n == 0 || n >= ARRAY_SIZE(path) ? NULL : _wfopen(path, wr ? L"wb" : L"rb");
+#else
+    const char *path = getenv("UWP_FLAT_MARK");
+
+    return path && path[0] ? fopen(path, wr ? "wb" : "rb") : NULL;
+#endif
+}
+
+static int flat_mark_read(void)
+{
+    FILE *f = flat_mark_open(false);
+    int c = f ? fgetc(f) : '0';
+
+    if (f) {
+        fclose(f);
+    }
+    return c >= '0' && c <= '9' ? c - '0' : 0;
+}
+
+static void flat_mark_write(int n)
+{
+    FILE *f = flat_mark_open(true);
+
+    if (f) {
+        fputc('0' + n, f);
+        fclose(f);
+    }
+}
+
+static void flat_works(void *opaque)
+{
+    flat_mark_write(0);
+}
+
+/* Do exceptions in generated code go on where they should? */
+static bool flat_try(void)
+{
+    /* As in tb_ras_init(): the exception needs some of it. */
+    const size_t size = 64 * KiB;
+    char *stack = qemu_memalign(size, size);
+    uint32_t total = 0;
+    int64_t *e = flat_new(0, FLAT_CHUNK_PAGES, &total);
+    bool ok = e != NULL;
+
+    /* An entry that does not exist yet */
+    ok = ok && tcg_flat_test(e + 5, stack + size - 256) == (uint64_t)flat_none(5) && total == 1;
+    /* The gap behind the first page of the guest */
+    ok = ok && tcg_flat_test((void *)(ram_gapped_start + TARGET_PAGE_SIZE), stack + size - 256) == TCG_FLAT_SLOW;
+    /* No address */
+    ok = ok && tcg_flat_test((void *)(uintptr_t)flat_none(0), stack + size - 256) == TCG_FLAT_SLOW;
+    ok = ok && tcg_flat_test((void *)ram_gapped_start, stack + size - 256) == ldq_he_p((void *)ram_gapped_start);
+    qatomic_set(&tcg_flat_crossing, 0);
+    qemu_vfree(stack);
+    return ok;
+}
+
+/* Before the first vCPU is made: can this be used here? */
 static void tlb_flat_init(void)
 {
     static bool done;
-    void *p;
+    const size_t user = FLAT_HALF * 8 + 2 * FLAT_GUARD;
+    const char *msg = NULL;
+    int starts;
 
     if (done) {
         return;
     }
     done = true;
-    if (!ram_gapped_size || qemu_real_host_page_size() != TARGET_PAGE_SIZE) {
+    if (!tcg_wants_gapped_ram()) {
+        msg = "off";
+    } else if (!ram_gapped_size || qemu_real_host_page_size() != TARGET_PAGE_SIZE) {
+        msg = "not used, the memory has no gaps";
+    } else if (flat_mark_read() >= 2) {
+        msg = "not used, because of the last starts";
+    }
+    if (msg) {
+        fprintf(stderr, "memory table: %s\n", msg);
         return;
     }
-    /* Will there be enough addresses for all tables? */
-    p = flat_reserve(8 * (size_t)TiB);
-    if (!p) {
+
+    /* For each virtual CPU: the kernel, and the programs; and one for flat_try() */
+    flat_area_size = tcg_max_ctxs * 2 * (2 * user + TLB_NB_CTX * user) + MiB;
+    flat_area = flat_reserve(flat_area_size);
+    if (!flat_area) {
+        fprintf(stderr, "memory table: not used, no addresses\n");
         return;
     }
-#ifdef _WIN32
-    VirtualFree(p, 0, MEM_RELEASE);
-#else
-    munmap(p, 8 * (size_t)TiB);
-#endif
+    starts = flat_mark_read();
+    flat_mark_write(starts + 1);
     tcg_flat = flat_handler_init();
+    if (tcg_flat) {
+        tcg_flat = flat_try();
+    }
+    if (!tcg_flat) {
+        fprintf(stderr, "memory table: not used, the test has failed\n");
+        return;
+    }
+    fprintf(stderr, "memory table: on\n");
+    timer_mod(timer_new_ms(QEMU_CLOCK_REALTIME, flat_works, NULL),
+              qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 30000);
 }
 
 static bool flat_mode(int mmu_idx)
@@ -687,19 +791,16 @@ rep("""    copy_tlb_helper_locked(te, &tn);
 rep("""    /* All tlbs are initialized flushed. */
 """, """    /* Everything about the memory of the guest is known now. */
     tlb_flat_init();
-    tlb_flat_alloc(cpu, cs->ctx[0].d, true);
+    /* For all address spaces: flat_new() is not for several threads at once. */
+    for (i = 0; i < TLB_NB_CTX; i++) {
+        tlb_flat_alloc(cpu, cs->ctx[i].d, i == 0);
+    }
     for (i = 0; i < 2; i++) {
         cpu->neg.flat[0][i] = cs->ctx[0].d[0].flat[i];
         cpu->neg.flat[1][i] = cs->ctx[0].d[2].flat[i];
     }
 
     /* All tlbs are initialized flushed. */
-""")
-rep("""    if (!best->used) {
-        for (int i = 0; i < NB_MMU_MODES; i++) {
-""", """    if (!best->used) {
-        tlb_flat_alloc(cpu, best->d, false);
-        for (int i = 0; i < NB_MMU_MODES; i++) {
 """)
 rep("""            cpu->neg.tlb.d[i] = &next->d[i];
         }
@@ -1060,6 +1161,37 @@ sub("tcg/tcg.c", [
 """),
 ])
 sub("tcg/i386/tcg-target.c.inc", [
+("""    tcg_out_ldst_thunks(s);
+}
+
+static void tcg_out_tb_start(TCGContext *s)
+""", """    tcg_out_ldst_thunks(s);
+
+    /* For flat_try(): an access as in tcg_out_flat_check() */
+    {
+        const TCGReg addr = tcg_target_call_iarg_regs[0], stack = tcg_target_call_iarg_regs[1];
+        tcg_insn_unit *slow;
+
+        tcg_flat_test = (void *)tcg_splitwx_to_rx(s->code_ptr);
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_RAX, TCG_REG_ESP);
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_ESP, stack);
+        tgen_arithr(s, ARITH_XOR, TCG_REG_R8, TCG_REG_R8);
+        tcg_out_opc(s, OPC_JCC_long + JCC_JL, 0, 0, 0);
+        slow = s->code_ptr;
+        s->code_ptr += 4;
+        tcg_out_ld(s, TCG_TYPE_I64, TCG_REG_R8, addr, 0);
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_ESP, TCG_REG_RAX);
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_RAX, TCG_REG_R8);
+        tcg_out_opc(s, OPC_RET, 0, 0, 0);
+        tcg_patch32(slow, s->code_ptr - slow - 4);
+        tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_ESP, TCG_REG_RAX);
+        tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_RAX, TCG_FLAT_SLOW);
+        tcg_out_opc(s, OPC_RET, 0, 0, 0);
+    }
+}
+
+static void tcg_out_tb_start(TCGContext *s)
+"""),
 ("""#define X86_SLOW_FILL    64     /* only the TLB, see tcg_out_x86_group_slow() */
 """, """#define X86_SLOW_FILL    64     /* only the TLB, see tcg_out_x86_group_slow() */
 #define X86_SLOW_RANGE   128    /* the block has checks for the end of a page */
