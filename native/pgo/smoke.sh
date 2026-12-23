@@ -48,15 +48,18 @@ fi
 case "$L" in turbo*)
     # "saved": with the code that the first start has written to a file, see native/tcg/store.c.inc
     rm -f codestore.bin
-    for run in 1 3 "3 fill" "3 saved" "3 saved"; do
-        smp=${run%% *}; store=""; [ "$run" = "$smp" ] || store="$R/pgo-tools/codestore.bin"
+    # "no table": without the table of the memory's pages, see native/tcg/flat.py ("Fast memory access" in the app)
+    for run in 1 3 "3 fill" "3 saved" "3 saved" "3 no table"; do
+        smp=${run%% *}; store=""; table=""
+        case "$run" in *fill|*saved) store="$R/pgo-tools/codestore.bin";; *table) table=0;; esac
         rm -f cputest-serial.txt cputest-out.txt
-        UWP_TB_STORE="$store" timeout 600 ./pgo_runner.exe "$DLL" "$R/pgo-tools/cputest-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
+        UWP_FLAT="$table" UWP_TB_STORE="$store" timeout 600 ./pgo_runner.exe "$DLL" "$R/pgo-tools/cputest-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
             -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp $smp -m 1024 -nodefaults -display none -monitor none -serial file:cputest-serial.txt \
             -kernel vmlinuz -initrd "$R/native/pgo/cputest/cputest.cpio.gz" -append "console=ttyS0 quiet loglevel=3 panic=-1 $([ $smp = 1 ] || echo mitigations=off)" -no-reboot > /dev/null 2>&1
         r=$(grep -a "^CPUTEST" cputest-serial.txt 2>/dev/null | tr -d '\r')
         echo "=== CPU test with $run virtual CPU(s): ${r:-CPUTEST FAIL (no result)}" >> "$OUT"
-        grep -a "^translations:" cputest-out.txt 2>/dev/null >> "$OUT"
+        grep -a "^translations:\|^memory" cputest-out.txt 2>/dev/null >> "$OUT"
+        [ -z "$table" ] && { grep -qa "^memory table: on" cputest-out.txt 2>/dev/null || echo "::warning::Engine $L does not use the memory table"; }
         grep -qa "^translations:.*damaged" cputest-out.txt 2>/dev/null && echo "::warning::Engine $L could not use all of its saved code"
         grep -a "TEST\|^speed   4096" cputest-serial.txt 2>/dev/null >> "$OUT"
         if [ "$r" != "CPUTEST PASS" ]; then

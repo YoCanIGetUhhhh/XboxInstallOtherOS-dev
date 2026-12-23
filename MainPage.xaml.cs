@@ -111,6 +111,20 @@ namespace XboxVmHost
         // Smooth graphics (GPU screen modes): Linux goes on while the GPU works, and does not wait for a timer after each picture.
         private static string GpuSmoothOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpusmooth.off"); } }
         private static bool GpuSmoothOn { get { try { return !File.Exists(GpuSmoothOffFlagPath); } catch { return true; } } }
+        // Fast memory access: the Turbo engine looks up where a page of Linux's memory is in one big table, and lets the CPU
+        // find accesses over the end of a page. That needs exceptions, so the engine counts starts that ended within 30
+        // seconds in the .mark file: after two in a row it does not use the table until this switch is pressed again.
+        private static string FastMemOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "fastmem.off"); } }
+        private static string FastMemMarkPath
+        {
+            get
+            {
+                var v = Windows.ApplicationModel.Package.Current.Id.Version;
+                return Path.Combine(ApplicationData.Current.LocalFolder.Path, "fastmem-" + v.Major + "." + v.Minor + "." + v.Build + "." + v.Revision + ".mark");
+            }
+        }
+        private static bool FastMemOn { get { try { return !File.Exists(FastMemOffFlagPath); } catch { return true; } } }
+        private static bool FastMemFailed { get { try { return File.Exists(FastMemMarkPath) && string.CompareOrdinal(File.ReadAllText(FastMemMarkPath), "2") >= 0; } catch { return false; } } }
         // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
         // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
         private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
@@ -137,7 +151,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -811,7 +825,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1039,6 +1053,7 @@ namespace XboxVmHost
                 ClearCodeStoreButton.Content = "Clear saved code (" + CodeStoreMb + " MB)";
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
+                FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1245,6 +1260,18 @@ namespace XboxVmHost
             {
                 if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time Linux starts."; }
                 else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void FastMemButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (FastMemOn && FastMemFailed) { File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access is tried again the next time Linux starts."; }
+                else if (FastMemOn) { File.WriteAllText(FastMemOffFlagPath, "off"); SettingsMsg.Text = "Fast memory access turned off: the way of 1.2.99 and older. Used the next time Linux starts."; }
+                else { File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access on: shorter checks for each memory access (engine QEMU 10.0 Turbo). Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1758,6 +1785,8 @@ namespace XboxVmHost
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
+                SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
+                SetEnvVar("UWP_FLAT_MARK", FastMemMarkPath);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
                 else SetEnvVar("UWP_SHADER_CACHE", null);
                 {

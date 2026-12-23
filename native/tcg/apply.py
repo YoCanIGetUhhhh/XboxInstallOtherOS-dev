@@ -39,6 +39,15 @@
   bail      Only the first access of a group is checked; if that fails, the instruction starts again without groups.
   invert    Loops need one jump less for each round.
   peep      R8 to R15 are loaded directly to where they are needed; shifts do not mask their count twice.
+  gap       Behind each page of the guest's memory are 4 KB that cannot be accessed: the host CPU finds accesses over the
+            end of a page.
+  flat      One table with an entry for each page of an address space takes the place of the TLB in generated code: an
+            address check has 7 instructions in place of 10, and reads 2 values in place of 4.
+  base      The address of this table stays in a register: 5 or 6 instructions, and one value.
+  bigtlb    The TLB behind it can be four times as large, because its size does not slow down generated code any more.
+  protect   Closes a gap of QEMU itself: code that one virtual CPU changed just while another one translated it could stay
+            in its old form (rare crashes of the guest's kernel).
+  store2    Finds more of the saved code: thousands of functions begin with the same bytes, which were not told apart.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -46,7 +55,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
