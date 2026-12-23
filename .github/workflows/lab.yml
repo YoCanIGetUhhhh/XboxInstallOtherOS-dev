@@ -24,5 +24,10 @@ jobs:
           path: ~/.cache/ccache
           key: lab-ccache-${{ github.run_id }}-${{ matrix.copy }}
           restore-keys: lab-ccache-
+      - name: Are there hardware counters?
+        run: |
+          sudo apt-get install -y -q linux-tools-$(uname -r) > /dev/null 2>&1 || true
+          sudo sysctl -w kernel.perf_event_paranoid=-1 || true
+          sudo perf stat -e cycles,instructions,L1-icache-load-misses,iTLB-load-misses,branch-misses -- python3 -c "print(sum(range(3000000)))" 2>&1 || true
       - name: Build the variants and compare them
         run: bash native/lab/lab.sh 2>&1 | grep -v "^warning"
