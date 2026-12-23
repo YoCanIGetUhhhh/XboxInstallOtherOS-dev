@@ -120,10 +120,14 @@ typedef struct FlatTable {
 static FlatTable flat_tables[FLAT_MAX_TABLES];
 static unsigned flat_nb_tables;
 
-/* What an entry has if generated code cannot use the page @n: the sum is negative, and bit 12 is set in it */
+/*
+ * What an entry has if generated code cannot use the page @n: the sum with an
+ * address in it is negative (without an overflow, the flags tell it to JL),
+ * bit 12 is set in it, and no host has memory there.
+ */
 static inline int64_t flat_none(int64_t n)
 {
-    return INT64_MIN + TARGET_PAGE_SIZE - (int64_t)((uint64_t)n << TARGET_PAGE_BITS);
+    return -(INT64_C(1) << 48) + TARGET_PAGE_SIZE - n * TARGET_PAGE_SIZE;
 }
 
 static void *flat_reserve(size_t size)
