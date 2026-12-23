@@ -57,6 +57,7 @@ case "$L" in turbo*)
         r=$(grep -a "^CPUTEST" cputest-serial.txt 2>/dev/null | tr -d '\r')
         echo "=== CPU test with $run virtual CPU(s): ${r:-CPUTEST FAIL (no result)}" >> "$OUT"
         grep -a "^translations:" cputest-out.txt 2>/dev/null >> "$OUT"
+        grep -qa "^translations:.*damaged" cputest-out.txt 2>/dev/null && echo "::warning::Engine $L could not use all of its saved code"
         grep -a "TEST\|^speed   4096" cputest-serial.txt 2>/dev/null >> "$OUT"
         if [ "$r" != "CPUTEST PASS" ]; then
             echo "::warning::CPU test failed on engine $L with $run virtual CPU(s)"
