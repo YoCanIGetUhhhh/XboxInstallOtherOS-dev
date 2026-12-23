@@ -1,7 +1,7 @@
 # name | steps (files in native/tcg or native/lab) | settings for the run (environment, or cpu=... smp=... THP=never store=1)
-rounds=5 ffruns=5 smp=2
-hw=s71 s77
-s71 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack | store=1
-s75 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags | store=1
-s77 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail | store=1
-s78 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail low | store=1
+rounds=5 ffruns=4 smp=2
+hw=
+s69 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet | store=1 THP=never
+s80 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep | store=1 THP=never
+s81 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap | store=1 THP=never
+s82 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat | store=1 THP=never

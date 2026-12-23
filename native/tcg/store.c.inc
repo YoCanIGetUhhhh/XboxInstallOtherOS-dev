@@ -26,7 +26,7 @@
 #include <sys/stat.h>
 #endif
 
-#define STORE_MAGIC     0x3265726f74534254ull   /* TBStore2 */
+#define STORE_MAGIC     0x3365726f74534254ull   /* TBStore3 */
 #define STORE_DATA      (128 * KiB)             /* where the code buffer begins in the file */
 #define STORE_REGIONS   256
 #define STORE_EXTERNS   4096
@@ -38,6 +38,7 @@
 /* A region in the file.  Positions are offsets from the start of the buffer. */
 struct store_region {
     uint64_t hot_hash, cold_hash;
+    uint64_t hot_tail;                      /* code can end anywhere: its last 0 to 7 bytes, not in hot_hash */
     uint32_t hot_end, cold_start, cold_end;
     uint32_t first, last;                   /* blocks */
     uint32_t nb;
@@ -101,6 +102,14 @@ static uint64_t store_hash(uint64_t h, const void *p, size_t size)
         h ^= h >> 32;
     }
     return h;
+}
+
+static uint64_t store_tail(const void *p, size_t size)
+{
+    uint64_t w = 0;
+
+    memcpy(&w, p + (size & ~7), size & 7);
+    return w;
 }
 
 static uint64_t store_header_hash(const struct store_header *h)
@@ -272,13 +281,14 @@ static bool store_load_region(size_t r, uint32_t rank)
     TranslationBlock *tb = NULL;
 
     tcg_region_bounds(r, &p, &q);
-    start = QEMU_ALIGN_UP((char *)p - base, 16);
+    start = QEMU_ALIGN_DOWN((char *)p - base, 8);
     end = (char *)q - base;
     if (f->hot_end < start || f->hot_end > f->cold_start || f->cold_start > f->cold_end || f->cold_end > end ||
-        (f->hot_end | f->cold_start | f->cold_end) & 7 || !f->nb ||
+        (f->cold_start | f->cold_end) & 7 || !f->nb ||
         !store_read(base + start, STORE_DATA + start, f->hot_end - start) ||
         !store_read(base + f->cold_start, STORE_DATA + f->cold_start, f->cold_end - f->cold_start) ||
         store_hash(1, base + start, f->hot_end - start) != f->hot_hash ||
+        store_tail(base + start, f->hot_end - start) != f->hot_tail ||
         store_hash(1, base + f->cold_start, f->cold_end - f->cold_start) != f->cold_hash) {
         return false;
     }
@@ -438,7 +448,7 @@ static bool store_save_region(size_t r)
     uint32_t hot, cold, hot_end, cold_end;
     size_t hot_size, cold_size;
     int state;
-    void *p, *q;
+    void *p, *q, *cold_copy;
 
     qemu_mutex_lock(&store.lock);
     state = qatomic_load_acquire(&rb->state);
@@ -464,7 +474,7 @@ static bool store_save_region(size_t r)
         tcg_region_bounds(r, &p, &q);
         *f = empty;
         store.regions[r].gen = rb->gen;
-        f->hot_end = QEMU_ALIGN_UP((char *)p - base, 16);
+        f->hot_end = QEMU_ALIGN_DOWN((char *)p - base, 8);
         f->cold_start = f->cold_end = (char *)rb->cold_start - base;
         f->first = tb_to_ref(rb->first, 0);
         tb = NULL;
@@ -498,18 +508,20 @@ static bool store_save_region(size_t r)
         hot_end = (char *)tcg_splitwx_to_rw(next->tc.ptr) - base;
         cold_end = (char *)next - base;
     } else {
-        hot_end = QEMU_ALIGN_UP((char *)rb->hot_end - base, 16);
+        hot_end = (char *)rb->hot_end - base;
         cold_end = QEMU_ALIGN_UP((char *)rb->cold_end - base, 8);
     }
-    hot = f->hot_end;
+    /* The checksum is made of words: begin with the one that was not complete. */
+    hot = QEMU_ALIGN_DOWN(f->hot_end, 8);
     cold = f->cold_end;
     hot_size = hot_end - hot;
     cold_size = cold_end - cold;
+    cold_copy = store.copy + QEMU_ALIGN_UP(hot_size, 16);
     memcpy(store.copy, base + hot, hot_size);
-    memcpy(store.copy + hot_size, base + cold, cold_size);
+    memcpy(cold_copy, base + cold, cold_size);
     for (; first != next; first = store_next(first)) {
         /* The only pointer: the buffer can be elsewhere the next time. */
-        TranslationBlock *c = store.copy + hot_size + ((char *)first - (base + cold));
+        TranslationBlock *c = cold_copy + ((char *)first - (base + cold));
 
         c->tc.ptr = (void *)((char *)first->tc.ptr - base);
     }
@@ -519,9 +531,10 @@ static bool store_save_region(size_t r)
     qemu_mutex_unlock(&store.lock);
 
     f->hot_hash = store_hash(f->hot_hash, store.copy, hot_size);
-    f->cold_hash = store_hash(f->cold_hash, store.copy + hot_size, cold_size);
+    f->hot_tail = store_tail(store.copy, hot_size);
+    f->cold_hash = store_hash(f->cold_hash, cold_copy, cold_size);
     if (!store_write(store.copy, STORE_DATA + hot, hot_size) ||
-        !store_write(store.copy + hot_size, STORE_DATA + cold, cold_size)) {
+        !store_write(cold_copy, STORE_DATA + cold, cold_size)) {
         f->valid = 0;
         fprintf(stderr, "translations: cannot write the file\n");
         store.quit = true;

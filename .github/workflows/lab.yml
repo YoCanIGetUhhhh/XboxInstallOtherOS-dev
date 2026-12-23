@@ -10,7 +10,7 @@ jobs:
   lab:
     strategy:
       fail-fast: false
-      matrix: {copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]}     # the machines differ: look at "Model name" in the log; from 3 on only those with counters
+      matrix: {copy: [1, 2, 3, 4, 5, 6]}     # the machines differ: look at "Model name" in the log; from 3 on only those with counters
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -32,7 +32,7 @@ jobs:
           sudo perf stat -e cycles,instructions,L1-icache-load-misses,iTLB-load-misses,branch-misses -- python3 -c "print(sum(range(3000000)))" 2>&1 | tee probe.txt || true
           if grep -q "[0-9] *instructions" probe.txt; then echo "have=1" >> $GITHUB_OUTPUT; fi
       - name: Build the variants and compare them
-        if: steps.probe.outputs.have == '1' || matrix.copy <= 2
+        if: steps.probe.outputs.have == '1' || matrix.copy <= 6
         run: bash native/lab/lab.sh 2>&1 | grep -v "^warning"
       - name: Where the cycles go
         if: steps.probe.outputs.have == '1'

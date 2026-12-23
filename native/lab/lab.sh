@@ -20,6 +20,11 @@ U=http://archive.ubuntu.com/ubuntu; P=$R/native/pgo
 python3 $P/make_deb_initrd.py ff.cpio $P/init-ff.sh $U focal,focal-updates main,universe firefox,busybox-static,fontconfig,fonts-dejavu-core,libc-bin $P/ff.html=ff.html | tail -1
 python3 $P/make_deb_initrd.py small.cpio $P/init-small.sh $U focal main busybox-static | tail -1
 python3 $P/get_kernel.py vmlinuz $U noble-updates
+# video decoding: ffmpeg from the package imageio-ffmpeg, and three clips of 10 seconds
+sudo sysctl -q -w vm.max_map_count=3000000
+python3 -m pip download -q --no-deps imageio-ffmpeg==0.7.0 -d whl && (cd whl && unzip -q -o *.whl) && mkdir -p vid/dev && cp whl/imageio_ffmpeg/binaries/ffmpeg-linux* vid/ffmpeg && chmod 755 vid/ffmpeg &&
+  cp $R/native/lab/init-vid.sh vid/init && chmod 755 vid/init && cp /usr/bin/busybox vid/ && cp $R/native/lab/clips/* vid/ && (sudo mknod vid/dev/console c 5 1 || true) && (cd vid && find . | cpio -o -H newc --quiet) > vid.cpio
+ls -l vid.cpio; uname -r
 cat > one.sh <<'EOS'
 #!/bin/bash
 # one.sh name round
@@ -30,8 +35,13 @@ echo ${THP:-madvise} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled > /d
 PERF=; [ -n "$HWC" ] && PERF="perf stat -x, -o stat.$n -e $HWC"
 /usr/bin/time -o time.$n -f "%U %S %e" $PERF timeout 900 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp $smp -m 2560 -nodefaults -kernel vmlinuz -initrd small.cpio \
   -drive file=ff.cpio,format=raw,if=virtio,readonly=on,file.locking=off -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet loglevel=3 panic=-1 ffruns=$FFRUNS" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > out.$n
+if [ $r != fill ]; then
+  UWP_TB_STORE= timeout 300 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp 1 -m 1500 -nodefaults -kernel vmlinuz -initrd vid.cpio \
+    -append "console=ttyS0 quiet loglevel=3 panic=-1 vthreads=1 vruns=2" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > vid.$n
+  V=$(grep -a "^VID /" vid.$n | sed 's/.*VID .//; s/_.* utime=/ /; s/s stime.*//' | sort -k2 -n | awk '!($1 in m){m[$1]=$2; o[++k]=$1} END{for(i=1;i<=k;i++) printf "%s %s ", o[i], m[o[i]]}')
+fi
 [ -n "$HWC" ] && [ $r != fill ] && awk -F, -v n=$n '/^[0-9]/{printf "%s %s %s\n", n, $3, $1}' stat.$n >> hw.txt
-t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
+t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') $V sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
 EOS
 export SMP=$smp FFRUNS=$ffruns
 # Some of the machines have hardware counters. Those with a number: ICACHE_DATA.STALLS, L2_RQSTS.CODE_RD_MISS, INT_MISC.CLEAR_RESTEER_CYCLES, IDQ_BUBBLES.CORE, CYCLE_ACTIVITY.STALLS_L2_MISS
