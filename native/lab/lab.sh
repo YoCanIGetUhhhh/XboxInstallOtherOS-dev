@@ -8,7 +8,7 @@ export PATH=/usr/lib/ccache:$PATH CCACHE_MAXSIZE=2G CCACHE_NOHASHDIR=1
 mkdir -p $W/b; (cd b && ../src/configure --target-list=x86_64-softmmu --without-default-features --enable-tcg --disable-werror --disable-docs --extra-cflags="-O3 -g0 -march=znver2 -mtune=znver2" > ../configure.log 2>&1) || { tail -30 configure.log; exit 1; }
 names=()
 while IFS='|' read -r name steps set; do
-  name=$(echo $name); case "$name" in ""|\#*|rounds=*|hw=*) continue;; esac
+  name=$(echo $name); case "$name" in ""|\#*|rounds=*|hw=*|prof=*) continue;; esac
   names+=("$name"); echo "$set" > $W/bin/$name.set
   case "$(echo $steps)" in =*) ln -sf "$(echo $steps | cut -c2-)" $W/bin/$name; continue;; esac
   (cd src && git checkout -q . && git clean -fdq)
@@ -41,7 +41,7 @@ if [ $r != fill ]; then
   V=$(grep -a "^VID /" vid.$n | sed 's/.*VID .//; s/_.* utime=/ /; s/s stime.*//' | sort -k2 -n | awk '!($1 in m){m[$1]=$2; o[++k]=$1} END{for(i=1;i<=k;i++) printf "%s %s ", o[i], m[o[i]]}')
 fi
 [ -n "$HWC" ] && [ $r != fill ] && awk -F, -v n=$n '/^[0-9]/{printf "%s %s %s\n", n, $3, $1}' stat.$n >> hw.txt
-t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') $V sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
+t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') sys $(echo $t | awk '{print $2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') $V sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
 EOS
 export SMP=$smp FFRUNS=$ffruns
 # Some of the machines have hardware counters. Those with a number: ICACHE_DATA.STALLS, L2_RQSTS.CODE_RD_MISS, INT_MISC.CLEAR_RESTEER_CYCLES, IDQ_BUBBLES.CORE, CYCLE_ACTIVITY.STALLS_L2_MISS
@@ -56,3 +56,5 @@ for n in "${names[@]}"; do grep -q store=1 bin/$n.set && bash one.sh $n fill; do
 for r in $(seq $rounds); do for n in "${names[@]}"; do bash one.sh $n $r | tee -a results.txt; done; done
 python3 $R/native/lab/table.py results.txt | tee -a $GITHUB_STEP_SUMMARY
 python3 $R/native/lab/hwtable.py hw.txt | tee -a $GITHUB_STEP_SUMMARY
+prof=$(grep '^prof=' $V | cut -d= -f2)
+[ -n "$prof" ] && bash $R/native/lab/prof.sh $prof

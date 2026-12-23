@@ -63,8 +63,11 @@ open(ROOT + "include/hw/core/cpu.h", "w").write(s)
 
 sub("include/tcg/tcg.h", [("""void tcg_x86_slow_access(""", """/* Is there a table with the distance to the host for each page, see flat.c.inc? */
 extern bool tcg_flat;
-/* Generated code that has tried to go over the end of a page, or 0 */
+/* Generated code with an access that has caused an exception, or 0 */
 extern uintptr_t tcg_flat_crossing;
+/* The checks that a block needs in addition, see tb_note_crossing() */
+#define TB_CHECK_RANGE  1       /* accesses can go over the end of a page */
+#define TB_CHECK_NONE   2       /* ... of a page which is not in the table */
 /* An exception in generated code or in the table: true to go on at *@pc */
 bool tcg_flat_exception(uintptr_t addr, uintptr_t *pc);
 
@@ -73,12 +76,12 @@ s = open(ROOT + "include/tcg/tcg.h").read()
 a = "    TCGLabel *exitreq_label;"
 if s.count(a) != 1:
     sys.exit("flat.py: exitreq_label")
-s = s.replace(a, "    bool range_checks;          /* check for the end of the page each time */\n" + a)
+s = s.replace(a, "    uint8_t range_checks;       /* TB_CHECK_RANGE | TB_CHECK_NONE */\n" + a)
 open(ROOT + "include/tcg/tcg.h", "w").write(s)
 
 sub("include/exec/translation-block.h", [("""#define TB_STORE_NONE     0
-""", """    /* It checks each access for the end of the page, see tb_note_crossing() */
-    bool range_checks;
+""", """    /* TB_CHECK_RANGE | TB_CHECK_NONE, see tb_note_crossing() */
+    uint8_t range_checks;
 #define TB_STORE_NONE     0
 """)])
 
@@ -99,14 +102,21 @@ FLAT_C = r'''/*
 
 bool tcg_flat;
 uintptr_t tcg_flat_crossing;
+static int tcg_flat_crossing_check;
 
 /* The parts that get their memory at once: 16 KB of the table are 8 MB of the guest. */
 #define FLAT_CHUNK          (16 * KiB)
 #define FLAT_CHUNK_PAGES    (FLAT_CHUNK / 8)
 /* The upper half is for the kernel */
 #define FLAT_HALF           (INT64_C(1) << (47 - TARGET_PAGE_BITS))
-/* After another program had an address space, its table does not keep more parts than this. */
-#define FLAT_KEEP           64
+/*
+ * After another program had an address space, its table does not keep more parts
+ * than this if the tables of the virtual CPU have more than FLAT_BUDGET.
+ */
+#define FLAT_KEEP           32
+#define FLAT_BUDGET         1024
+/* With so many parts, a table starts again. */
+#define FLAT_LIMIT          2048
 #define FLAT_MAX_TABLES     (2 * 2 * 256)
 
 typedef struct FlatTable {
@@ -115,10 +125,13 @@ typedef struct FlatTable {
     int64_t lo, hi;             /* the first entry, and the one after the last */
     uint32_t nb_chunks, max_chunks;
     int32_t *chunks;            /* those which have memory, by the number of their first entry / FLAT_CHUNK_PAGES */
+    uint32_t *total;            /* for all tables of the virtual CPU */
 } FlatTable;
 
 static FlatTable flat_tables[FLAT_MAX_TABLES];
 static unsigned flat_nb_tables;
+/* A table has reached FLAT_LIMIT. */
+static bool flat_full;
 
 /*
  * What an entry has if generated code cannot use the page @n: the sum with an
@@ -146,7 +159,14 @@ static bool flat_commit(void *p)
 #ifdef _WIN32
     return VirtualAlloc(p, FLAT_CHUNK, MEM_COMMIT, PAGE_READWRITE);
 #else
-    return mprotect(p, FLAT_CHUNK, PROT_READ | PROT_WRITE) == 0;
+    if (mprotect(p, FLAT_CHUNK, PROT_READ | PROT_WRITE)) {
+        return false;
+    }
+#ifdef MADV_POPULATE_WRITE
+    /* In place of a page fault for each page: all are written soon. */
+    madvise(p, FLAT_CHUNK, MADV_POPULATE_WRITE);
+#endif
+    return true;
 #endif
 }
 
@@ -162,7 +182,7 @@ static void flat_decommit(void *p)
 }
 
 /* A table for the pages from @lo to @hi */
-static int64_t *flat_new(int64_t lo, int64_t hi)
+static int64_t *flat_new(int64_t lo, int64_t hi, uint32_t *total)
 {
     const size_t guard = 64 * KiB;
     size_t size = (hi - lo) * 8 + 2 * guard;
@@ -178,7 +198,8 @@ static int64_t *flat_new(int64_t lo, int64_t hi)
     t->lo = lo;
     t->hi = hi;
     t->e = (int64_t *)(t->start + guard) - lo;
-    t->max_chunks = 4096;
+    t->max_chunks = 2 * FLAT_LIMIT;
+    t->total = total;
     t->chunks = g_new(int32_t, t->max_chunks);
     qatomic_store_release(&flat_nb_tables, i + 1);
     return t->e;
@@ -194,12 +215,13 @@ static FlatTable *flat_table(const int64_t *e)
     return NULL;
 }
 
-/* All entries are flat_none().  Another address space comes: give back most of the memory. */
+/* All entries are flat_none().  Another address space comes: give back the memory if there is much of it. */
 static void flat_trim(const int64_t *e)
 {
     FlatTable *t = e ? flat_table(e) : NULL;
 
-    if (t && t->nb_chunks > FLAT_KEEP) {
+    if (t && t->nb_chunks > FLAT_KEEP && (*t->total > FLAT_BUDGET || t->nb_chunks > FLAT_LIMIT)) {
+        *t->total -= t->nb_chunks;
         for (unsigned i = 0; i < t->nb_chunks; i++) {
             flat_decommit(t->e + (int64_t)t->chunks[i] * FLAT_CHUNK_PAGES);
         }
@@ -231,6 +253,10 @@ static bool flat_first_use(uintptr_t addr)
             e[j] = flat_none(k + j);
         }
         t->chunks[t->nb_chunks++] = k / FLAT_CHUNK_PAGES;
+        ++*t->total;
+        if (t->nb_chunks > FLAT_LIMIT) {
+            flat_full = true;
+        }
         return true;
     }
     return false;
@@ -306,6 +332,7 @@ bool tcg_flat_exception(uintptr_t addr, uintptr_t *pc)
         return false;
     }
     if (crossing) {
+        tcg_flat_crossing_check = addr - ram_gapped_start < ram_gapped_size ? TB_CHECK_RANGE : TB_CHECK_NONE;
         qatomic_set(&tcg_flat_crossing, *pc);
     }
     *pc = (uintptr_t)p;
@@ -388,16 +415,19 @@ static bool flat_mode(int mmu_idx)
 }
 
 /* The tables of an address space */
-static void tlb_flat_alloc(CPUTLBDesc *d, bool kernel)
+static void tlb_flat_alloc(CPUState *cpu, CPUTLBDesc *d, bool kernel)
 {
+    static uint32_t totals[256];
+    uint32_t *total = &totals[cpu->cpu_index % ARRAY_SIZE(totals)];
+
     if (!tcg_flat) {
         return;
     }
     for (int wr = 0; wr < 2; wr++) {
         if (kernel) {
-            d[0].flat[wr] = flat_new(-FLAT_HALF, FLAT_HALF);
+            d[0].flat[wr] = flat_new(-FLAT_HALF, FLAT_HALF, total);
         }
-        d[2].flat[wr] = d[3].flat[wr] = flat_new(0, FLAT_HALF);
+        d[2].flat[wr] = d[3].flat[wr] = flat_new(0, FLAT_HALF, total);
         if ((kernel && !d[0].flat[wr]) || !d[2].flat[wr]) {
             error_report("no addresses left for the tables of the memory");
             exit(1);
@@ -445,11 +475,39 @@ static inline void flat_drop_both_locked(CPUTLBDesc *desc, const CPUTLBEntry *te
     flat_drop_locked(desc, te, true);
 }
 
+/* Too many parts have memory: forget all pages of the modes with this table. */
+static void tlb_flat_limit(CPUState *cpu)
+{
+    flat_full = false;
+    for (int k = 0; k < 2; k++) {
+        for (int wr = 0; wr < 2; wr++) {
+            FlatTable *t = flat_table(cpu->neg.flat[k][wr]);
+
+            if (t && t->nb_chunks > FLAT_LIMIT) {
+                tlb_flush_by_mmuidx(cpu, k ? 1 << 2 | 1 << 3 : 1 << 0);
+                flat_trim(t->e);
+            }
+        }
+    }
+}
+
 /*
  * After an access that generated code could not do: does the table have the
  * page now?  Modes with the same address space share a table, so the TLB can
  * have it while the table has not.
  */
+static bool tlb_flat_refresh(CPUState *cpu, int mmu_idx, vaddr addr, bool wr);
+
+void tb_note_exception(void)
+{
+    int check = tcg_flat_crossing_check;
+    uintptr_t pc = qatomic_xchg(&tcg_flat_crossing, 0);
+
+    if (pc) {
+        tb_note_crossing(pc, check);
+    }
+}
+
 static bool tlb_flat_refresh(CPUState *cpu, int mmu_idx, vaddr addr, bool wr)
 {
     CPUTLBDesc *desc = cpu->neg.tlb.d[mmu_idx];
@@ -592,6 +650,15 @@ rep("""            tlb_set_dirty1_locked(&desc->vtable[k], &desc->vfulltlb[k],
 """, """            tlb_set_dirty1_locked(desc, &desc->vtable[k], &desc->vfulltlb[k],
 """)
 # --- a new entry
+rep("""    wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
+                                              TARGET_PAGE_SIZE);
+""", """    if (unlikely(flat_full)) {
+        tlb_flat_limit(cpu);
+    }
+
+    wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
+                                              TARGET_PAGE_SIZE);
+""")
 rep("""        /* Evict the old entry into the victim tlb.  */
         copy_tlb_helper_locked(tv, te);
 """, """        /* Evict the old entry into the victim tlb.  */
@@ -618,7 +685,7 @@ rep("""    copy_tlb_helper_locked(te, &tn);
 rep("""    /* All tlbs are initialized flushed. */
 """, """    /* Everything about the memory of the guest is known now. */
     tlb_flat_init();
-    tlb_flat_alloc(cs->ctx[0].d, true);
+    tlb_flat_alloc(cpu, cs->ctx[0].d, true);
     for (i = 0; i < 2; i++) {
         cpu->neg.flat[0][i] = cs->ctx[0].d[0].flat[i];
         cpu->neg.flat[1][i] = cs->ctx[0].d[2].flat[i];
@@ -629,7 +696,7 @@ rep("""    /* All tlbs are initialized flushed. */
 rep("""    if (!best->used) {
         for (int i = 0; i < NB_MMU_MODES; i++) {
 """, """    if (!best->used) {
-        tlb_flat_alloc(best->d, false);
+        tlb_flat_alloc(cpu, best->d, false);
         for (int i = 0; i < NB_MMU_MODES; i++) {
 """)
 rep("""            cpu->neg.tlb.d[i] = &next->d[i];
@@ -687,7 +754,7 @@ void tcg_x86_slow_access(CPUArchState *env, const uint8_t *rec, uint64_t *regs,
     x86_slow_access(env, rec, regs, vregs, &addr, &oi);
     if ((addr & ~TARGET_PAGE_MASK) + memop_size(get_memop(oi)) > TARGET_PAGE_SIZE) {
         /* Do not wait for an exception the next time. */
-        tb_note_crossing((uintptr_t)rec + 5 + (int32_t)ldl_he_p(rec + 1));
+        tb_note_crossing((uintptr_t)rec + 5 + (int32_t)ldl_he_p(rec + 1), TB_CHECK_RANGE);
     } else if (!(rec[8] & 64)) {
         tlb_flat_refresh(cpu, get_mmuidx(oi), addr, rec[8] & 16);
     }
@@ -714,8 +781,10 @@ print("flat: accel/tcg/cputlb.c OK")
 # ---------------------------------------------------------------------------------------------------------------------
 sub("accel/tcg/tb-internal.h", [("""bool tb_invalidate_phys_page_unwind(tb_page_addr_t addr, uintptr_t pc);
 """, """bool tb_invalidate_phys_page_unwind(tb_page_addr_t addr, uintptr_t pc);
-/* The generated code at @ra has an access which can go over the end of a page. */
-void tb_note_crossing(uintptr_t ra);
+/* The block with the generated code at @ra needs one more check, TB_CHECK_x. */
+void tb_note_crossing(uintptr_t ra, int check);
+/* From tcg_flat_exception() */
+void tb_note_exception(void);
 """)])
 sub("accel/tcg/cpu-exec.c", [("""            next_tb = cpu_tb_exec(cpu, tb, tb_exit);
 """, """            next_tb = cpu_tb_exec(cpu, tb, tb_exit);
@@ -726,37 +795,44 @@ sub("accel/tcg/cpu-exec.c", [("""            next_tb = cpu_tb_exec(cpu, tb, tb_e
                                         TranslationBlock **last_tb)
 {
     if (unlikely(qatomic_read(&tcg_flat_crossing))) {
-        uintptr_t pc = qatomic_xchg(&tcg_flat_crossing, 0);
-
-        if (pc) {
-            tb_note_crossing(pc);
-        }
+        tb_note_exception();
     }
 
 """)])
 sub("accel/tcg/translate-all.c", [
 ("""static TranslationBlock *tb_from_store(CPUState *cpu, vaddr pc, uint64_t cs_base,
-""", """/* Where a block needs a check for the end of the page, by a hash */
-static unsigned long tb_crossing[BITS_TO_LONGS(1 << 20)];
+""", """/* Which blocks need more checks (2 bits, TB_CHECK_x), by a hash of their place */
+static unsigned long tb_crossing[BITS_TO_LONGS(2 << 20)];
 
 static inline unsigned tb_crossing_hash(tb_page_addr_t phys_pc)
 {
     return phys_pc * 0x9e3779b97f4a7c15ull >> 44;
 }
 
-void tb_note_crossing(uintptr_t ra)
+static inline uint8_t tb_crossing_checks(tb_page_addr_t phys_pc)
+{
+    unsigned h;
+
+    if (phys_pc == -1) {
+        return 0;
+    }
+    h = tb_crossing_hash(phys_pc) * 2;
+    return (qatomic_read(&tb_crossing[BIT_WORD(h)]) >> (h % BITS_PER_LONG)) & 3;
+}
+
+void tb_note_crossing(uintptr_t ra, int check)
 {
     TranslationBlock *tb = tcg_tb_lookup(ra);
     tb_page_addr_t phys_pc;
 
-    if (!tb || tb->range_checks) {
+    if (!tb || (tb->range_checks & check)) {
         return;
     }
     phys_pc = tb_page_addr0(tb);
     if (phys_pc == -1) {
         return;
     }
-    set_bit_atomic(tb_crossing_hash(phys_pc), tb_crossing);
+    set_bit_atomic(tb_crossing_hash(phys_pc) * 2 + (check >> 1), tb_crossing);
     tb_phys_invalidate(tb, -1);
 }
 
@@ -766,15 +842,13 @@ static TranslationBlock *tb_from_store(CPUState *cpu, vaddr pc, uint64_t cs_base
             tb->flags != flags || tb->cflags != cflags ||
 """, """        if (qatomic_read(&tb->store_state) != TB_STORE_DORMANT ||
             tb->flags != flags || tb->cflags != cflags ||
-            (!tb->range_checks &&
-             test_bit(tb_crossing_hash(phys_pc), tb_crossing)) ||
+            (tb_crossing_checks(phys_pc) & ~tb->range_checks) ||
 """),
 ("""    tcg_ctx->gen_tb = tb;
     tcg_ctx->bail_slot = -1;
 """, """    tcg_ctx->gen_tb = tb;
     tcg_ctx->bail_slot = -1;
-    tb->range_checks = phys_pc != -1 &&
-                       test_bit(tb_crossing_hash(phys_pc), tb_crossing);
+    tb->range_checks = tb_crossing_checks(phys_pc);
     tcg_ctx->range_checks = tb->range_checks;
 """),
 ])
@@ -937,10 +1011,14 @@ static void tcg_out_flat_check(TCGContext *s, TCGLabelQemuLdst *l, int k, TCGReg
             return;
         }
     }
-    if (!a_mask && hi - lo < size && !s->range_checks) {
+    if (!a_mask && hi - lo < size && !(s->range_checks & TB_CHECK_RANGE)) {
         /* An access over the end of the page causes an exception. */
         tcg_out_jcc_slow(s, l, 0, JCC_JL);
         return;
+    }
+    if (s->range_checks & TB_CHECK_NONE) {
+        /* The next check does not find this if the access goes over the end of a page. */
+        tcg_out_jcc_slow(s, l, 1, JCC_JL);
     }
 
     /* Bit 12 of the last address: not possible, or in the gap behind the page */
