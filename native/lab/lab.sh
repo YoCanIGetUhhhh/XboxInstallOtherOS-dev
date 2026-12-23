@@ -8,7 +8,7 @@ export PATH=/usr/lib/ccache:$PATH CCACHE_MAXSIZE=2G CCACHE_NOHASHDIR=1
 mkdir -p $W/b; (cd b && ../src/configure --target-list=x86_64-softmmu --without-default-features --enable-tcg --disable-werror --disable-docs --extra-cflags="-O3 -g0 -march=znver2 -mtune=znver2" > ../configure.log 2>&1) || { tail -30 configure.log; exit 1; }
 names=()
 while IFS='|' read -r name steps set; do
-  name=$(echo $name); case "$name" in ""|\#*|rounds=*) continue;; esac
+  name=$(echo $name); case "$name" in ""|\#*|rounds=*|hw=*) continue;; esac
   names+=("$name"); echo "$set" > $W/bin/$name.set
   case "$(echo $steps)" in =*) ln -sf "$(echo $steps | cut -c2-)" $W/bin/$name; continue;; esac
   (cd src && git checkout -q . && git clean -fdq)

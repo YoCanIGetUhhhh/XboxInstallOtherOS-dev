@@ -10,7 +10,7 @@ jobs:
   lab:
     strategy:
       fail-fast: false
-      matrix: {copy: [1, 2, 3, 4]}     # the machines differ: look at "Model name" in the log
+      matrix: {copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]}     # the machines differ: look at "Model name" in the log; from 3 on only those with counters
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -25,9 +25,15 @@ jobs:
           key: lab-ccache-${{ github.run_id }}-${{ matrix.copy }}
           restore-keys: lab-ccache-
       - name: Are there hardware counters?
+        id: probe
         run: |
           sudo apt-get install -y -q linux-tools-$(uname -r) > /dev/null 2>&1 || true
           sudo sysctl -w kernel.perf_event_paranoid=-1 || true
-          sudo perf stat -e cycles,instructions,L1-icache-load-misses,iTLB-load-misses,branch-misses -- python3 -c "print(sum(range(3000000)))" 2>&1 || true
+          sudo perf stat -e cycles,instructions,L1-icache-load-misses,iTLB-load-misses,branch-misses -- python3 -c "print(sum(range(3000000)))" 2>&1 | tee probe.txt || true
+          if grep -q "[0-9] *instructions" probe.txt; then echo "have=1" >> $GITHUB_OUTPUT; fi
       - name: Build the variants and compare them
+        if: steps.probe.outputs.have == '1' || matrix.copy <= 2
         run: bash native/lab/lab.sh 2>&1 | grep -v "^warning"
+      - name: Where the cycles go
+        if: steps.probe.outputs.have == '1'
+        run: for n in $(grep '^hw=' native/lab/variants.txt | cut -d= -f2); do bash native/lab/hw.sh $n 2>&1; done
