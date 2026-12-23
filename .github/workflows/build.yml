@@ -154,6 +154,7 @@ jobs:
       - name: Make QEMU's OpenGL helper code work with ANGLE (OpenGL ES 3 on Direct3D 11)
         run: |
           set -e
+          python native/patch_qemu_gpu.py
           python native/patch_egl_for_angle.py
           python native/patch_vvfat_big.py
           python native/patch_qemu_speed.py

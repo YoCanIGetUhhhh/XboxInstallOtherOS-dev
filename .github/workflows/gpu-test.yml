@@ -1,0 +1,75 @@
+name: Test the GPU mode of a finished build
+# Starts the engines of an earlier build on the build machine with the same graphics files as on the Xbox (ANGLE on Direct3D 11,
+# here with Windows' software renderer) and measures how many pictures per second a small Linux can show.
+on:
+  push:
+    branches: [gpu-test]      # takes the values from native/gpu/test-run.txt
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: "Run id of the build to test"
+        required: true
+      tests:
+        description: "engine:angle suffix:smooth, separated by spaces"
+        default: "turbo:_new:0 turbo:_new:1"
+permissions:
+  actions: read
+  contents: read
+jobs:
+  gpu:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which tests
+        run: |
+          if [ -n "${{ inputs.build_run }}" ]; then echo "RUN=${{ inputs.build_run }}" >> "$GITHUB_ENV"; echo "TESTS=${{ inputs.tests }}" >> "$GITHUB_ENV"
+          else cat native/gpu/test-run.txt | tr -d '\r' >> "$GITHUB_ENV"; fi
+      - name: Get the app package
+        uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack it
+        run: |
+          find package -type f | head -40
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          os.makedirs("test/app", exist_ok=True)
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"):
+                  continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); zi = zipfile.ZipFile("inner.zip")
+                          for m in zi.namelist():
+                              if m.lower().endswith(".dll") or m.startswith("pc-bios"): zi.extract(m, "test/app")
+              else:
+                  for m in z.namelist():
+                      if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          print(sorted(os.listdir("test/app")))
+          PYEOF
+      - name: Build the test program and the small Linux
+        run: |
+          set -e
+          cd test
+          gcc --version | head -1
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          python -m pip install -q zstandard
+          which zstd; U=http://archive.ubuntu.com/ubuntu
+          python ../native/gpu/get_kernel_gpu.py $U noble-updates
+          python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
+          python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko
+          ls -l
+      - name: Run the tests
+        run: |
+          cd test
+          for t in $TESTS; do IFS=: read -r e s m <<< "$t"; bash ../native/gpu/gputest.sh "$e" "${s:--}" "$m" 3 2>&1 | tee -a results.txt; done
+          { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

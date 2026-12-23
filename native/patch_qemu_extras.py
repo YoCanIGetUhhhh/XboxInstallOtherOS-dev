@@ -191,11 +191,14 @@ patch("qemu-src/hw/display/virtio-gpu-virgl.c",
       "    { long long _gt = uwp_gt_now(); virgl_renderer_poll(); uwp_gt_add(2, _gt); }\n    virtio_gpu_process_cmdq(g);",
       "GPU timing: fence poll")
 patch("qemu-src/ui/egl-headless.c", "\nstatic void egl_refresh(DisplayChangeListener *dcl)\n", GT_DECL + "\nstatic void egl_refresh(DisplayChangeListener *dcl)\n", "GPU timing declarations (screen)")
-patch("qemu-src/ui/egl-headless.c",
-      "    if (uwp_present(&edpy->blit_fb)) {\n        return;\n    }\n    egl_fb_read(edpy->ds, &edpy->blit_fb);\n",
-      "    { long long _gt = uwp_gt_now(); bool _p = uwp_present(&edpy->blit_fb); if (_p) { uwp_gt_add(4, _gt); return; } }\n"
-      "    { long long _gt = uwp_gt_now(); egl_fb_read(edpy->ds, &edpy->blit_fb); uwp_gt_add(3, _gt); }\n",
-      "GPU timing: screen copy / direct present")
+patch_any("qemu-src/ui/egl-headless.c", [
+      ("    if (uwp_present(&edpy->blit_fb)) {\n        gpu_lock(unlocked);\n        return;\n    }\n    egl_fb_read(edpy->ds, &edpy->blit_fb);\n",
+       "    { long long _gt = uwp_gt_now(); bool _p = uwp_present(&edpy->blit_fb); if (_p) { uwp_gt_add(4, _gt); gpu_lock(unlocked); return; } }\n"
+       "    { long long _gt = uwp_gt_now(); egl_fb_read(edpy->ds, &edpy->blit_fb); uwp_gt_add(3, _gt); }\n"),
+      ("    if (uwp_present(&edpy->blit_fb)) {\n        return;\n    }\n    egl_fb_read(edpy->ds, &edpy->blit_fb);\n",
+       "    { long long _gt = uwp_gt_now(); bool _p = uwp_present(&edpy->blit_fb); if (_p) { uwp_gt_add(4, _gt); return; } }\n"
+       "    { long long _gt = uwp_gt_now(); egl_fb_read(edpy->ds, &edpy->blit_fb); uwp_gt_add(3, _gt); }\n"),
+  ], "GPU timing: screen copy / direct present")
 patch("qemu-src/util/main-loop.c", "\nvoid main_loop_wait(int nonblocking)\n", "\nvoid uwp_gt_loop(int after);\nvoid main_loop_wait(int nonblocking)\n", "GPU timing declaration (main loop)")
 patch("qemu-src/util/main-loop.c",
       "    ret = os_host_main_loop_wait(timeout_ns);\n    mlpoll.state",

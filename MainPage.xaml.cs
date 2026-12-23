@@ -108,6 +108,9 @@ namespace XboxVmHost
         private static string CpuTuneOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cputune.off"); } }
         private static bool CpuTuneOn { get { try { return !File.Exists(CpuTuneOffFlagPath); } catch { return true; } } }
         private static bool ShaderCacheOn { get { try { return !File.Exists(ShaderOffFlagPath); } catch { return true; } } }
+        // Smooth graphics (GPU screen modes): Linux goes on while the GPU works, and does not wait for a timer after each picture.
+        private static string GpuSmoothOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpusmooth.off"); } }
+        private static bool GpuSmoothOn { get { try { return !File.Exists(GpuSmoothOffFlagPath); } catch { return true; } } }
         // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
         // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
         private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
@@ -134,7 +137,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -808,7 +811,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1035,6 +1038,7 @@ namespace XboxVmHost
                 CodeStoreButton.Content = CodeStoreOn ? "Faster starts: ON (press to turn off)" : "Faster starts: off (press to turn on)";
                 ClearCodeStoreButton.Content = "Clear saved code (" + CodeStoreMb + " MB)";
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
+                GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1232,6 +1236,17 @@ namespace XboxVmHost
                 SettingsMsg.Text = "Saved code removed (" + mb + " MB). The next start is a slow one again and saves it anew.";
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not remove the saved code: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void GpuSmoothButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time Linux starts."; }
+                else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
         }
 
@@ -1742,6 +1757,7 @@ namespace XboxVmHost
             {
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
+                SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
                 else SetEnvVar("UWP_SHADER_CACHE", null);
                 {

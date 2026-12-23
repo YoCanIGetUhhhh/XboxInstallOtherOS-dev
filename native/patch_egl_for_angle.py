@@ -321,7 +321,18 @@ static void egl_refresh(DisplayChangeListener *dcl)
         }
     }
 }""", "snapshot in refresh")
-t = must_replace(t, """    egl_fb_read(edpy->ds, &edpy->blit_fb);
+if "gpu_lock(unlocked);" in t:      # patch_qemu_gpu.py was here: this part runs without QEMU's big lock
+    t = must_replace(t, """    egl_fb_read(edpy->ds, &edpy->blit_fb);
+    gpu_lock(unlocked);
+""", """    if (uwp_present(&edpy->blit_fb)) {
+        gpu_lock(unlocked);
+        return;
+    }
+    egl_fb_read(edpy->ds, &edpy->blit_fb);
+    gpu_lock(unlocked);
+""", "direct present")
+else:
+    t = must_replace(t, """    egl_fb_read(edpy->ds, &edpy->blit_fb);
     dpy_gfx_update(edpy->dcl.con, x, y, w, h);""", """    if (uwp_present(&edpy->blit_fb)) {
         return;
     }
