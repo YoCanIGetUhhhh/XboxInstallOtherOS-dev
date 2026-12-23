@@ -9,6 +9,8 @@
 typedef int (*qemu_main_fn)(const char *, int, char **);
 static wchar_t dir[MAX_PATH];
 
+static int replace_import(HMODULE m, const char *fn, void *to);
+
 static HMODULE WINAPI load_from_dir(LPCWSTR name, DWORD reserved)
 {
     wchar_t p[MAX_PATH * 2];
@@ -18,6 +20,7 @@ static HMODULE WINAPI load_from_dir(LPCWSTR name, DWORD reserved)
     h = LoadLibraryExW(p, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!h) h = LoadLibraryW(name);
     printf("load %ls: %s (error %lu)\n", name, h ? "ok" : "FAILED", h ? 0 : GetLastError());
+    if (h) replace_import(h, "LoadPackagedLibrary", (void *)load_from_dir);   /* ANGLE loads its other half the same way */
     fflush(stdout);
     return h;
 }
@@ -34,7 +37,7 @@ static int replace_import(HMODULE m, const char *fn, void *to)
         IMAGE_THUNK_DATA *t = (IMAGE_THUNK_DATA *)(b + i->FirstThunk);
         for (; o->u1.AddressOfData; o++, t++) {
             if (o->u1.Ordinal & IMAGE_ORDINAL_FLAG) continue;
-            if (!strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(b + o->u1.AddressOfData))->Name, fn)) {
+            if (t->u1.Function != (ULONGLONG)to && !strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(b + o->u1.AddressOfData))->Name, fn)) {
                 DWORD old;
                 VirtualProtect(&t->u1.Function, 8, PAGE_READWRITE, &old);
                 t->u1.Function = (ULONGLONG)to;
