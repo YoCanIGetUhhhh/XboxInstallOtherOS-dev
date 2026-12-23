@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       # name = engine label, ref = QEMU version, flavor = normal or pgo (profile-guided). "normal" uses the qemu_ref input.
-      matrix: ${{ fromJSON((github.event_name != 'workflow_dispatch' || inputs.pgo) && '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"},{"name":"pgo","ref":"v10.0.0","flavor":"pgo"},{"name":"turbo","ref":"v10.0.0","flavor":"pgo"}]}' || '{"include":[{"name":"normal","ref":"v10.0.0","flavor":"normal"}]}') }}
+      matrix: {include: [{name: turbo, ref: v10.0.0, flavor: pgo}]}
     defaults:
       run:
         shell: msys2 {0}
@@ -278,7 +278,13 @@ jobs:
           if [ "${{ matrix.name }}" = "turbo" ]; then CPU=max,-la57,-pku,-3dnow,-3dnowext; fi   # as the app's "CPU tuning" does
           for round in 1 2; do
             rm -f train-serial.txt
-            ./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot
+            run=(./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot)
+            if ! "${run[@]}"; then
+              echo "--- the engine crashed; once more under the debugger:"
+              timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 14" -ex "info registers" \
+                -ex "x/30i \$pc-70" -ex "x/40gx \$rsp" -ex "thread apply all bt 5" --args "${run[@]}" 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited" | tail -n 170
+              tail -n 20 train-out-$round.txt; exit 1
+            fi
             echo "--- round $round results:"; grep -a "BENCH" train-serial.txt || { echo "no results"; tail -c 3000 train-serial.txt; cat train-out-$round.txt; exit 1; }
           done
           if [ -f ff.cpio ]; then
