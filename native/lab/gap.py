@@ -95,6 +95,9 @@ static void *ram_alloc_gapped(size_t size)
 {
     const size_t page = TARGET_PAGE_SIZE, all = 2 * size + 4 * page;
     uint8_t *p;
+#ifdef _WIN32
+    int64_t t;
+#endif
 
     if (ram_gapped_size || qemu_real_host_page_size() != page) {
         return NULL;
@@ -109,12 +112,15 @@ static void *ram_alloc_gapped(size_t size)
     if (!p) {
         return NULL;
     }
+    t = g_get_monotonic_time();
     for (size_t i = 0; i < size; i += page) {
         if (!VirtualAlloc(p + 2 * page + 2 * i, page, MEM_COMMIT, PAGE_READWRITE)) {
             VirtualFree(p, 0, MEM_RELEASE);
             return NULL;
         }
     }
+    fprintf(stderr, "memory with gaps: %d MB in %d ms\\n", (int)(size >> 20),
+            (int)((g_get_monotonic_time() - t) / 1000));
 #else
     p = mmap(NULL, all, PROT_READ | PROT_WRITE,
              MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
@@ -229,6 +235,20 @@ static void ram_block_add(RAMBlock *new_block, Error **errp)
                                              true, is_write);
         }
     } else {
+"""),
+("""    memory_region_ref(mr);
+    *plen = flatview_extend_translation(fv, addr, len, mr, xlat,
+                                        l, is_write, attrs);
+    fuzz_dma_read_cb(addr, *plen, mr);
+""", """    memory_region_ref(mr);
+    if (mr->ram_block && mr->ram_block->gapped) {
+        /* The next page is not behind this one, so do not look for its end. */
+        *plen = l;
+    } else {
+        *plen = flatview_extend_translation(fv, addr, len, mr, xlat,
+                                            l, is_write, attrs);
+    }
+    fuzz_dma_read_cb(addr, *plen, mr);
 """),
 # --- from an address of the host
 ("""    ram_addr_t res = (uint8_t *)host - (uint8_t *)rb->host;
