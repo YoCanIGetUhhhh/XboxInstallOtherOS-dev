@@ -1,2 +1,2 @@
-RUN=51260273490
-TESTS=turbo:_new:0 turbo:-:0 normal:_new:0
+RUN=51288030410
+TESTS=turbo:_new:0 turbo:_new:1 turbo:-:1 normal:_new:1 pgo:_new:1
