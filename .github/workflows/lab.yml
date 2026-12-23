@@ -8,6 +8,9 @@ permissions:
   contents: read
 jobs:
   lab:
+    strategy:
+      fail-fast: false
+      matrix: {copy: [1, 2, 3, 4]}     # the machines differ: look at "Model name" in the log
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -19,7 +22,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: lab-ccache-${{ github.run_id }}
+          key: lab-ccache-${{ github.run_id }}-${{ matrix.copy }}
           restore-keys: lab-ccache-
       - name: Build the variants and compare them
         run: bash native/lab/lab.sh 2>&1 | grep -v "^warning"
