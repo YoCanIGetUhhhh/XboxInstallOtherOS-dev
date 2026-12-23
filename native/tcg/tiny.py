@@ -763,11 +763,13 @@ void tcg_x86_slow_access(CPUArchState *env, const uint8_t *rec, uint64_t *regs,
     }
 
     if (fl & 8) {
-        if (fl & 16) {
-            helper_stv_mmu(env, addr, vregs[data], oi, ra);
-        } else {
-            uint8_t buf[32] = { 0 };
+        /* The helpers need an aligned buffer. */
+        uint8_t buf[32] __attribute__((aligned(32))) = { 0 };
 
+        if (fl & 16) {
+            memcpy(buf, vregs[data], 32);
+            helper_stv_mmu(env, addr, buf, oi, ra);
+        } else {
             helper_ldv_mmu(env, addr, buf, oi, ra);
             memcpy(vregs[data], buf, 32);
         }
