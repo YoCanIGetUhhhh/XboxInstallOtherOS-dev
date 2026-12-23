@@ -1,0 +1,25 @@
+name: Speed lab (compares variants of the Turbo engine)
+# Builds several variants of the engine for Linux and runs the same Firefox test with all of them, alternating, on the build
+# machine (an AMD processor with the same cache sizes per core as the Xbox). See native/lab/lab.sh and native/lab/variants.txt.
+on:
+  push:
+    branches: [lab]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -y -q ninja-build libglib2.0-dev ccache zstd busybox-static >/dev/null
+          lscpu | grep -i "model name\|^cpu(s)\|l1\|l2\|l3"; free -m | head -2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: lab-ccache-${{ github.run_id }}
+          restore-keys: lab-ccache-
+      - name: Build the variants and compare them
+        run: bash native/lab/lab.sh 2>&1 | grep -v "^warning"
