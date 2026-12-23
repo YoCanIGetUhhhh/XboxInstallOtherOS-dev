@@ -26,6 +26,7 @@ cat > one.sh <<'EOS'
 n=$1; r=$2; smp=$SMP; cpu=max,-la57,-pku,-3dnow,-3dnowext; store=; tb=512
 for x in $(cat bin/$n.set); do case $x in store=1) store=$PWD/$n.store;; smp=*) smp=${x#smp=};; cpu=*) cpu=${x#cpu=};; tb=*) tb=${x#tb=};; *) export "$x";; esac; done
 [ -n "$store" ] && export UWP_TB_STORE=$store
+echo ${THP:-madvise} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled > /dev/null    # never: 4 KB pages only, as on Windows
 /usr/bin/time -o time.$n -f "%U %S %e" timeout 900 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp $smp -m 2560 -nodefaults -kernel vmlinuz -initrd small.cpio \
   -drive file=ff.cpio,format=raw,if=virtio,readonly=on,file.locking=off -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet loglevel=3 panic=-1 ffruns=$FFRUNS" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > out.$n
 t=$(cat time.$n | tail -1); echo "$n $r cpu $(echo $t | awk '{print $1+$2}') wall $(echo $t | awk '{print $3}') $(grep -a "^BENCH ff\|^BENCH boot" out.$n | awk '{print $2,$3}' | tr '\n' ' ') sizes $(grep -ao 'size [0-9]*' out.$n | sort -u | tr '\n' ' ')"
