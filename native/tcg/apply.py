@@ -68,6 +68,11 @@
             interrupt.  Programs that talk to each other wait a third to a half less for an answer.
   lock      A thread that needs the lock of all devices looks for it for a moment before it sleeps: to wake it took longer
             than the lock was held.
+  nong      When Linux switches between programs, only the few pages of the kernel that belong to one program are forgotten,
+            not all of the kernel's: a third fewer page table lookups on a desktop.
+  keep      When Linux asks to forget the addresses of a program, they are compared with its page tables instead, and
+            only those that have changed are forgotten.  Sixteen programs are remembered instead of eight.
+  memory    One more line per minute in the log: what the engine needs memory for.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -75,7 +80,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "memory", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
