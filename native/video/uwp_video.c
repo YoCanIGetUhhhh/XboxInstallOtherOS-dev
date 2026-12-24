@@ -37,7 +37,7 @@ static int64_t now_us(void)
 }
 
 #define MAX_CODED (32u << 20)
-#define MAX_AHEAD 12            /* pictures of one decoder that may wait */
+#define MAX_AHEAD 24            /* pictures of one decoder that may wait */
 
 enum state { FREE, WAITING, WORKING, FINISHED };
 
@@ -50,6 +50,7 @@ struct job {
     size_t size, cap;
     struct virgl_av1_picture_desc *av1;
     uint32_t target;                        /* number of the video buffer that the guest named */
+    uint32_t first_new;                     /* buffers from this number on were made after the data of this picture had come */
     enum pipe_format format;                /* of the video buffer that gets the picture */
     int result;
     struct virgl_video_dma_buf out;
@@ -60,6 +61,8 @@ struct job {
 struct virgl_video_buffer {
     enum pipe_format format;
     uint32_t width, height, id;
+    uint32_t surface;                       /* its number in the guest's driver (VASurfaceID), 0: not known; only for AV1 */
+    bool guess;                             /* that number is only the most likely one */
     void *opaque;
     struct virgl_video_buffer *next;
     struct job *job;                        /* a picture for this buffer that is not in its textures yet */
@@ -84,7 +87,7 @@ struct virgl_video_codec {
     int ahead;
     /* for the log */
     unsigned pictures, errors, waits;
-    int64_t work_us, wait_us;
+    int64_t work_us, wait_us, opened_us;
 };
 
 static struct virgl_video_callbacks *callbacks;
@@ -152,7 +155,7 @@ int virgl_video_fill_caps(union virgl_caps *caps)
 }
 
 /* The first bytes of the first picture (a key picture) tell what it is. AV1 has no mark: what arrives are only its tiles. */
-static enum uwp_vdec_kind which(const uint8_t *d, size_t n)
+static enum uwp_vdec_kind which(int number, const uint8_t *d, size_t n)
 {
     if (n >= 5 && d[0] == 0 && d[1] == 0 && (d[2] == 1 || (d[2] == 0 && d[3] == 1))) {
         int t = d[2] == 1 ? d[3] : d[4];
@@ -163,7 +166,7 @@ static enum uwp_vdec_kind which(const uint8_t *d, size_t n)
         uint32_t b = (uint32_t)d[1] << 24 | d[2] << 16 | d[3] << 8 | d[4];
         if (b >> 8 == 0x498342 || (b << 1) >> 8 == 0x498342) return UWP_VDEC_VP9;       /* profile 3 has one bit more */
     }
-    return UWP_VDEC_AV1;
+    return number == 23 || number == 24 ? UWP_VDEC_VP9 : UWP_VDEC_AV1;
 }
 
 static bool room(uint8_t **p, size_t *cap, size_t n)
@@ -242,6 +245,11 @@ static void work(struct virgl_video_codec *c, struct job *j)
     if (c->av1) r = uwp_av1_decode(c->av1, j->av1, j->target, j->data, j->size, &pic);
     else r = uwp_vdec_decode(c->dec, j->data, j->size, &pic);
 #ifndef _WIN32
+    if (getenv("UWP_VIDEO_DUMP")) {         /* for tests of the decoders alone (fuzz.c) */
+        FILE *f = fopen(getenv("UWP_VIDEO_DUMP"), "ab");
+        uint32_t h[6] = { c->kind, c->width, c->height, j->target, c->av1 ? sizeof(*j->av1) : 0, j->size };
+        if (f) { fwrite(h, 4, 6, f); if (h[4]) fwrite(j->av1, 1, h[4], f); fwrite(j->data, 1, j->size, f); fclose(f); }
+    }
     if (getenv("UWP_VIDEO_DEBUG")) {
         char sum[33] = "";
         if (!r) uwp_vdec_sum(&pic, sum);
@@ -323,9 +331,11 @@ void uwp_video_open(struct virgl_video_codec *c, const void *data, size_t size)
     const uint8_t *d = data;
     if (c->opened) return;
     c->opened = true;
-    c->kind = which(data, size);
-    if (c->kind == UWP_VDEC_AV1) c->av1 = uwp_av1_open(1);
-    else if (c->kind != UWP_VDEC_NONE) c->dec = uwp_vdec_open(c->kind, c->width, c->height, 1);
+    c->opened_us = now_us();
+    c->kind = which(c->number, data, size);
+    /* a second thread works on another tile or slice of a big picture */
+    if (c->kind == UWP_VDEC_AV1) c->av1 = uwp_av1_open(c->width >= 1600 ? 2 : 1);
+    else if (c->kind != UWP_VDEC_NONE) c->dec = uwp_vdec_open(c->kind, c->width, c->height, c->width >= 1600 ? 2 : 1);
     if (c->dec || c->av1) c->running = thrd_create(&c->thread, thread, c) == thrd_success;
     virgl_error("video: %s, %ux%u%s (number %d, %u bytes: %02x %02x %02x %02x)\n", names[c->kind], c->width, c->height, c->running ? "" : ": no decoder",
                 c->number, (unsigned)size, size > 3 ? d[0] : 0, size > 3 ? d[1] : 0, size > 3 ? d[2] : 0, size > 3 ? d[3] : 0);
@@ -351,8 +361,8 @@ void virgl_video_destroy_codec(struct virgl_video_codec *c)
     if (!c) return;
     close_decoder(c);                       /* works off what is still in the queue */
     for (b = buffers_list; b; b = b->next) if (b->job && b->job->codec == c) uwp_video_done(b);
-    if (c->pictures) virgl_error("video: decoder closed after %u pictures, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total\n",
-                                 c->pictures, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000));
+    if (c->pictures) virgl_error("video: decoder closed after %u pictures in %.1f s, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total\n",
+                                 c->pictures, (now_us() - c->opened_us) / 1e6, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000));
     free_jobs(c->unused);
     free_jobs(c->now);
     cnd_destroy(&c->done);
@@ -375,8 +385,7 @@ struct virgl_video_buffer *virgl_video_create_buffer(const struct virgl_video_cr
 {
     struct virgl_video_buffer *b;
     if (args->format != PIPE_FORMAT_NV12 && args->format != PIPE_FORMAT_P010 && args->format != PIPE_FORMAT_YV12 && args->format != PIPE_FORMAT_IYUV) {
-        virgl_error("video: buffer format %d not supported\n", args->format);
-        return NULL;
+        return NULL;                /* no decoder makes this; GStreamer tries out many formats when it starts */
     }
     b = calloc(1, sizeof(*b));
     if (!b) return NULL;
@@ -623,6 +632,7 @@ int virgl_video_decode_bitstream(struct virgl_video_codec *c, struct virgl_video
         if (!j->av1) j->av1 = malloc(sizeof(*j->av1));
         if (!j->av1) return -1;
         *j->av1 = desc->av1;
+        j->first_new = next_id;
     }
     for (i = 0; i < num_buffers; i++) {
         if (c->kind == UWP_VDEC_H264 && j->size == 0) {
@@ -642,21 +652,55 @@ int virgl_video_encode_bitstream(struct virgl_video_codec *c, struct virgl_video
     return -1;
 }
 
-/* The buffer that will get the picture that is being received */
+/*
+ * The buffer that will get the picture that is being received.
+ *
+ * AV1 with film grain: the picture with the grain is shown, the plain one is kept for the pictures after it, so there are two
+ * buffers. The guest names the plain one. The other should be in film_grain_target, but the driver finds it out only after it has
+ * sent the parameters, so that is 0. What it does send is the number of that surface in its own table (current_frame_id). A
+ * surface gets its buffer with its first use, for this one between the data and the end of the picture. The plain one is made by
+ * FFmpeg right after it, so its number is the next, or any free one if the other is older.
+ */
 struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct virgl_video_buffer *target)
 {
-    if (c->av1 && c->now && c->now->av1 && c->now->av1->film_grain_target) {
-        /* the picture with film grain goes to another buffer than the plain one */
-        struct virgl_video_buffer *b = buffer_by_id(c->now->av1->film_grain_target);
-        if (b) return b;
+    struct virgl_video_buffer *b, *known = NULL, *fresh = NULL, *likely = NULL;
+    const struct virgl_av1_picture_desc *d;
+    uint32_t id, top = 0;
+    if (!c->av1 || !c->now || !c->now->av1) return target;
+    d = c->now->av1;
+    id = d->picture_parameter.current_frame_id;
+    if (!d->picture_parameter.film_grain_info.film_grain_info_fields.apply_grain) {
+        target->surface = id;
+        target->guess = false;
+        return target;
     }
-    return target;
+    if (d->film_grain_target && (b = buffer_by_id(d->film_grain_target))) return b;
+    for (b = buffers_list; b; b = b->next) {
+        if (b == target || uwp_video_ctx(NULL, b) != uwp_video_ctx(c, NULL)) continue;
+        if (b->id >= c->now->first_new) fresh = b;
+        else if (b->surface == id) known = b;
+        else if (!b->surface || b->guess) likely = b;                                       /* the oldest of them: it is the last in the list */
+        if (b->surface > top) top = b->surface;
+    }
+    if (!target->surface) {
+        target->guess = !fresh && id < top;
+        target->surface = (target->guess ? top : id) + 1;
+    }
+    if (fresh && known) known->surface = 0;
+    if (!fresh) fresh = known ? known : likely;
+    if (!fresh) return target;
+    fresh->surface = id;
+    fresh->guess = false;
+#ifndef _WIN32
+    if (getenv("UWP_VIDEO_DEBUG")) virgl_error("video: grain: target %u (surface %u), shown surface %u: buffer %u%s, top %u, showable %d show %d\n", target->id, target->surface, id,
+        fresh->id, fresh->id >= c->now->first_new ? " new" : known ? "" : " LIKELY", top, d->picture_parameter.pic_info_fields.showable_frame, d->picture_parameter.pic_info_fields.show_frame);
+#endif
+    return fresh;
 }
 
 /* Gives the picture to the thread. The buffer must not wait for another one (vrend_video.c sees to that). */
-int virgl_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *target)
+int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *target, struct virgl_video_buffer *goal)
 {
-    struct virgl_video_buffer *goal = uwp_video_goal(c, target);
     struct job *j = c->now;
     if (!j || !j->size) return -1;
     if (!c->running || goal->job) { j->size = 0; return -1; }

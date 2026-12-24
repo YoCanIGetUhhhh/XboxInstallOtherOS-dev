@@ -175,12 +175,37 @@ rt = int_sub(rt, '   if (getenv("VIRGL_USE_INTEGER"))\n      return true;\n', " 
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("whole numbers in shaders: %d conversions" % n_conv)
 
+# ---- The switch "OpenGL 3 for Linux" of the app (UWP_GUEST_GL3=0 is off): for the two sections below ----
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = int_sub(rt, "\nstatic void vrend_renderer_fill_caps_v1(int gl_ver, int gles_ver, union virgl_caps *caps)\n{\n", """
+#ifdef _WIN32
+int uwp_env(const char *name, char *out, int cap);      /* native/uwp_jit.c */
+#endif
+static bool uwp_gl3(void)
+{
+   char b[8] = "";
+   if (!vrend_state.use_gles)
+      return false;
+#ifdef _WIN32
+   if (!uwp_env("UWP_GUEST_GL3", b, sizeof(b)))
+      return true;
+#else
+   snprintf(b, sizeof(b), "%s", getenv("UWP_GUEST_GL3") ? getenv("UWP_GUEST_GL3") : "");
+#endif
+   return b[0] != '0';
+}
+
+static void vrend_renderer_fill_caps_v1(int gl_ver, int gles_ver, union virgl_caps *caps)
+{
+""", "switch")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+
 # ---- OpenGL ES 3.0 for the guest ----
 # Mesa in the guest offers OpenGL ES 3.0 only when a shader can use 12 uniform blocks. ANGLE on Direct3D 11 has exactly 12,
 # and virglrenderer keeps one of them back for itself: 11 were left, so the guest got OpenGL ES 2.0 only and no uniform
 # blocks at all. Browsers then draw with the processor. No normal program uses 12 blocks in one shader, so offer the 12.
 rt = open(rp, encoding="utf-8", errors="replace").read()
-rt, n = _re.subn(r"caps->v1\.max_uniform_blocks = max \+ 1( - 1)?;", "caps->v1.max_uniform_blocks = max < 13 ? max + 1 : max;", rt)
+rt, n = _re.subn(r"caps->v1\.max_uniform_blocks = max \+ 1( - 1)?;", "caps->v1.max_uniform_blocks = uwp_gl3() && max < 13 ? max + 1 : max;", rt)
 if n != 1:
     sys.exit("PATCH FAILED: uniform blocks: expected 1 match, found %d" % n)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
@@ -201,12 +226,12 @@ def sub1(text, pattern, new, what, count=1):
 
 rt = open(rp, encoding="utf-8", errors="replace").read()
 rt = sub1(rt, r"(\n   if \(has_feature\(feat_nv_conditional_render\) \|\|\s*has_feature\(feat_gl_conditional_render\))\)(\s*caps->v1\.bset\.conditional_render = 1;)",
-          r"\1 || vrend_state.use_gles)\2", "conditional drawing")
+          r"\1 || uwp_gl3())\2", "conditional drawing")
 rt = sub1(rt, r"if \(has_feature\(feat_srgb_write_control\)\)(\s*caps->v2\.capability_bits \|= VIRGL_CAP_SRGB_WRITE_CONTROL;)",
-          r"if (has_feature(feat_srgb_write_control) || vrend_state.use_gles)\1", "sRGB")
+          r"if (has_feature(feat_srgb_write_control) || uwp_gl3())\1", "sRGB")
 rt = sub1(rt, r"(\n   set_format_bit\(&caps->v2\.supported_multisample_formats, VIRGL_FORMAT_NONE\);\n)",
           r"""\1
-   if (vrend_state.use_gles && !has_feature(feat_texture_multisample)) {
+   if (uwp_gl3() && !has_feature(feat_texture_multisample)) {
       memset(&caps->v2.supported_multisample_formats, 0xff, sizeof(caps->v2.supported_multisample_formats));
       caps->v1.bset.texture_multisample = 1;
       caps->v1.max_samples = 4;

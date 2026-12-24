@@ -31,6 +31,8 @@ edit("src/vrend/virgl_video.h",
 /* uwp_video.c */
 void uwp_video_open(struct virgl_video_codec *c, const void *data, size_t size);
 struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct virgl_video_buffer *target);
+int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *target, struct virgl_video_buffer *goal);
+const void *uwp_video_ctx(struct virgl_video_codec *c, struct virgl_video_buffer *b);           /* in vrend_video.c */
 const struct virgl_video_codec *uwp_video_codec(const struct virgl_video_buffer *b);
 bool uwp_video_full(const struct virgl_video_codec *c);
 const struct virgl_video_dma_buf *uwp_video_take(struct virgl_video_buffer *b, bool wait);
@@ -120,6 +122,15 @@ void uwp_video_poll(void)
     }
 }
 
+static struct vrend_video_codec *vrend_video_codec(struct virgl_video_codec *codec);
+static struct vrend_video_buffer *vrend_video_buffer(struct virgl_video_buffer *buffer);
+
+/* The program that a decoder or a buffer belongs to */
+const void *uwp_video_ctx(struct virgl_video_codec *c, struct virgl_video_buffer *b)
+{
+    return c ? vrend_video_codec(c)->ctx : vrend_video_buffer(b)->ctx;
+}
+
 /* All pictures of one decoder */
 static void uwp_finish(const struct virgl_video_codec *codec)
 {
@@ -141,7 +152,7 @@ static void uwp_finish(const struct virgl_video_codec *codec)
         uwp_put(goal, true);
     while (uwp_video_full(cdc->codec) && uwp_video_pending)
         uwp_put(list_first_entry(&uwp_list, struct vrend_video_buffer, pending), true);
-    err = virgl_video_end_frame(cdc->codec, tgt->buffer);
+    err = uwp_video_end_frame(cdc->codec, tgt->buffer, goal->buffer);
     if (err)
         return err;
     for (i = 0; i < goal->num_planes; i++) {
