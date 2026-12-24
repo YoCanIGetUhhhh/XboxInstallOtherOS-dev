@@ -4,6 +4,7 @@ name: Test the GPU mode of a finished build
 on:
   push:
     branches: [gpu-test]      # takes the values from native/gpu/test-run.txt
+    paths: [native/gpu/test-run.txt, native/gpu/ff-tests.txt, native/gpu/desk-tests.txt]
   workflow_dispatch:
     inputs:
       build_run:
@@ -16,7 +17,18 @@ permissions:
   actions: read
   contents: read
 jobs:
+  # JOBS= in test-run.txt says which of the jobs run
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.p.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: if [ -n "${{ inputs.build_run }}" ]; then echo "jobs=,gpu,start," >> "$GITHUB_OUTPUT"; else echo "jobs=,$(sed -n 's/^JOBS=//p' native/gpu/test-run.txt | tr -d '\r')," >> "$GITHUB_OUTPUT"; fi
   gpu:
+    needs: pick
+    if: contains(needs.pick.outputs.jobs, ',gpu,')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -76,6 +88,8 @@ jobs:
           { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
   # The start test of native/pgo/smoke.sh and the CPU test, with the engine from the finished app package
   start:
+    needs: pick
+    if: contains(needs.pick.outputs.jobs, ',start,')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -121,6 +135,8 @@ jobs:
           for e in $START; do cp app/qemu_$e.dll qemu-src/build/qemu.dll; bash native/pgo/smoke.sh $e; done
   # Firefox in a window through the virtual graphics card, with pictures of the screen
   firefox:
+    needs: pick
+    if: contains(needs.pick.outputs.jobs, ',firefox,')
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -169,3 +185,52 @@ jobs:
         run: |
           cd test
           grep -v "^#" ../native/gpu/ff-tests.txt | tr -d '\r' | while IFS=: read -r e s m a; do [ -n "$e" ] && bash ../native/gpu/fftest.sh "$e" "${s:--}" "$m" "$a" 2>&1 < /dev/null; done
+  # The desktop of Debian 13 with XFCE and Firefox ESR (deb13.yml), with pictures of the screen from inside and from outside
+  desktop:
+    needs: pick
+    if: contains(needs.pick.outputs.jobs, ',desktop,')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which tests
+        run: cat native/gpu/test-run.txt | tr -d '\r' | grep "RUN=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+          ls test/app
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb13-image
+          path: test
+          run-id: ${{ env.IMAGE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Desktop with Firefox
+        run: |
+          cd test
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          python -m pip install -q zstandard pillow
+          python -c "import zstandard as z; z.ZstdDecompressor().copy_stream(open('disk.img.zst','rb'), open('disk.img','wb'))"; rm disk.img.zst; cat versions.txt; ls -l
+          grep -v "^#" ../native/gpu/desk-tests.txt | tr -d '\r' | while IFS='|' read -r e s m v a; do [ -n "$e" ] && bash ../native/gpu/desktest.sh "$e" "${s:--}" "$m" "$v" "$a" 2>&1 < /dev/null; done

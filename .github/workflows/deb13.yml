@@ -1,0 +1,24 @@
+name: Make the Debian 13 test disk
+# A disk with Debian 13, XFCE and Firefox ESR, like the one on the Xbox, for the tests of the GPU mode (gpu-test.yml, job desktop)
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/deb13/**, .github/workflows/deb13.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p out
+          docker run --rm --privileged -v "$PWD:/w" debian:trixie bash /w/native/gpu/deb13/mkimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb13-image
+          path: out
+          compression-level: 0
+          retention-days: 14

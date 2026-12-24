@@ -146,6 +146,71 @@ static void prof_start(void)
 }
 static wchar_t dir[MAX_PATH];
 
+
+/* ---- The app's part: takes the pictures every 16 ms like the app, keeps one every few seconds as a file, moves the mouse.
+   UWP_SHOTS=<folder>  UWP_SHOT_EVERY=<seconds>  UWP_MOUSE=1  UWP_PANEL=1 (GPU direct, with a panel that only counts) */
+typedef struct FakePanel { void **vt; } FakePanel;
+static HRESULT WINAPI fp_qi(FakePanel *t, const void *iid, void **out) { (void)iid; *out = t; return S_OK; }
+static ULONG WINAPI fp_ref(FakePanel *t) { (void)t; return 1; }
+static HRESULT WINAPI fp_set(FakePanel *t, IUnknown *sc) { (void)t; if (sc) sc->lpVtbl->AddRef(sc); printf("panel: swap chain attached\n"); fflush(stdout); return S_OK; }
+static void *fp_vt[] = { (void *)fp_qi, (void *)fp_ref, (void *)fp_ref, (void *)fp_set };
+static FakePanel fake_panel = { fp_vt };
+static HMODULE engine;
+static const char *shots;
+
+static void save_bmp(const char *name, const BYTE *px, int w, int h)
+{
+    BITMAPFILEHEADER f = { 0x4d42 };
+    BITMAPINFOHEADER i = { sizeof i, w, -h, 1, 32, BI_RGB };
+    char path[MAX_PATH];
+    FILE *o;
+    f.bfOffBits = sizeof f + sizeof i; f.bfSize = f.bfOffBits + w * h * 4;
+    snprintf(path, sizeof path, "%s/%s.bmp", shots, name);
+    if ((o = fopen(path, "wb"))) { fwrite(&f, sizeof f, 1, o); fwrite(&i, sizeof i, 1, o); fwrite(px, w * 4, h, o); fclose(o); }
+}
+
+static DWORD WINAPI app_thread(void *u)
+{
+    int (*get)(BYTE *, int, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_get_frame");
+    int (*attach)(void) = (void *)GetProcAddress(engine, "qemu_dll_attach_panel");
+    int (*info)(int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_direct_info");
+    void (*snap)(void) = (void *)GetProcAddress(engine, "qemu_dll_request_snapshot");
+    void (*absm)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_abs");
+    static BYTE buf[2560 * 1600 * 4];
+    int every = getenv("UWP_SHOT_EVERY") ? atoi(getenv("UWP_SHOT_EVERY")) : 20, panel = getenv("UWP_PANEL") != NULL, mouse = getenv("UWP_MOUSE") != NULL;
+    int w = 0, h = 0, seq = -1, n = 0, attached = 0, frames = 0, asked = 0, last_frames = 0, last_direct = 0;
+    DWORD t0 = GetTickCount(), next = every * 1000, tick = 0, rep = 10000;
+    char name[40];
+    (void)u;
+    for (;; tick++) {
+        DWORD t = GetTickCount() - t0;
+        int dw = 0, dh = 0, d = info ? info(&dw, &dh) : 0;
+        Sleep(16);
+        if (panel && !attached && attach) attached = attach() == 1;
+        if (get && get(buf, sizeof buf, &w, &h, &seq)) frames++;
+        if (mouse && absm && t % 10000 < 2500 && tick % 3 == 0) absm(9000 + (t % 2500) * 6, 12000 + (t % 1250) * 8, 0, 0);
+        if (t >= next - 400 && !asked && panel && d && snap) { snap(); asked = 1; }
+        if (t >= next) {
+            snprintf(name, sizeof name, "host-%03d", (int)(next / 1000)); if (w > 0) save_bmp(name, buf, w, h);
+            next += every * 1000; asked = 0; n++;
+        }
+        if (t >= rep) {
+            if (prof) { EnterCriticalSection(&prof_lock); fprintf(prof, "%8.2f app: %d pictures by the normal way, %d direct (%dx%d)\n", now_s(), frames - last_frames, d - last_direct, dw, dh); fflush(prof); LeaveCriticalSection(&prof_lock); }
+            last_frames = frames; last_direct = d; rep += 10000;
+        }
+    }
+}
+
+static void app_start(HMODULE h)
+{
+    void (*set)(void *) = (void *)GetProcAddress(h, "qemu_dll_set_panel");
+    void (*size)(int, int, float, float) = (void *)GetProcAddress(h, "qemu_dll_set_panel_size");
+    engine = h; shots = getenv("UWP_SHOTS");
+    if (!shots || !*shots) return;
+    if (getenv("UWP_PANEL") && set && size) { size(1920, 1080, 2, 2); set(&fake_panel); }
+    CreateThread(NULL, 0, app_thread, NULL, 0, NULL);
+}
+
 static int replace_import(HMODULE m, const char *fn, void *to);
 
 static HMODULE WINAPI load_from_dir(LPCWSTR name, DWORD reserved)
@@ -208,6 +273,7 @@ int main(int argc, char **argv)
     if (prof) printf("measuring: %d lookups replaced\n", replace_import(h, "GetProcAddress", (void *)my_gpa));
     f = (qemu_main_fn)GetProcAddress(h, "qemu_dll_main");
     if (!f) { printf("qemu_dll_main not found\n"); return 4; }
+    app_start(h);
     fflush(stdout);
     t0 = GetTickCount();
     rc = f(argv[2], argc - 3, argv + 3);

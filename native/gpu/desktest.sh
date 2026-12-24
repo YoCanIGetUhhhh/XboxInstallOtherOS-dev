@@ -1,0 +1,29 @@
+#!/bin/bash
+# The desktop of deb13.yml on an engine of the app's package, on Windows.
+# Usage, in a folder with app/, gpu_runner.exe, vmlinuz, initrd.img, disk.img:  desktest.sh <engine> <ANGLE suffix or "-"> <smooth: 1 or 0> "<VAR=value ...>" "<kernel arguments>"
+E=$1; S=$2; [ "$S" = "-" ] && S=; M=$3; V=$4; A=$5
+CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+cp -f gpu_runner.exe app/; rm -rf out.txt serial.txt runner.txt prof.txt shots; mkdir shots
+W=$(cygpath -m "$PWD"); N=$((N + 1))
+VGA="-display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720"; case " $V " in *" PLAIN=1 "*) VGA="-display none -vga std";; *" PLAIN=2 "*) VGA="-display none -device virtio-vga,edid=on,xres=1280,yres=720";; esac
+echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
+env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
+  -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial "file:$W/serial.txt" \
+  $VGA -kernel vmlinuz -initrd initrd.img \
+  -drive "file=$W/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= -device virtio-tablet-pci \
+  -append "root=/dev/vda rw quiet loglevel=3 panic=-1 $A" -no-reboot > runner.txt 2>&1
+echo "exit $?"
+grep -a "^XFF" serial.txt | tr -d '\r'
+grep -aq "XFF.* END" serial.txt || { echo "--- runner:"; tail -n 15 runner.txt; echo "--- guest:"; tail -c 1500 serial.txt; }
+python - <<'PY'
+import glob, base64, io, os
+from PIL import Image
+for f in sorted(glob.glob("shots/*.bmp")):
+    im = Image.open(f).convert("RGB"); im = im.resize((im.width // 2, im.height // 2)); b = io.BytesIO(); im.save(b, "JPEG", quality=55); d = base64.b64encode(b.getvalue()).decode()
+    n = os.path.basename(f)[:-4]; print("XFF 0 SHOT %s %d" % (n, len(d)))
+    for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
+    print("XFF 0 SHOTEND " + n)
+PY
+echo "--- runner:"; grep -a "panel\|crash\|rror" runner.txt | head
+echo "--- engine:"; grep -av "Supports readback\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 90 | cut -c1-600; grep -a gputime out.txt | tail -n 40
+echo "--- graphics calls:"; cut -c1-700 prof.txt | head -n 500
