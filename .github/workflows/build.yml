@@ -299,10 +299,14 @@ jobs:
             rm -f train-serial.txt
             run=(./pgo_runner.exe "$DLL" train-out-$round.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot)
             if ! "${run[@]}"; then
-              echo "--- the engine crashed; once more under the debugger:"
-              timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 14" -ex "info registers" \
+              tail -n 20 train-out-$round.txt
+              echo "--- the engine crashed; once more with a report about the place:"
+              gcc -O2 -static -o crash_runner.exe ../native/pgo/crash_runner.c; nm -n "$(cygpath -u "$DLL")" | grep -i " t " > syms.txt
+              timeout 900 ./crash_runner.exe "${run[@]:1}" > crash.txt 2>&1 || true; python ../native/pgo/crash_names.py crash.txt syms.txt | head -90
+              echo "--- and under the debugger (without the memory table, which causes exceptions on purpose):"
+              UWP_FLAT=0 timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 14" -ex "info registers" \
                 -ex "x/30i \$pc-70" -ex "x/40gx \$rsp" -ex "thread apply all bt 5" --args "${run[@]}" 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited" | tail -n 170
-              tail -n 20 train-out-$round.txt; exit 1
+              exit 1
             fi
             echo "--- round $round results:"; grep -a "BENCH" train-serial.txt || { echo "no results"; tail -c 3000 train-serial.txt; cat train-out-$round.txt; exit 1; }
           done
@@ -478,6 +482,18 @@ jobs:
           path: qemudll/
           retention-days: 14
           if-no-files-found: warn
+
+      - name: Function names of the engine (for the addresses in logs)
+        run: nm -n qemu-src/build/qemu.dll | grep -i " t " | gzip -9 > symbols-${{ matrix.name }}.txt.gz || true
+
+      - name: Keep the function names
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-${{ matrix.name }}
+          path: symbols-${{ matrix.name }}.txt.gz
+          retention-days: 60
+          if-no-files-found: ignore
 
       - name: "PGO: keep the training tools for the speed comparison"
         if: ${{ always() && matrix.name == 'turbo' }}
