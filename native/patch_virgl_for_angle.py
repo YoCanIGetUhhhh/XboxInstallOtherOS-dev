@@ -186,6 +186,68 @@ if n != 1:
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("uniform blocks: all of them are offered to the guest")
 
+# ---- OpenGL 3.0 for the guest ----
+# Many programs look at the version of the normal OpenGL and draw with the processor when it is below 3.0; Firefox does
+# (it then really uses OpenGL ES 3.0, see above). The guest was at 2.1, because OpenGL ES 3.0 on the host lacks three things:
+#   1. Conditional drawing ("draw this only if the query saw something"). Always drawing is allowed, it only saves less work.
+#   2. Switching the sRGB conversion off for a picture that is sRGB. ANGLE always converts, as it did before.
+#   3. Pictures with 4 samples per dot (smoother edges). They become normal pictures: no smoothing, everything else works.
+def sub1(text, pattern, new, what, count=1):
+    text, n = _re.subn(pattern, new, text)
+    if n != count:
+        sys.exit("PATCH FAILED: OpenGL 3.0, %s: expected %d match(es), found %d" % (what, count, n))
+    return text
+
+
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(\n   if \(has_feature\(feat_nv_conditional_render\) \|\|\s*has_feature\(feat_gl_conditional_render\))\)(\s*caps->v1\.bset\.conditional_render = 1;)",
+          r"\1 || vrend_state.use_gles)\2", "conditional drawing")
+rt = sub1(rt, r"if \(has_feature\(feat_srgb_write_control\)\)(\s*caps->v2\.capability_bits \|= VIRGL_CAP_SRGB_WRITE_CONTROL;)",
+          r"if (has_feature(feat_srgb_write_control) || vrend_state.use_gles)\1", "sRGB")
+rt = sub1(rt, r"(\n   set_format_bit\(&caps->v2\.supported_multisample_formats, VIRGL_FORMAT_NONE\);\n)",
+          r"""\1
+   if (vrend_state.use_gles && !has_feature(feat_texture_multisample)) {
+      memset(&caps->v2.supported_multisample_formats, 0xff, sizeof(caps->v2.supported_multisample_formats));
+      caps->v1.bset.texture_multisample = 1;
+      caps->v1.max_samples = 4;
+      caps->v2.sample_locations[0] = 0x44cc;
+      caps->v2.sample_locations[1] = 0xae2ae662;
+   }
+""", "samples 1")
+rt = sub1(rt, r"(\nvrend_resource_create\(const struct vrend_renderer_resource_create_args \*)args\)\n\{\n",
+          r"""\1uwp_args)
+{
+   struct vrend_renderer_resource_create_args uwp_copy = *uwp_args;
+   const struct vrend_renderer_resource_create_args *args = &uwp_copy;
+   if (uwp_copy.nr_samples > 1 && vrend_state.use_gles && !has_feature(feat_texture_multisample))
+      uwp_copy.nr_samples = 0;
+
+""", "samples 2")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+st = open(sp, encoding="utf-8", errors="replace").read()
+st = sub1(st, r"(\nstruct dump_ctx \{\n\s*struct tgsi_iterate_context iter;\n)", r"\1   bool uwp_ms; /* the instruction reads a picture with several samples, which is a normal one here */\n", "samples 3")
+st = sub1(st, r"(\nstatic bool\s+iter_declaration\()", r"""
+static unsigned uwp_ms_target(const struct vrend_shader_cfg *cfg, unsigned t)
+{
+   if (!cfg->use_gles || cfg->glsl_version >= 310)
+      return t;
+   return t == TGSI_TEXTURE_2D_MSAA ? TGSI_TEXTURE_2D : t == TGSI_TEXTURE_2D_ARRAY_MSAA ? TGSI_TEXTURE_2D_ARRAY : t;
+}
+\1""", "samples 4")
+st = sub1(st, r"(add_samplers\(ctx, decl->Range\.First, decl->Range\.Last, )decl->SamplerView\.Resource,",
+          r"\1uwp_ms_target(ctx->cfg, decl->SamplerView.Resource),", "samples 5")
+head = st.index("\niter_instruction(struct tgsi_iterate_context *iter,")
+mark = "   unsigned instno = ctx->instno++;\n"
+at = st.index(mark, head) + len(mark)
+if st.index("\n}\n", head) < at:
+    sys.exit("PATCH FAILED: OpenGL 3.0, samples 6")
+st = (st[:at] + "   const unsigned uwp_t = uwp_ms_target(ctx->cfg, inst->Texture.Texture);\n"
+      + "   ctx->uwp_ms = uwp_t != inst->Texture.Texture;\n   inst->Texture.Texture = uwp_t;\n" + st[at:])
+st = sub1(st, r"""(inst->Texture\.Texture == TGSI_TEXTURE_2D_ARRAY\)\s*)strbuf_appendf\(&bias_buf, ", int\(%s\.w\)", srcs\[0\]\);""",
+          r"""\1{ if (ctx->uwp_ms) strbuf_append(&bias_buf, ", 0"); else strbuf_appendf(&bias_buf, ", int(%s.w)", srcs[0]); }""", "samples 7")
+open(sp, "w", encoding="utf-8", newline="\n").write(st)
+report.append("OpenGL 3.0 for the guest: conditional drawing, sRGB switch, pictures with 4 samples")
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:
