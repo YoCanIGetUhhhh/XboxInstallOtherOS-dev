@@ -220,6 +220,19 @@ static void insn(void)
         setknown(1, n | (pick(3) ? 0 : 64));
         rexop(pre, sz == 3, op, &o, 0, sz == 0, 0, sz ? 0xd3 : 0xd2); modrm(op, &o, 0); clobber(o.r);
         if (n & (sz == 3 ? 63 : 31)) { if (op < 4) undef = (undef & ~(CF | OF)) | (n == 1 ? 0 : OF); else undef = AF | (n == 1 ? 0 : OF) | ((n & (sz == 3 ? 63 : 31)) >= (8 << sz) ? CF : 0); }
+    } else if (k < 54 && pick(3) == 0) {        /* MUL, IMUL, DIV, IDIV with RAX and RDX */
+        int t = pick(5), op = 4 + (t < 4 ? t : pick(4)), raw = t == 4 && fault_ok;
+        if (inner == 2 || (op >= 6 && inner && !raw && 0)) return;
+        if (pick(5)) sz = 2 + (!M32 && pick(2)); pre = sz == 1 ? 0x66 : 0;
+        o = rm(1 << sz, op < 6 || raw ? 3 : 1000);
+        if (op >= 6 && !raw) {  /* one that does not fail */
+            if (sz < 2) sz = 2, pre = 0;
+            if (o.mem || o.r == 2 || o.r == 0) return;
+            if (op == 6) { e8(0x31); e8(0xd2); } else { if (sz == 3) rexw(0); e8(0x99); }
+            rexw(o.r); e8(0x83); e8(0xc8 | (o.r & 7)); e8(1); clobber(o.r);
+        }
+        rexop(pre, sz == 3, op, &o, 0, sz == 0, 0, sz ? 0xf7 : 0xf6); modrm(op, &o, 0);
+        clobber(0); clobber(2); undef = op < 6 ? SF | ZF | AF | PF : ALLF;
     } else if (k < 54) {        /* IMUL */
         if (!sz) sz = 2; pre = sz == 1 ? 0x66 : 0;
         o = rm(1 << sz, 3);
@@ -290,6 +303,12 @@ static void insn(void)
             else { int r = pick(12) ? a : 4; if (r & 8) e8(0x41); e8(0x50 | (r & 7)); }
             depth++; val[4] -= WS;
         } else if (t < 8 && depth > 0 && a != 4) { if (a & 8) e8(0x41); e8(0x58 | (a & 7)); clobber(a); depth--; val[4] += WS; }
+        else if (t == 8 && depth > 1 && pick(2)) {      /* POP into memory, POP RSP */
+            int q = pick(5);
+            if (q == 4) { e8(0x54); e8(0x5c); return; }
+            if (q < 3) o = (Opd) { .mem = 1, .base = 4, .idx = -1, .disp = pick(depth - 1) * WS }; else { o = mem(WS, 1); if (o.base == 4) return; }
+            rexop(0, 0, 0, &o, 0, 0, 0, 0x8f); modrm(0, &o, 0); depth--; val[4] += WS;
+        }
         else if (t == 8 && depth > 2) { int n = 1 + pick(2); rexw(4); e8(0x83); e8(0xc4); e8(n * WS); depth -= n; val[4] += n * WS; undef = 0; }
     } else if (k < 96) {        /* vector registers */
         int x = pick(NR), y = pick(NR), w = M32 ? 0 : pick(2);
