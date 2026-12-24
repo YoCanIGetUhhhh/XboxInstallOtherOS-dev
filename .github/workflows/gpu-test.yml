@@ -69,7 +69,53 @@ jobs:
           python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko
           ls -l
       - name: Run the tests
+        if: env.TESTS != ''
         run: |
           cd test
           for t in $TESTS; do IFS=: read -r e s m <<< "$t"; bash ../native/gpu/gputest.sh "$e" "${s:--}" "$m" 3 2>&1 | tee -a results.txt; done
           { echo '```'; cat results.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+  # The start test of native/pgo/smoke.sh and the CPU test, with the engine from the finished app package
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which engines
+        run: |
+          if [ -n "${{ inputs.build_run }}" ]; then echo "RUN=${{ inputs.build_run }}" >> "$GITHUB_ENV"; echo "START=turbo" >> "$GITHUB_ENV"
+          else cat native/gpu/test-run.txt | tr -d '\r' >> "$GITHUB_ENV"; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pgo-tools
+          path: pgo-tools
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+          mkdir -p qemu-src/build && cp -r app/pc-bios qemu-src/ && cp app/*.dll pgo-tools/ && ls pgo-tools qemu-src | head -60
+      - name: Start test and CPU test
+        run: |
+          for e in $START; do cp app/qemu_$e.dll qemu-src/build/qemu.dll; bash native/pgo/smoke.sh $e; done
