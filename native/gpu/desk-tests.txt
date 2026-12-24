@@ -1,2 +1,7 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1|dur=170 every=25 ffenv=MESA_GL_VERSION_OVERRIDE=3.3,MESA_GLSL_VERSION_OVERRIDE=330
+turbo|_new|1|PLAIN=1|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|PLAIN=2|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|UWP_PANEL=1|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|PLAIN=1|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|PLAIN=2|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|UWP_PANEL=1|dur=75 every=80 prefs=test url=file:///opt/xff/page.html
