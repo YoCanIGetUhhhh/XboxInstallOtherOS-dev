@@ -318,6 +318,11 @@ static HMODULE WINAPI load_from_dir(LPCWSTR name, DWORD reserved)
     printf("load %ls: %s (error %lu)\n", name, h ? "ok" : "FAILED", h ? 0 : GetLastError());
     if (h) replace_import(h, "LoadPackagedLibrary", (void *)load_from_dir);   /* ANGLE loads its other half the same way */
     if (h && prof) printf("measuring: %d lookups replaced\n", replace_import(h, "GetProcAddress", (void *)my_gpa));
+    if (h && prof) {     /* the shader compiler is an import of its own there */
+        HMODULE c = GetModuleHandleW(L"d3dcompiler_47.dll");
+        void *f = c ? (void *)GetProcAddress(c, "D3DCompile") : NULL;
+        if (f) { p_disas = (disas_fn)(void *)GetProcAddress(c, "D3DDisassemble"); printf("measuring: shader compiler, %d\n", replace_import(h, "D3DCompile", wrap(f, "D3DCompile"))); }
+    }
     fflush(stdout);
     return h;
 }

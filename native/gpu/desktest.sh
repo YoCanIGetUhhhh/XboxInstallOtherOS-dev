@@ -28,3 +28,4 @@ echo "--- runner:"; grep -a "panel\|crash\|rror" runner.txt | head
 echo "--- engine:"; grep -av "Supports readback\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 90 | cut -c1-600; grep -a gputime out.txt | tail -n 40
 echo "--- graphics calls:"; cut -c1-700 prof.txt | head -n 500
 for f in shots/shader-*.txt; do [ -e "$f" ] && { echo "SHADERFILE $f"; gzip -9c "$f" | base64 -w 1000 | sed 's/^/SHADER64 /'; }; done
+true
