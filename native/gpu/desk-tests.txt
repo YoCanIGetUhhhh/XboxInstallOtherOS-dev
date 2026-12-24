@@ -1,5 +1,4 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
 turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p30.webm
-turbo|_new|1|UWP_PANEL=1 UWP_LOCK_SPIN=0|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p30.webm
 turbo|_new|1|UWP_PANEL=1|dur=90 every=30 url=file:///opt/xff/page.html
-turbo|_new|1|UWP_PANEL=1 UWP_LOCK_SPIN=0|dur=90 every=30 url=file:///opt/xff/page.html
+turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#h264_1080p30.mp4
