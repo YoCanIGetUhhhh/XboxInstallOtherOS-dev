@@ -1,3 +1,2 @@
 # engine:angle suffix:smooth:kernel arguments
-turbo:_new:1:wm=1 comp=on info=1 dur=200 every=25
-turbo:_new:1:wm=1 comp=on dur=90 every=40 ffenv=LIBGL_ALWAYS_SOFTWARE=1
+turbo:_new:1:info=2 dur=4 every=100

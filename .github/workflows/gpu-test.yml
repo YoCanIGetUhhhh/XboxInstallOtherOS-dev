@@ -73,7 +73,7 @@ jobs:
           set -e
           cd test
           gcc --version | head -1
-          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32
           python -m pip install -q zstandard
           which zstd; U=http://archive.ubuntu.com/ubuntu
           python ../native/gpu/get_kernel_gpu.py $U noble-updates
@@ -173,7 +173,7 @@ jobs:
         run: |
           set -e
           cd test
-          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32
           python -m pip install -q zstandard
           U=http://archive.ubuntu.com/ubuntu
           python ../native/gpu/get_kernel_gpu.py $U noble-updates
@@ -221,6 +221,15 @@ jobs:
               else: dlls(z)
           PYEOF
           ls test/app
+      # ENGINE_RUN: an engine of quick.yml in place of the one in the package
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_turbo.dll; cp quick/pc-bios/* test/app/pc-bios/; ls -l quick test/app/qemu_turbo.dll; fi
       - uses: actions/download-artifact@v4
         with:
           name: deb13-image
@@ -230,7 +239,7 @@ jobs:
       - name: Desktop with Firefox
         run: |
           cd test
-          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32
           python -m pip install -q zstandard pillow
           python -c "import zstandard as z; z.ZstdDecompressor().copy_stream(open('disk.img.zst','rb'), open('disk.img','wb'))"; rm disk.img.zst; cat versions.txt; ls -l
           grep -v "^#" ../native/gpu/desk-tests.txt | tr -d '\r' | while IFS='|' read -r e s m v a; do [ -n "$e" ] && bash ../native/gpu/desktest.sh "$e" "${s:--}" "$m" "$v" "$a" 2>&1 < /dev/null; done

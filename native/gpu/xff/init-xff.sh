@@ -30,6 +30,11 @@ say "X $(grep -i "glamor X acceleration\|glamor initialized\|refusing\|(EE)" /tm
 [ -n "$(arg wm)" ] && { xfwm4 --compositor=$(arg comp) $(arg wmargs) > /tmp/wm.log 2>&1 & sleep 3; say "window manager $(grep -v "^$" /tmp/wm.log | head -3 | cut -c1-150 | tr '\n' '|') threads $(cat /proc/$(pidof xfwm4)/task/*/comm | sort | uniq -c | tr -s ' \n' ' ')"; }
 P=/root/profile; mkdir -p $P; cp /user.js $P/
 [ -n "$(arg ffgpu)" ] && echo 'user_pref("gfx.webrender.all", true); user_pref("gfx.x11-egl.force-enabled", true);' >> $P/user.js
+[ "$(arg info)" = 2 ] && {
+  es2_info > /tmp/es.txt 2>&1; grep -i "GL_VERSION\|GL_RENDERER" /tmp/es.txt | sed 's/^/XFF es /'
+  sed -n '/GL_EXTENSIONS/,$p' /tmp/es.txt | tr ',' '\n' | tr -d ' ' | grep "^GL_" | sort -u | tr '\n' ' ' | fold -w 900 | sed 's/^/XFFES /'; echo
+  glxinfo -s > /tmp/gl.txt 2>&1; sed -n '/OpenGL extensions/,/^$/p' /tmp/gl.txt | tr ',' '\n' | tr -d ' ' | grep "^GL_" | sort -u | tr '\n' ' ' | fold -w 900 | sed 's/^/XFFGL /'; echo
+  glxinfo -l | grep "GL_MAX_SAMPLES\|GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS\|GL_MAX_COLOR_ATTACH\|GL_MAX_3D\|GL_MAX_ARRAY" | sort -u | sed 's/^ */XFF limit /'; }
 [ -n "$(arg info)" ] && { eglinfo -B 2>&1 | grep -i "renderer\|version\|vendor" | sort -u | head -12 | sed 's/^/XFF /'; glxinfo -B 2>&1 | grep -i "renderer\|version\|error" | head -8 | sed 's/^/XFF glx: /'; }
 shot() { import-im6.q16 -window root -resize 50% -quality 60 /tmp/s.jpg 2>/tmp/import.err; say "SHOT $1 $(stat -c %s /tmp/s.jpg) $(head -c 200 /tmp/import.err)"; base64 -w 200 /tmp/s.jpg | sed 's/^/XFFSHOT /'; say "SHOTEND $1"; rm -f /tmp/s.jpg; }
 E="$(arg ffenv)"; [ -n "$E" ] && export $(echo $E | tr ',' ' ')

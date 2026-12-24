@@ -246,7 +246,53 @@ static wchar_t dir[MAX_PATH];
 typedef struct FakePanel { void **vt; } FakePanel;
 static HRESULT WINAPI fp_qi(FakePanel *t, const void *iid, void **out) { (void)iid; *out = t; return S_OK; }
 static ULONG WINAPI fp_ref(FakePanel *t) { (void)t; return 1; }
-static HRESULT WINAPI fp_set(FakePanel *t, IUnknown *sc) { (void)t; if (sc) sc->lpVtbl->AddRef(sc); printf("panel: swap chain attached\n"); fflush(stdout); return S_OK; }
+/* UWP_WINDOW=1: a real window (960x540) that shows the swap chain by DirectComposition, like the app's panel; pictures of it are kept too */
+static HWND win;
+static IUnknown *volatile win_sc;
+#define VT(o, n) ((*(void ***)(o))[n])
+static DWORD WINAPI window_thread(void *u)
+{
+    typedef HRESULT (WINAPI *cd_fn)(void *, UINT, HMODULE, UINT, const void *, UINT, UINT, void **, void *, void *);
+    typedef HRESULT (WINAPI *dc_fn)(void *, const GUID *, void **);
+    static const GUID iid_dxgi = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
+    static const GUID iid_dc = {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}};
+    cd_fn cd = (cd_fn)(void *)GetProcAddress(LoadLibraryA("d3d11.dll"), "D3D11CreateDevice");
+    dc_fn dc = (dc_fn)(void *)GetProcAddress(LoadLibraryA("dcomp.dll"), "DCompositionCreateDevice");
+    void *dev = NULL, *dxgi = NULL, *comp = NULL, *target = NULL, *visual = NULL;
+    HRESULT h[8] = { 0 };
+    MSG m;
+    int done = 0;
+    (void)u;
+    win = CreateWindowExA(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST, "STATIC", "test", WS_POPUP | WS_VISIBLE, 0, 0, 960, 540, NULL, NULL, NULL, NULL);
+    h[0] = cd ? cd(NULL, 1, NULL, 0x20, NULL, 0, 7, &dev, NULL, NULL) : -1;
+    if (FAILED(h[0]) && cd) h[0] = cd(NULL, 5, NULL, 0x20, NULL, 0, 7, &dev, NULL, NULL);
+    if (dev) h[1] = ((HRESULT (WINAPI *)(void *, const GUID *, void **))VT(dev, 0))(dev, &iid_dxgi, &dxgi);
+    if (dxgi && dc) h[2] = dc(dxgi, &iid_dc, &comp);
+    if (comp) h[3] = ((HRESULT (WINAPI *)(void *, HWND, BOOL, void **))VT(comp, 6))(comp, win, TRUE, &target);
+    if (comp) h[4] = ((HRESULT (WINAPI *)(void *, void **))VT(comp, 7))(comp, &visual);
+    printf("window %p, d3d %lx, dxgi %lx, dcomp %lx, target %lx, visual %lx\n", (void *)win, h[0], h[1], h[2], h[3], h[4]); fflush(stdout);
+    for (;;) {
+        while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); }
+        if (win_sc && !done && target && visual) {
+            h[5] = ((HRESULT (WINAPI *)(void *, void *))VT(visual, 15))(visual, win_sc);
+            h[6] = ((HRESULT (WINAPI *)(void *, void *))VT(target, 3))(target, visual);
+            h[7] = ((HRESULT (WINAPI *)(void *))VT(comp, 3))(comp);
+            printf("window shows the swap chain: content %lx, root %lx, commit %lx\n", h[5], h[6], h[7]); fflush(stdout); done = 1;
+        }
+        Sleep(10);
+    }
+}
+static void save_bmp(const char *name, const BYTE *px, int w, int h);
+static void window_shot(const char *name)
+{
+    HDC s = GetDC(NULL), d = CreateCompatibleDC(s);
+    BITMAPINFO i = { { sizeof(BITMAPINFOHEADER), 960, -540, 1, 32, BI_RGB } };
+    void *px = NULL;
+    HBITMAP b = CreateDIBSection(d, &i, DIB_RGB_COLORS, &px, NULL, 0);
+    if (b && px) { SelectObject(d, b); BitBlt(d, 0, 0, 960, 540, s, 0, 0, SRCCOPY); GdiFlush(); save_bmp(name, px, 960, 540); DeleteObject(b); }
+    DeleteDC(d); ReleaseDC(NULL, s);
+}
+static HRESULT WINAPI fp_set(FakePanel *t, IUnknown *sc) { (void)t; if (sc) sc->lpVtbl->AddRef(sc); win_sc = sc; printf("panel: swap chain attached\n"); fflush(stdout); return S_OK; }
 static void *fp_vt[] = { (void *)fp_qi, (void *)fp_ref, (void *)fp_ref, (void *)fp_set };
 static FakePanel fake_panel = { fp_vt };
 static HMODULE engine;
@@ -286,6 +332,7 @@ static DWORD WINAPI app_thread(void *u)
         if (t >= next - 400 && !asked && panel && d && snap) { snap(); asked = 1; }
         if (t >= next) {
             snprintf(name, sizeof name, "host-%03d", (int)(next / 1000)); if (w > 0) save_bmp(name, buf, w, h);
+            if (win) { snprintf(name, sizeof name, "screen-%03d", (int)(next / 1000)); window_shot(name); }
             next += every * 1000; asked = 0; n++;
         }
         if (t >= rep) {
@@ -301,7 +348,10 @@ static void app_start(HMODULE h)
     void (*size)(int, int, float, float) = (void *)GetProcAddress(h, "qemu_dll_set_panel_size");
     engine = h; shots = getenv("UWP_SHOTS");
     if (!shots || !*shots) return;
-    if (getenv("UWP_PANEL") && set && size) { size(1920, 1080, 2, 2); set(&fake_panel); }
+    if (getenv("UWP_PANEL") && set && size) {
+        if (getenv("UWP_WINDOW")) { CreateThread(NULL, 0, window_thread, NULL, 0, NULL); size(960, 540, 1, 1); } else size(1920, 1080, 2, 2);
+        set(&fake_panel);
+    }
     CreateThread(NULL, 0, app_thread, NULL, 0, NULL);
 }
 
