@@ -14,6 +14,7 @@ for b in 64 32; do      # without the instructions whose last digits depend on t
 done
 gcc -O2 -static -s -w -pthread -o stktest64 stktest.c; ./stktest64 > /dev/null
 gcc -O2 -static -s -w -o dirtest64 dirtest.c; dtotal=20000 ./dirtest64 gen > /dev/null
-d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref x87-64.ref x87-32.ref x87test64 x87test32 looptest64 looptest32 flowtest64 flowtest32 jcctest64 jcctest32 condtest64 condtest32 stktest64 dirtest64 dir.ref $d/; mknod $d/dev/console c 5 1
+gcc -O2 -m32 -msse2 -static -s -w -o dirtest32 dirtest.c; dtotal=20000 ./dirtest32 gen > /dev/null
+d=$(mktemp -d); mkdir -p $d/dev $d/proc; cp cputest $d/init; mv int.ref simd.ref x87-64.ref x87-32.ref x87test64 x87test32 looptest64 looptest32 flowtest64 flowtest32 jcctest64 jcctest32 condtest64 condtest32 stktest64 dirtest64 dirtest32 dir.ref dir32.ref $d/; mknod $d/dev/console c 5 1
 (cd $d; find . | cpio -o -H newc --quiet) | gzip -9n > cputest.cpio.gz
 rm -rf $d cputest; ls -l cputest.cpio.gz

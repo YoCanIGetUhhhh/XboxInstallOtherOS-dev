@@ -1,5 +1,5 @@
 /*
- * direct.c.inc - simple code of a x86-64 guest goes straight to code of the host
+ * direct.c.inc - simple code of a x86 guest (64 or 32 bits) goes straight to code of the host
  *
  * The way through the operations of TCG takes some ten thousand cycles for a block, and every address, flag and
  * constant of an instruction becomes an operation of its own.  But the guest and the host have the same instructions:
@@ -178,6 +178,7 @@ typedef struct DCode {
     const uint8_t *p;
     int pos, avail;
     int rex;                    /* or 0 */
+    bool code32;
     bool bad;
 } DCode;
 
@@ -249,7 +250,7 @@ static int d_modrm(DCode *c, DInsn *i, int *rm_out)
             i->base = (sib & 7) | (c->rex & 1) << 3;
         }
     } else if (rm == 5 && mod == 0) {
-        i->base = D_RIP;
+        i->base = c->code32 ? D_NONE : D_RIP;
         i->disp = d_simm(c, 4);
     } else {
         i->base = rm | (c->rex & 1) << 3;
@@ -287,7 +288,9 @@ static void d_operands(DCode *c, DInsn *i, bool store, int ot_reg, int ot_rm)
  */
 static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avail, DInsn *i)
 {
-    DCode c = { .p = p, .avail = MIN(avail, 15) };
+    DCode c = { .p = p, .avail = MIN(avail, 15), .code32 = d->code32 };
+    /* The size of addresses, and of the values on the stack */
+    const int word = d->code32 ? MO_32 : MO_64;
     int b, ot, rm, reg, prefix = 0;
     bool data16 = false;
 
@@ -312,7 +315,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
     }
-    if ((b & 0xf0) == 0x40) {
+    if ((b & 0xf0) == 0x40 && !c.code32) {
         c.rex = b;
         b = d_u8(&c);
     }
@@ -344,12 +347,23 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         }
         break;
 
+    case 0x40 ... 0x4f:
+        if (!c.code32) {
+            return 0;
+        }
+        i->kind = D_INCDEC;
+        i->op = (b >> 3) & 1;
+        i->ot = ot;
+        i->dreg = b & 7;
+        i->fw = DF_O | DF_Z | DF_A;
+        break;
+
     case 0x50 ... 0x57:
         if (data16) {
             return 0;
         }
         i->kind = D_PUSH;
-        i->ot = MO_64;
+        i->ot = word;
         i->sreg = (b & 7) | (c.rex & 1) << 3;
         break;
     case 0x58 ... 0x5f:
@@ -358,7 +372,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
         i->kind = D_POP;
-        i->ot = MO_64;
+        i->ot = word;
         break;
     case 0x68:
     case 0x6a:
@@ -366,12 +380,15 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
         i->kind = D_PUSH;
-        i->ot = MO_64;
+        i->ot = word;
         i->has_imm = true;
         i->imm = d_simm(&c, b == 0x68 ? 4 : 1);
         break;
 
     case 0x63:
+        if (c.code32) {
+            return 0;           /* ARPL */
+        }
         i->kind = D_MOVX;
         i->ot = ot;
         i->ot2 = MO_SL;
@@ -471,6 +488,18 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         }
         break;
 
+    case 0xa0 ... 0xa3:
+        if (!c.code32) {
+            return 0;
+        }
+        i->kind = D_MOV;
+        i->ot = b & 1 ? ot : MO_8;
+        i->mem = true;
+        i->mem_dst = b & 2;
+        *(b & 2 ? &i->sreg : &i->dreg) = 0;
+        i->disp = d_simm(&c, 4);
+        break;
+
     case 0xa8:
     case 0xa9:
         i->kind = D_TEST;
@@ -529,7 +558,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
         i->kind = D_RET;
-        i->ot = MO_64;
+        i->ot = word;
         i->imm = b == 0xc2 ? (uint16_t)d_simm(&c, 2) : 0;
         break;
 
@@ -552,7 +581,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
         i->kind = D_LEAVE;
-        i->ot = MO_64;
+        i->ot = word;
         break;
 
     case 0xe8:
@@ -562,7 +591,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             return 0;
         }
         i->kind = b == 0xe8 ? D_CALL : D_JMP;
-        i->ot = MO_64;
+        i->ot = word;
         i->imm = d_simm(&c, b == 0xeb ? 1 : 4);
         break;
 
@@ -613,7 +642,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
                 return 0;
             }
             i->kind = i->op == 2 ? D_CALL_IND : i->op == 4 ? D_JMP_IND : D_PUSH;
-            i->ot = MO_64;
+            i->ot = word;
             i->sreg = rm;
             break;
         default:
@@ -835,7 +864,7 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         return 0;
     }
 
-    if (c.bad) {
+    if (c.bad || (d->no_sse && i->kind >= D_XLD && i->kind <= D_G2X)) {
         return 0;
     }
     if (i->lock &&
@@ -868,10 +897,11 @@ static inline int d_full(int r)
 }
 
 /* Which registers change, and which addresses differ only by a constant? */
-static void d_analyze(DInsn *insn, int nb)
+static void d_analyze(DInsn *insn, int nb, int word)
 {
     uint32_t sym[16], next = 32;
     int32_t ofs[16];
+    const int size = 1 << word;
 
     for (int r = 0; r < 16; r++) {
         sym[r] = r + 1;
@@ -897,7 +927,7 @@ static void d_analyze(DInsn *insn, int nb)
                     a->sym = sym[i->base];
                     a->ofs = v;
                 }
-            } else if (i->base == D_RIP && !i->seg && !i->aligned) {
+            } else if ((i->base == D_RIP || (word == MO_32 && i->base < 0 && i->index < 0)) && !i->seg && !i->aligned) {
                 a->sym = 31;
                 a->ofs = i->disp;
             }
@@ -908,10 +938,10 @@ static void d_analyze(DInsn *insn, int nb)
         case D_CALL:
         case D_CALL_IND:
             i->acc[n].sym = sym[D_RSP];
-            i->acc[n].ofs = ofs[D_RSP] - 8;
-            i->acc[n].size = 8;
+            i->acc[n].ofs = ofs[D_RSP] - size;
+            i->acc[n].size = size;
             i->acc[n++].wr = true;
-            ofs[D_RSP] -= 8;
+            ofs[D_RSP] -= size;
             i->wmask = 1 << D_RSP;
             stack = true;
             break;
@@ -919,16 +949,16 @@ static void d_analyze(DInsn *insn, int nb)
         case D_RET:
             i->acc[n].sym = sym[D_RSP];
             i->acc[n].ofs = ofs[D_RSP];
-            i->acc[n++].size = 8;
-            ofs[D_RSP] += 8 + (i->kind == D_RET ? i->imm : 0);
+            i->acc[n++].size = size;
+            ofs[D_RSP] += size + (i->kind == D_RET ? i->imm : 0);
             i->wmask = 1 << D_RSP;
             break;
         case D_LEAVE:
             i->acc[n].sym = sym[D_RBP];
             i->acc[n].ofs = ofs[D_RBP];
-            i->acc[n++].size = 8;
+            i->acc[n++].size = size;
             sym[D_RSP] = sym[D_RBP];
-            ofs[D_RSP] = ofs[D_RBP] + 8;
+            ofs[D_RSP] = ofs[D_RBP] + size;
             sym[D_RBP] = next++;
             ofs[D_RBP] = 0;
             i->wmask = 1 << D_RSP | 1 << D_RBP;
@@ -950,13 +980,13 @@ static void d_analyze(DInsn *insn, int nb)
             ofs[0] = 0;
             break;
         case D_MOV:
-            if (i->ot == MO_64 && i->sreg >= 0) {
+            if (i->ot == word && i->sreg >= 0) {
                 to_sym = sym[i->sreg];
                 to = ofs[i->sreg];
             }
             break;
         case D_LEA:
-            if (i->ot == MO_64 && i->index < 0 && i->base >= 0) {
+            if (i->ot == word && i->index < 0 && i->base >= 0) {
                 to_sym = sym[i->base];
                 to = (int64_t)ofs[i->base] + i->disp;
             }
@@ -964,7 +994,7 @@ static void d_analyze(DInsn *insn, int nb)
         case D_ALU:
             if (i->op == ARITH_CMP) {
                 dst = -1;
-            } else if (i->ot == MO_64 && dst >= 0 && i->has_imm && (i->op == ARITH_ADD || i->op == ARITH_SUB)) {
+            } else if (i->ot == word && dst >= 0 && i->has_imm && (i->op == ARITH_ADD || i->op == ARITH_SUB)) {
                 to_sym = sym[dst];
                 to = ofs[dst] + (i->op == ARITH_ADD ? i->imm : -i->imm);
             }
@@ -1019,6 +1049,18 @@ static inline intptr_t d_env(DCtx *c, int g)
     return c->e->regs + g * 8;
 }
 
+/* The size of addresses, and of the values on the stack; 32 bit programs have only 8 registers. */
+static inline MemOp d_word(DCtx *c)
+{
+    return c->d->code32 ? MO_32 : MO_64;
+}
+
+/* LEA for an address of the guest */
+static inline int d_opc_lea(DCtx *c)
+{
+    return OPC_LEA + (c->d->code32 ? 0 : P_REXW);
+}
+
 static inline int d_rexw(int ot)
 {
     return ot == MO_64 ? P_REXW : 0;
@@ -1040,7 +1082,7 @@ static void d_store_reg(DCtx *c, int g)
 static void d_sync_rsp(DCtx *c)
 {
     if (c->rsp) {
-        tcg_out_modrm_offset(c->s, OPC_LEA + P_REXW, d_pin[D_RSP], d_pin[D_RSP], c->rsp);
+        tcg_out_modrm_offset(c->s, d_opc_lea(c), d_pin[D_RSP], d_pin[D_RSP], c->rsp);
         c->rsp = 0;
     }
 }
@@ -1885,6 +1927,51 @@ static void d_ready(DCtx *c, const DInsn *i, int n)
     }
 }
 
+/* @t = @b + @v with 32 bits */
+static void d_lea32(DCtx *c, TCGReg t, TCGReg b, int32_t v)
+{
+    if (v) {
+        tcg_out_modrm_offset(c->s, OPC_LEA, t, b, v);
+    } else {
+        tcg_out_modrm(c->s, OPC_MOVL_GvEv, t, b);
+    }
+}
+
+/*
+ * The same for 32 bit programs.  The sum has only 32 bits, and the upper halves
+ * of the registers may contain something: the address always gets a register.
+ */
+static DAddr d_address32(DCtx *c, const DInsn *i)
+{
+    TCGContext *s = c->s;
+    int32_t v = (uint32_t)i->disp + (i->base == D_RSP ? c->rsp : 0);
+    int b = i->base >= 0 ? d_use(c, i->base) : -1, x = i->index >= 0 ? d_use(c, i->index) : -1;
+    DAddr a = { .reg = d_temp(c, D_HIGH) };
+
+    if (i->seg) {
+        TCGReg u = d_temp(c, D_LOW);
+
+        tcg_out_ld(s, TCG_TYPE_I32, u, TCG_AREG0, i->seg == 1 ? c->e->fs_base : c->e->gs_base);
+        if (b < 0 && x < 0) {
+            d_lea32(c, a.reg, u, v);
+            return a;
+        }
+        if (x >= 0) {
+            tcg_out_modrm_sib_offset(s, OPC_LEA, a.reg, b, x, i->scale, v);
+            b = a.reg;
+            v = 0;
+        }
+        tcg_out_modrm_sib_offset(s, OPC_LEA, a.reg, u, b, 0, v);
+    } else if (x >= 0) {
+        tcg_out_modrm_sib_offset(s, OPC_LEA, a.reg, b, x, i->scale, v);
+    } else if (b >= 0) {
+        d_lea32(c, a.reg, b, v);
+    } else {
+        d_movi(c, a.reg, (uint32_t)v);
+    }
+    return a;
+}
+
 /* The address of the operand in memory, for d_access() */
 static DAddr d_address(DCtx *c, const DInsn *i)
 {
@@ -1895,6 +1982,9 @@ static DAddr d_address(DCtx *c, const DInsn *i)
 
     if (d_find_group(c, &i->acc[0])) {
         return a;               /* not needed */
+    }
+    if (c->d->code32) {
+        return d_address32(c, i);
     }
     if (i->base == D_RIP) {
         a.reg = d_page(c);
@@ -1974,7 +2064,7 @@ static DHost d_access(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGTyp
     }
 
     d_clobber(c);
-    if (a.reg == d_pin[D_RSP]) {
+    if (a.reg == d_pin[D_RSP] && !c->d->code32) {
         a.disp -= c->rsp;       /* will be in the register */
     }
     d_flush(c);
@@ -2546,7 +2636,7 @@ static void d_mov(DCtx *c, const DInsn *i)
         return;
     }
     if (i->dreg == i->sreg) {
-        if (i->ot == MO_32) {
+        if (i->ot == MO_32 && !c->d->code32) {
             r = d_use(c, i->dreg);
             tcg_out_modrm(s, OPC_MOVL_GvEv, r, r);
             d_set(c, i->dreg);
@@ -2662,10 +2752,11 @@ static void d_lea(DCtx *c, const DInsn *i)
     } else {
         int64_t v = (int64_t)i->disp + (i->base == D_RSP ? c->rsp : 0);
 
-        if (v != (int32_t)v) {
+        if (v != (int32_t)v && !c->d->code32) {
             c->fail = true;
             return;
         }
+        v = (int32_t)v;
         x = i->index >= 0 ? d_use(c, i->index) : -1;
         b = i->base >= 0 ? d_use(c, i->base) : -1;
         r = d_def(c, i->dreg);
@@ -2909,25 +3000,34 @@ static void d_setcc(DCtx *c, const DInsn *i)
     d_set(c, i->dreg);
 }
 
-/* The address RSP + @v */
-static inline DAddr d_stack(DCtx *c, int v)
+/* The address @g + @v for access @n of the instruction; @g: RSP or RBP */
+static DAddr d_stack(DCtx *c, const DInsn *i, int n, int g, int v)
 {
-    return (DAddr) { .reg = d_pin[D_RSP], .disp = c->rsp + v };
+    DAddr a = { .reg = d_pin[g], .disp = (g == D_RSP ? c->rsp : 0) + v };
+
+    if (c->d->code32 && !d_find_group(c, &i->acc[n])) {
+        a.reg = d_temp(c, D_HIGH);
+        d_lea32(c, a.reg, d_pin[g], a.disp);
+        a.disp = 0;
+    }
+    return a;
 }
 
 static void d_push(DCtx *c, const DInsn *i)
 {
     TCGContext *s = c->s;
+    MemOp word = d_word(c);
+    int size = 1 << word;
 
     if (i->mem) {
         TCGReg v = d_temp(c, D_LOW);
 
-        d_load(c, i, 0, d_address(c, i), MO_64, v);
-        d_store(c, i, 1, d_stack(c, -8), MO_64, v);
+        d_load(c, i, 0, d_address(c, i), word, v);
+        d_store(c, i, 1, d_stack(c, i, 1, D_RSP, -size), word, v);
     } else if (i->has_imm) {
-        DHost h = d_access(c, i, 0, d_stack(c, -8), MO_64, TCG_TYPE_I64, false, true, -1);
+        DHost h = d_access(c, i, 0, d_stack(c, i, 0, D_RSP, -size), word, TCG_TYPE_I64, false, true, -1);
 
-        tcg_out_modrm_offset(s, OPC_MOVL_EvIz + P_REXW, 0, h.reg, h.ofs);
+        tcg_out_modrm_offset(s, OPC_MOVL_EvIz + d_rexw(word), 0, h.reg, h.ofs);
         tcg_out32(s, i->imm);
         d_done(c, &h);
         if (h.l && !h.l->group) {
@@ -2937,9 +3037,11 @@ static void d_push(DCtx *c, const DInsn *i)
             d_only_slow(c, &h, p);
         }
     } else {
-        d_store(c, i, 0, d_stack(c, -8), MO_64, d_use(c, i->sreg));
+        TCGReg r = d_use(c, i->sreg);
+
+        d_store(c, i, 0, d_stack(c, i, 0, D_RSP, -size), word, r);
     }
-    d_add_rsp(c, -8);
+    d_add_rsp(c, -size);
 }
 
 static void d_pop(DCtx *c, const DInsn *i)
@@ -2948,20 +3050,19 @@ static void d_pop(DCtx *c, const DInsn *i)
 
     d_ready(c, i, 0);
     r = d_def(c, i->dreg);
-    d_load(c, i, 0, d_stack(c, 0), MO_64, r);
-    d_add_rsp(c, 8);
+    d_load(c, i, 0, d_stack(c, i, 0, D_RSP, 0), d_word(c), r);
+    d_add_rsp(c, 1 << d_word(c));
     d_set(c, i->dreg);
 }
 
 static void d_leave(DCtx *c, const DInsn *i)
 {
     TCGContext *s = c->s;
-    DAddr a = { .reg = d_pin[D_RBP], .disp = 0 };
     TCGReg v = d_temp(c, D_LOW);
 
-    d_load(c, i, 0, a, MO_64, v);
+    d_load(c, i, 0, d_stack(c, i, 0, D_RBP, 0), d_word(c), v);
     c->rsp = 0;                 /* has a new value */
-    tcg_out_modrm_offset(s, OPC_LEA + P_REXW, d_pin[D_RSP], d_pin[D_RBP], 8);
+    tcg_out_modrm_offset(s, d_opc_lea(c), d_pin[D_RSP], d_pin[D_RBP], 1 << d_word(c));
     tcg_out_mov(s, TCG_TYPE_I64, d_pin[D_RBP], v);
     d_set(c, D_RSP);
     d_set(c, D_RBP);
@@ -3178,6 +3279,12 @@ static void d_vector(DCtx *c, const DInsn *i)
 /* The end of a block                                                                                                  */
 /* ------------------------------------------------------------------------------------------------------------------- */
 
+/* The address @pc + @ofs of the guest */
+static inline uint64_t d_target(const TCGDirect *d, uint64_t pc, int64_t ofs)
+{
+    return d->code32 ? (uint32_t)(pc + ofs) : pc + ofs;
+}
+
 /* Is there a check for exit requests?  See gen_jmp_rel(). */
 static inline bool d_is_back(DCtx *c, uint64_t to)
 {
@@ -3209,9 +3316,11 @@ static void d_goto(DCtx *c, uint64_t to, int n)
         tcg_out_section(s, false);
     } else {
         int64_t delta = (to & mask) - (c->d->pc & mask);
-        TCGArg args[5] = { n | 2 | (delta < 0) << 2, c->d->link_ofs, c->e->eip, delta, ofs };
+        TCGArg args[5] = { n | (c->d->code32 ? 0 : 2) | (delta < 0) << 2, c->d->link_ofs, c->e->eip, delta, ofs };
 
-        if (delta != (int32_t)delta) {
+        if (c->d->code32) {
+            args[3] = (int32_t)delta;
+        } else if (delta != (int32_t)delta) {
             c->fail = true;
             return;
         }
@@ -3259,7 +3368,7 @@ static void d_jcc_goto_flags(DCtx *c, int cond, uint64_t to, int n)
 static void d_jcc(DCtx *c, const DInsn *i)
 {
     TCGContext *s = c->s;
-    uint64_t mask = s->page_mask, to = c->next_pc + i->imm, next = c->next_pc;
+    uint64_t mask = s->page_mask, to = d_target(c->d, c->next_pc, i->imm), next = d_target(c->d, c->next_pc, 0);
     bool to_here = !((to ^ c->d->pc) & mask), next_here = !((next ^ c->d->pc) & mask);
     int cond = i->op;
 
@@ -3326,8 +3435,8 @@ static void d_ret(DCtx *c, const DInsn *i)
 {
     d_exit_flags(c);            /* first, so that no register is kept for them */
     d_take(c, TCG_REG_RCX);
-    d_load(c, i, 0, d_stack(c, 0), MO_64, TCG_REG_RCX);
-    d_add_rsp(c, 8 + i->imm);
+    d_load(c, i, 0, d_stack(c, i, 0, D_RSP, 0), d_word(c), TCG_REG_RCX);
+    d_add_rsp(c, (1 << d_word(c)) + i->imm);
     d_flush(c);
     d_goto_rcx(c, true);
 }
@@ -3345,9 +3454,9 @@ static void d_push_next(DCtx *c, const DInsn *i, int n)
     }
     t = d_page(c);
 
-    tcg_out_modrm_offset(s, OPC_LEA + P_REXW, t, t, ofs);
-    d_store(c, i, n, d_stack(c, -8), MO_64, t);
-    d_add_rsp(c, -8);
+    tcg_out_modrm_offset(s, d_opc_lea(c), t, t, ofs);
+    d_store(c, i, n, d_stack(c, i, n, D_RSP, -(1 << d_word(c))), d_word(c), t);
+    d_add_rsp(c, -(1 << d_word(c)));
     d_flush(c);
     if (ofs <= ~s->page_mask) {
         /* It returns to this page: see gen_call_return() */
@@ -3358,7 +3467,7 @@ static void d_push_next(DCtx *c, const DInsn *i, int n)
 static void d_call(DCtx *c, const DInsn *i)
 {
     d_push_next(c, i, 0);
-    d_goto(c, c->next_pc + i->imm, 0);
+    d_goto(c, d_target(c->d, c->next_pc, i->imm), 0);
 }
 
 static void d_jump_ind(DCtx *c, const DInsn *i)
@@ -3371,13 +3480,13 @@ static void d_jump_ind(DCtx *c, const DInsn *i)
 
         d_take(c, TCG_REG_RCX);          /* it could have the group for this address */
         a = d_address(c, i);
-        d_load(c, i, 0, a, MO_64, TCG_REG_RCX);
+        d_load(c, i, 0, a, d_word(c), TCG_REG_RCX);
     } else {
         TCGReg r = d_use(c, i->sreg);
 
         if (r != TCG_REG_RCX) {
             d_take(c, TCG_REG_RCX);
-            tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_RCX, r);
+            tcg_out_mov(s, c->d->code32 ? TCG_TYPE_I32 : TCG_TYPE_I64, TCG_REG_RCX, r);
         }
     }
     if (i->kind == D_CALL_IND) {
@@ -3393,7 +3502,7 @@ static void d_jump_ind(DCtx *c, const DInsn *i)
 /* Instructions with RSP as an operand that need no code now: returns true if it is done. */
 static bool d_rsp(DCtx *c, const DInsn *i)
 {
-    if (i->ot == MO_64 && i->dreg == D_RSP && !i->mem) {
+    if (i->ot == d_word(c) && i->dreg == D_RSP && !i->mem) {
         if (i->kind == D_ALU && i->has_imm && (i->op == ARITH_ADD || i->op == ARITH_SUB) &&
             !(i->need & i->fw) && llabs(i->imm) < (1 << 29)) {
             d_add_rsp(c, i->op == ARITH_ADD ? i->imm : -i->imm);
@@ -3406,8 +3515,8 @@ static bool d_rsp(DCtx *c, const DInsn *i)
         }
     }
     if (c->rsp && (i->dreg == D_RSP || i->sreg == D_RSP)) {
-        if (i->kind == D_MOV && i->ot == MO_64 && !i->mem && i->sreg == D_RSP && i->dreg < 8 && i->dreg != D_RSP) {
-            tcg_out_modrm_offset(c->s, OPC_LEA + P_REXW, d_pin[i->dreg], d_pin[D_RSP], c->rsp);
+        if (i->kind == D_MOV && i->ot == d_word(c) && !i->mem && i->sreg == D_RSP && i->dreg < 8 && i->dreg != D_RSP) {
+            tcg_out_modrm_offset(c->s, d_opc_lea(c), d_pin[i->dreg], d_pin[D_RSP], c->rsp);
             d_set(c, i->dreg);
             return true;
         }
@@ -3523,7 +3632,7 @@ static void d_insn(DCtx *c, const DInsn *i)
         if (!c->dead_to) {
             d_exit_flags(c);
         }
-        d_goto(c, c->next_pc + i->imm, 0);
+        d_goto(c, d_target(c->d, c->next_pc, i->imm), 0);
         break;
     case D_CALL:
         d_call(c, i);
@@ -3568,7 +3677,7 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
             break;
         }
     }
-    if (!nb || (!ends && nb < D_MIN_INSNS && avail > 0)) {
+    if (!nb || (!ends && nb < D_MIN_INSNS && avail > 0) || (d->code32 && pc > UINT32_MAX)) {
         return 0;
     }
 
@@ -3580,14 +3689,14 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
     /* Which flags does the next block need? */
     last = &insn[nb - 1];
     if (!ends) {
-        c->dead_next = d->flags_dead(d, pc);
+        c->dead_next = d->flags_dead(d, d_target(d, pc, 0));
         need = c->dead_next ? 0 : DF_ALL;
     } else if (last->kind == D_JCC) {
-        c->dead_next = d->flags_dead(d, pc);
-        c->dead_to = d->flags_dead(d, pc + last->imm);
+        c->dead_next = d->flags_dead(d, d_target(d, pc, 0));
+        c->dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
         need = c->dead_next && c->dead_to ? 0 : DF_ALL;
     } else if (last->kind == D_JMP || last->kind == D_CALL) {
-        c->dead_to = d->flags_dead(d, pc + last->imm);
+        c->dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
         need = c->dead_to ? 0 : DF_ALL;
     } else {
         need = DF_ALL;
@@ -3609,7 +3718,7 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
     if (made && made != DF_ALL && insn[nb - 1].need) {
         return 0;
     }
-    d_analyze(insn, nb);
+    d_analyze(insn, nb, d->code32 ? MO_32 : MO_64);
 
     /* As in tcg_gen_code() */
     tb->size = pc - d->pc;
@@ -3668,7 +3777,7 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         if (!c->dead_next) {
             d_exit_flags(c);
         }
-        d_goto(c, pc, 0);
+        d_goto(c, d_target(d, pc, 0), 0);
         if (c->fail) {
             return 0;
         }
