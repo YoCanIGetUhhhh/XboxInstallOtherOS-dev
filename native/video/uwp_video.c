@@ -16,6 +16,7 @@
  * and 26 in 26.0. The host does not know the version, so it offers all of these numbers, and which decoder is needed is
  * seen from the first picture.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "c11/threads.h"
@@ -124,6 +125,8 @@ static const uint8_t offered[] = {
 int virgl_video_fill_caps(union virgl_caps *caps)
 {
     unsigned i;
+    caps->v2.num_video_caps = 0;
+    if (!callbacks) return -1;              /* switched off */
     for (i = 0; i < ARRAY_SIZE(offered); i++) {
         struct virgl_video_caps *c = &caps->v2.video_caps[i];
         memset(c, 0, sizeof(*c));
@@ -138,6 +141,13 @@ int virgl_video_fill_caps(union virgl_caps *caps)
         c->supports_progressive = 1;
     }
     caps->v2.num_video_caps = i;
+    /*
+     * The name of the card. FFmpeg (also the one in Firefox) asks the driver for the formats of the pictures and takes I420,
+     * but Firefox can only show NV12 from a video chip, and goes back to decoding on the (emulated) processor. For one driver
+     * FFmpeg does not choose a format; then Mesa makes NV12. FFmpeg knows that driver by the text below, and the guest's Mesa
+     * puts the name of the host's card into the name that FFmpeg looks at. 63 characters with "virgl (...)" is the limit.
+     */
+    snprintf(caps->v2.renderer, sizeof(caps->v2.renderer), "Xbox Splitted-Desktop Systems VDPAU backend for VA-API");
     return 0;
 }
 
