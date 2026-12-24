@@ -29,13 +29,13 @@ cat > one.sh <<'EOS'
 #!/bin/bash
 # one.sh name round
 n=$1; r=$2; smp=$SMP; cpu=max,-la57,-pku,-3dnow,-3dnowext; store=; tb=512
-vsmp=1; vthr=1
-for x in $(cat bin/$n.set); do case $x in store=1) store=$PWD/$n.store;; vthr=*) vthr=${x#vthr=}; vsmp=;; pin=*) export LAB_PIN=$(python3 ../native/lab/pinorder.py ${x#pin=});; smp=*) smp=${x#smp=};; cpu=*) cpu=${x#cpu=};; tb=*) tb=${x#tb=};; *) export "$x";; esac; done
+vsmp=1; vthr=1; kargs=
+for x in $(cat bin/$n.set); do case $x in store=1) store=$PWD/$n.store;; kargs=*) kargs=${x#kargs=};; vthr=*) vthr=${x#vthr=}; vsmp=;; pin=*) export LAB_PIN=$(python3 ../native/lab/pinorder.py ${x#pin=});; smp=*) smp=${x#smp=};; cpu=*) cpu=${x#cpu=};; tb=*) tb=${x#tb=};; *) export "$x";; esac; done
 [ -n "$store" ] && export UWP_TB_STORE=$store
 echo ${THP:-madvise} | sudo tee /sys/kernel/mm/transparent_hugepage/enabled > /dev/null    # never: 4 KB pages only, as on Windows
 PERF=; [ -n "$HWC" ] && PERF="perf stat -x, -o stat.$n -e $HWC"
 /usr/bin/time -o time.$n -f "%U %S %e" $PERF timeout 900 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp $smp -m 2560 -nodefaults -kernel vmlinuz -initrd small.cpio \
-  -drive file=ff.cpio,format=raw,if=virtio,readonly=on,file.locking=off -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet loglevel=3 panic=-1 ffruns=$FFRUNS" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > out.$n
+  -drive file=ff.cpio,format=raw,if=virtio,readonly=on,file.locking=off -append "console=ttyS0 rdinit=/init rootfstype=ramfs quiet loglevel=3 panic=-1 ffruns=$FFRUNS $kargs" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > out.$n
 if [ $r != fill ]; then
   UWP_TB_STORE= timeout 300 bin/$n -L src/pc-bios -accel tcg,thread=multi,tb-size=$tb -M pc,usb=off -cpu $cpu -smp ${vsmp:-$smp} -m 1500 -nodefaults -kernel vmlinuz -initrd vid.cpio \
     -append "console=ttyS0 quiet loglevel=3 panic=-1 vthreads=$vthr vruns=2" -display none -monitor none -serial stdio -no-reboot 2>/dev/null | tr -d '\r' > vid.$n
