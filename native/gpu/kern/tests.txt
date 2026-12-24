@@ -1,5 +1,5 @@
 # engine|processors|variables for the engine|kernel arguments
 turbo|3|UWP_PIN_CPUS=1|
-turbo|3|UWP_PIN_CPUS=1 UWP_DIRECT=0|
+turbo|3|UWP_PIN_CPUS=1|idle=poll
 turbo|2|UWP_PIN_CPUS=1|
-turbo|2|UWP_PIN_CPUS=1 UWP_DIRECT=0|
+turbo|2|UWP_PIN_CPUS=1|idle=poll
