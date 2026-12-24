@@ -118,4 +118,5 @@ Progress posts: [Xbox VM running Linux](https://www.reddit.com/r/XboxRetailHomeb
 ## License and credits
 This project is released under the **GNU General Public License v2** (see `LICENSE`), the same license as QEMU.
 - [QEMU](https://www.qemu.org/) (GPL-2.0) and [libslirp](https://gitlab.freedesktop.org/slirp/libslirp) (BSD) provide the emulation and the user-mode network.
+- The decoders of [FFmpeg](https://ffmpeg.org/) (LGPL-2.1 or later; H.264, VP9, JPEG) and [dav1d](https://code.videolan.org/videolan/dav1d) (BSD-2-Clause; AV1) decode videos for Linux in the GPU screen modes.
 - Tux the penguin is the Linux mascot.

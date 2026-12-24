@@ -115,6 +115,11 @@ namespace XboxVmHost
         // with the GPU of the Xbox by itself. Off: OpenGL 2.1, as in 1.2.102 and older (native/patch_virgl_for_angle.py).
         private static string Gl3OffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gl3.off"); } }
         private static bool Gl3On { get { try { return !File.Exists(Gl3OffFlagPath); } catch { return true; } } }
+        // Video decoding (GPU screen modes): the virtual graphics card can decode H.264, VP9 and AV1 videos. Real decoders on the
+        // Xbox's own processor do that, not the emulated one, and the pictures do not pass through the memory of Linux
+        // (native/video). Off: Linux decodes videos by itself, as in 1.2.103 and older.
+        private static string VideoOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "video.off"); } }
+        private static bool VideoOn { get { try { return !File.Exists(VideoOffFlagPath); } catch { return true; } } }
         // Fast screen (the screen sizes without GPU): the virtio screen card, which tells the engine what has changed and has a
         // mouse pointer of its own, and an own thread that shows the picture at once (native/uwp_display.c, uwp_soft_* in
         // uwp_d3d.c). Off: the standard VGA card and the picture through the app's page, as in 1.2.102 and older.
@@ -161,7 +166,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -838,7 +843,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(FastScreenOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1067,6 +1072,7 @@ namespace XboxVmHost
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
                 FastScreenButton.Content = FastScreenOn ? "Fast screen: ON (press to turn off)" : "Fast screen: off (press to turn on)";
                 Gl3Button.Content = Gl3On ? "OpenGL 3 for Linux: ON (press to turn off)" : "OpenGL 3 for Linux: off (press to turn on)";
+                VideoButton.Content = VideoOn ? "Video decoding by the Xbox: ON (press to turn off)" : "Video decoding by the Xbox: off (press to turn on)";
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
                 FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
@@ -1286,6 +1292,17 @@ namespace XboxVmHost
             {
                 if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time Linux starts."; }
                 else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time Linux starts."; }
+            }
+            catch { }
+            RefreshStatus();
+        }
+
+        private void VideoButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (VideoOn) { File.WriteAllText(VideoOffFlagPath, "off"); SettingsMsg.Text = "Video decoding by the Xbox turned off: Linux decodes videos by itself, which is slower. Used the next time Linux starts."; }
+                else { File.Delete(VideoOffFlagPath); SettingsMsg.Text = "Video decoding by the Xbox on: in the GPU screen modes the Xbox's own processor decodes the videos (YouTube) for Firefox. Used the next time Linux starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1827,6 +1844,7 @@ namespace XboxVmHost
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
                 SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
+                SetEnvVar("UWP_GPU_VIDEO", VideoOn ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
                 SetEnvVar("UWP_FLAT_MARK", FastMemMarkPath);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
