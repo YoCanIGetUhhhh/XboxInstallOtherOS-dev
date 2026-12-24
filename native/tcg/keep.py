@@ -398,17 +398,20 @@ sub(p, [
     uint32_t tag;
     bool used;
 """, """/* The pages with code in the jump caches of an address space, and where they were */
-#define TLB_CODE_PAGES  4096
+#define TLB_CODE_PAGES_MIN  256
+#define TLB_CODE_PAGES_MAX  16384
+typedef struct CPUTLBCodePage {
+    vaddr page;
+    uint64_t phys;
+} CPUTLBCodePage;
+
 typedef struct CPUTLBCode {
-    unsigned n;
+    unsigned n, size;           /* @size is a power of two, or 0 before the first one */
     bool more;                  /* than there is place for */
     vaddr last;
-    uint16_t hash[2 * TLB_CODE_PAGES];      /* 1 + index in e[], or 0 */
-    struct {
-        vaddr page;
-        uint64_t phys;
-    } e[TLB_CODE_PAGES];
-    CPUTLBCheck check[TLB_CODE_PAGES];      /* 0: the jump caches have nothing from there any more */
+    uint16_t *hash;             /* 1 + index in e[], or 0: twice @size */
+    CPUTLBCodePage *e;
+    CPUTLBCheck *check;         /* 0: the jump caches have nothing from there any more */
 } CPUTLBCode;
 
 typedef struct CPUTLBContext {
@@ -589,8 +592,13 @@ static bool tlb_keep_on(CPUState *cpu)
 
 static void tlb_code_reset(CPUTLBCode *k)
 {
+    if (k->size > TLB_CODE_PAGES_MIN * 4) {
+        /* The next program may be a small one. */
+        g_free(k->check);
+        k->size = k->n = 0;
+    }
     if (k->n) {
-        memset(k->hash, 0, sizeof(k->hash));
+        memset(k->hash, 0, 2 * k->size * sizeof(k->hash[0]));
         memset(k->check, 0, ROUND_UP(k->n, 64) * sizeof(k->check[0]));
         k->n = 0;
     }
@@ -598,42 +606,95 @@ static void tlb_code_reset(CPUTLBCode *k)
     k->last = -1;
 }
 
+/* The place of @page in the hash table, or the one where it would be */
+static inline unsigned tlb_code_hash(const CPUTLBCode *k, vaddr page)
+{
+    unsigned h = (uint32_t)(page >> TARGET_PAGE_BITS) * 0x9E3779B1u >> clz32(k->size);
+
+    while (k->hash[h] && k->e[k->hash[h] - 1].page != page) {
+        h = (h + 1) % (2 * k->size);
+    }
+    return h;
+}
+
+/* All places are in use: leave out those which are not needed any more, or make a larger table. */
+static bool tlb_code_grow(CPUTLBCode *k)
+{
+    CPUTLBCode old = *k;
+    unsigned live = 0;
+    char *mem;
+
+    for (unsigned i = 0; i < old.n; i++) {
+        live += old.check[i].page != 0;
+    }
+    if (!k->size) {
+        k->size = TLB_CODE_PAGES_MIN;
+    } else if (live > k->size / 2 && k->size < TLB_CODE_PAGES_MAX) {
+        k->size *= 2;
+    } else if (live == k->size) {
+        return false;
+    }
+    mem = g_try_malloc((size_t)k->size * (sizeof(k->check[0]) + sizeof(k->e[0]) + 2 * sizeof(k->hash[0])));
+    if (!mem) {
+        k->size = old.size;
+        return false;
+    }
+    k->check = (CPUTLBCheck *)mem;
+    k->e = (CPUTLBCodePage *)(k->check + k->size);
+    k->hash = (uint16_t *)(k->e + k->size);
+    memset(k->check, 0, k->size * sizeof(k->check[0]));
+    memset(k->hash, 0, 2 * k->size * sizeof(k->hash[0]));
+    k->n = 0;
+    for (unsigned i = 0; i < old.n; i++) {
+        if (old.check[i].page) {
+            k->e[k->n] = old.e[i];
+            k->check[k->n] = old.check[i];
+            k->n++;
+            k->hash[tlb_code_hash(k, old.e[i].page)] = k->n;
+        }
+    }
+    if (old.size) {
+        g_free(old.check);
+    }
+    return true;
+}
+
 void tlb_code_page(CPUState *cpu, int slot, vaddr page, uint64_t phys)
 {
     CPUTLBContexts *cs = cpu->neg.tlb.c.ctxs;
     CPUTLBCode *k = (tb_jc_private_slots >> slot) & 1 ? &cs->cur->code : &cs->kernel_code;
-    unsigned h;
+    unsigned h, i;
 
     page &= TARGET_PAGE_MASK;
     phys &= TARGET_PAGE_MASK;
     if (page == k->last && k->n) {
         return;
     }
-    h = (uint32_t)(page >> TARGET_PAGE_BITS) * 0x9E3779B1u >> 19;
-    QEMU_BUILD_BUG_ON(ARRAY_SIZE(k->hash) != 1 << 13);
-    for (; k->hash[h]; h = (h + 1) % ARRAY_SIZE(k->hash)) {
-        unsigned i = k->hash[h] - 1;
-
-        if (k->e[i].page == page) {
-            if (k->e[i].phys != phys || !k->check[i].page) {
-                k->e[i].phys = phys;
-                k->check[i].page = page | TLB_CHECK_USED;
-                k->check[i].pte = 0;
-            }
-            k->last = page;
-            return;
+    h = k->size ? tlb_code_hash(k, page) : 0;
+    if (k->size && k->hash[h]) {
+        i = k->hash[h] - 1;
+        if (k->e[i].phys != phys || !k->check[i].page) {
+            k->e[i].phys = phys;
+            k->check[i].page = page | TLB_CHECK_USED;
+            k->check[i].pte = 0;
         }
-    }
-    if (k->n == TLB_CODE_PAGES) {
-        k->more = true;
+        k->last = page;
         return;
     }
-    k->e[k->n].page = page;
-    k->e[k->n].phys = phys;
+    if (k->n == k->size) {
+        if (k->more || !tlb_code_grow(k)) {
+            k->more = true;
+            return;
+        }
+        h = tlb_code_hash(k, page);
+    }
+    i = k->n++;
+    k->hash[h] = k->n;
+    k->e[i].page = page;
+    k->e[i].phys = phys;
     /* See x86_recheck_code(): the first time it looks at everything. */
-    k->check[k->n].page = page | TLB_CHECK_USED;
-    k->check[k->n].pte = 0;
-    k->hash[h] = ++k->n;
+    k->check[i].page = page | TLB_CHECK_USED;
+    k->check[i].pte = 0;
     k->last = page;
 }
 
@@ -689,7 +750,7 @@ static void tlb_recheck_code(CPUState *cpu, bool private)
     unsigned changed = 0;
 
     tb_ras_clear(cpu);
-    if (k->more || k->n > TLB_CODE_PAGES * 7 / 8) {
+    if (k->more) {
         tlb_clear_jmp_cache(cpu, private);
         return;
     }
@@ -780,7 +841,7 @@ void tlb_switch_context(CPUState *cpu, uint32_t tag, bool keep, uint64_t from,
     if (!keep) {
         /* The upper parts of the page tables can be different, too. */
         tlb_walk_flush(cpu, false);
-        empty |= !tlb_keep_on(cpu) || (tcg_flat && flat_much(cpu->neg.flat[1][0]));
+        empty |= !tlb_keep_on(cpu);
     }
 
     work = (empty ? idxmap : 0) | cs->nonglobal;
@@ -885,9 +946,7 @@ s = s.replace(a, "static void tlb_code_reset(CPUTLBCode *k);\n\n" + a)
 open(ROOT + p, "w").write(s)
 print("keep: %s OK" % p)
 
-sub("accel/tcg/flat.c.inc", [("""#define FLAT_BUDGET         1024
-""", """#define FLAT_BUDGET         2048
-"""), ("""    /* For each virtual CPU: the kernel, and the programs; and one for flat_try() */
+sub("accel/tcg/flat.c.inc", [("""    /* For each virtual CPU: the kernel, and the programs; and one for flat_try() */
     flat_area_size = tcg_max_ctxs * 2 * (2 * user + TLB_NB_CTX * user) + MiB;
     flat_area = flat_reserve(flat_area_size);
     if (!flat_area) {
@@ -913,16 +972,6 @@ sub("accel/tcg/flat.c.inc", [("""#define FLAT_BUDGET         1024
         tlb_nb_ctx = MIN(MAX(atoi(getenv("UWP_SPACES")), 1), TLB_NB_CTX);
     }
     if (!tcg_wants_gapped_ram()) {
-"""), ("""/* The first use of a part */
-""", """/* Do the tables of this virtual CPU take too much memory? */
-static bool flat_much(const int64_t *e)
-{
-    FlatTable *t = e ? flat_table(e) : NULL;
-
-    return t && *t->total > FLAT_BUDGET;
-}
-
-/* The first use of a part */
 """)])
 
 # ---------------------------------------------------------------------------------------------- the jump caches

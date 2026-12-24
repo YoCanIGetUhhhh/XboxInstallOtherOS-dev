@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""memory.py <qemu-src> (after keep.py): one more line per minute in the log says what the engine needs memory for.
+"""memory.py <qemu-src> (after slim.py): one more line per minute in the log says what the engine needs memory for.
 
 An app on the Xbox can have 5 GB for everything: the memory of Linux, the translated code, the graphics of Linux (textures of
 the browser and of the desktop) and the tables of the engine.
@@ -44,9 +44,9 @@ sub("system/cpus.c", [("""/* The Big QEMU Lock (BQL) */
 """)])
 
 sub("accel/tcg/flat.c.inc", [
-    ("""        *t->total -= t->nb_chunks;
-""", """        *t->total -= t->nb_chunks;
-        UWP_MEM_ADD(FLAT, -(int64_t)t->nb_chunks * FLAT_CHUNK);
+    ("""    *t->total -= t->nb_chunks - kept;
+""", """    *t->total -= t->nb_chunks - kept;
+    UWP_MEM_ADD(FLAT, -(int64_t)(t->nb_chunks - kept) * FLAT_CHUNK);
 """),
     ("""        ++*t->total;
 """, """        ++*t->total;
@@ -70,30 +70,40 @@ sub("accel/tcg/cputlb.c", [
     g_free(old_full);
     g_free(old_check);
     UWP_MEM_ADD(TLB, -(int64_t)(n * %s));
+""" % E),
+    ("""    g_free(old.table);
+    g_free(full);
+    g_free(check);
+""", """    UWP_MEM_ADD(TLB, -(int64_t)(tlb_n_entries(&old) * %s));
+    g_free(old.table);
+    g_free(full);
+    g_free(check);
 """ % E)])
 
 sub("accel/tcg/tb-jmp-cache.c", [
-    ("""        if (!jc->link_page) {
-            jc->link_page = tb_link_none;
-            return;
-        }
-""", """        if (!jc->link_page) {
-            jc->link_page = tb_link_none;
-            return;
-        }
-        UWP_MEM_ADD(JUMPS, size);
+    ("""           VirtualAlloc((void *)(addr & -(uintptr_t)TB_LINK_PART), TB_LINK_PART, MEM_COMMIT, PAGE_READWRITE);
+""", """           VirtualAlloc((void *)(addr & -(uintptr_t)TB_LINK_PART), TB_LINK_PART, MEM_COMMIT, PAGE_READWRITE) &&
+           (UWP_MEM_ADD(JUMPS, TB_LINK_PART), true);
 """),
-    ("""    tb_jc_fill_empty(jc->l1, ARRAY_SIZE(jc->l1));
-    tb_jc_fill_empty(jc->l2[0], ARRAY_SIZE(jc->l2) * 2);
-    memset(jc->pages, 0, sizeof(jc->pages));
-    memset(jc->used, 0, sizeof(jc->used));
-    jc->next_way = 0;
-""", """    UWP_MEM_ADD(JUMPS, sizeof(*jc));
-    tb_jc_fill_empty(jc->l1, ARRAY_SIZE(jc->l1));
-    tb_jc_fill_empty(jc->l2[0], ARRAY_SIZE(jc->l2) * 2);
-    memset(jc->pages, 0, sizeof(jc->pages));
-    memset(jc->used, 0, sizeof(jc->used));
-    jc->next_way = 0;
+    ("""            jc->link_page = qemu_anon_ram_alloc(size, NULL, false, false);
+""", """            jc->link_page = qemu_anon_ram_alloc(size, NULL, false, false);
+            UWP_MEM_ADD(JUMPS, size);
+"""),
+    ("""    jc->next_way = 0;
+""", """    jc->next_way = 0;
+    UWP_MEM_ADD(JUMPS, sizeof(*jc) + sizeof(jc->l1) / 2);
+"""),
+    ("""    if (t) {
+        memset(t, 0, offsetof(TBJumpTable, e));
+""", """    if (t) {
+        UWP_MEM_ADD(JUMPS, tb_jc_table_size(groups));
+        memset(t, 0, offsetof(TBJumpTable, e));
+"""),
+    ("""static void tb_jc_table_free(TBJumpTable *t)
+{
+""", """static void tb_jc_table_free(TBJumpTable *t)
+{
+    UWP_MEM_ADD(JUMPS, -(int64_t)tb_jc_table_size(t->mask + 1));
 """)])
 
 sub("hw/display/virtio-gpu-virgl.c", [
