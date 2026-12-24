@@ -320,6 +320,7 @@ static int rep_main(void){
   uint8_t*x=mmap(0,1<<20,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0),*y=mmap(0,1<<20,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); memset(x,1,1<<20); memset(y,2,1<<20);
   int szs[]={8,16,32,64,256,1024,4096,65536};
   for(int k=0;k<8;k++){ int z=szs[k]; int R=2000000/(z+200)+10; double t0=now(); for(int r=0;r<R;r++){ uint8_t*D=x; const uint8_t*S=y; size_t C=z; MOVS("b"); } double t1=now(); for(int r=0;r<R;r++){ uint8_t*D=x; size_t C=z,v=0; STOS("b"); } double t2=now(); printf("speed %6d bytes: movsb %8.1f ns  stosb %8.1f ns\n",z,(t1-t0)/R*1e9,(t2-t1)/R*1e9); }
+  { double t0=now(); for(int i=0;i<100;i++){ struct timespec t={0,1000000}; nanosleep(&t,0); } printf("speed  a sleep of 1 ms takes %.2f ms\n",(now()-t0)*10); }
   printf(bad?"REP TEST FAILED\n":"REP TEST PASS (faults %d)\n",r_nf); return bad?1:0;
 }
 
@@ -327,6 +328,6 @@ int main(int c,char**v){
   gt_start(); if(is_init) c=1;
   int r=int_main(c,v)|simd_main(c,v); if(c==1) r|=rep_main();
   if(c==1) for(int i=0;i<2;i++){ const char*p=i?"/x87test32":"/x87test64"; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,"hrun",i?"/x87-32.ref":"/x87-64.ref",(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
-  if(c==1) for(int i=0;i<6;i++){ static const char*const ps[]={"/looptest64","/looptest32","/flowtest64","/flowtest32","/jcctest64","/jcctest32"}; const char*p=ps[i]; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
+  if(c==1) for(int i=0;i<11;i++){ static const char*const ps[]={"/looptest64","/looptest32","/flowtest64","/flowtest32","/jcctest64","/jcctest32","/condtest64","/condtest32","/stktest64","/dirtest64","/dirtest32"}; const char*p=ps[i]; int st=1; pid_t k=fork(); if(k==0){ execl(p,p,(char*)0); _exit(1); } waitpid(k,&st,0); r|=st!=0; }
   printf(r?"CPUTEST FAIL\n":"CPUTEST PASS\n"); gt_end(r);
 }

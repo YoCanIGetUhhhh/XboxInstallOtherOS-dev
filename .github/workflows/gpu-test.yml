@@ -130,6 +130,14 @@ jobs:
               else: dlls(z)
           PYEOF
           mkdir -p qemu-src/build && cp -r app/pc-bios qemu-src/ && cp app/*.dll pgo-tools/ && ls pgo-tools qemu-src | head -60
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll app/qemu_turbo.dll; cp quick/pc-bios/* qemu-src/pc-bios/; ls -l quick; fi
       - name: Start test and CPU test
         run: |
           for e in $START; do cp app/qemu_$e.dll qemu-src/build/qemu.dll; bash native/pgo/smoke.sh $e; done
