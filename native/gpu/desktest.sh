@@ -2,7 +2,7 @@
 # The desktop of deb13.yml on an engine of the app's package, on Windows.
 # Usage, in a folder with app/, gpu_runner.exe, vmlinuz, initrd.img, disk.img:  desktest.sh <engine> <ANGLE suffix or "-"> <smooth: 1 or 0> "<VAR=value ...>" "<kernel arguments>"
 E=$1; S=$2; [ "$S" = "-" ] && S=; M=$3; V=$4; A=$5
-CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 cp -f gpu_runner.exe app/; rm -rf out.txt serial.txt runner.txt prof.txt shots; mkdir shots; LOGL=
 W=$(cygpath -m "$PWD"); for x in $V; do case $x in LOGL=*) LOGL=${x#LOGL=};; esac; done
 VGA="-display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720"; case " $V " in *" PLAIN=1 "*) VGA="-display none -vga std";; *" PLAIN=2 "*) VGA="-display none -device virtio-vga,edid=on,xres=1280,yres=720";; esac

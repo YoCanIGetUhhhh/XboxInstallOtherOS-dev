@@ -3,7 +3,7 @@
 # Usage, in a folder with app/ (files of the app's package), gpu_runner.exe, vmlinuz-gpu, small.cpio and gpu.cpio:
 #   gputest.sh <engine name> <ANGLE suffix or "-"> <smooth: 1 or 0> <seconds per scene>
 E=$1; S=$2; [ "$S" = "-" ] && S=; M=$3; D=${4:-3}
-CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 cp -f gpu_runner.exe app/; rm -f out.txt serial.txt runner.txt
 W=$(cygpath -m "$PWD")
 UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-300} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \

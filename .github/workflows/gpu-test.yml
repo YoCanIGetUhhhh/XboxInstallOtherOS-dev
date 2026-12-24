@@ -290,7 +290,8 @@ jobs:
           path: quick
           run-id: ${{ env.ENGINE_RUN }}
           github-token: ${{ github.token }}
-      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_turbo.dll; cp quick/pc-bios/* test/app/pc-bios/; ls -l quick test/app/qemu_turbo.dll; fi
+      # "quick" in desk-tests.txt is that engine; "turbo" is the same one, or the one of the package if there is a line with "quick"
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_quick.dll; grep -q "^quick" native/gpu/desk-tests.txt || cp quick/qemu.dll test/app/qemu_turbo.dll; cp quick/pc-bios/* test/app/pc-bios/; ls -l quick test/app/*.dll; fi
       - uses: actions/download-artifact@v4
         with:
           name: deb13-image

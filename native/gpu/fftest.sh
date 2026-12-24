@@ -3,7 +3,7 @@
 # Usage, in a folder with app/, gpu_runner.exe, vmlinuz-gpu, small.cpio and xff.cpio:  fftest.sh <engine> <ANGLE suffix or "-"> <smooth: 1 or 0> "<kernel arguments>"
 # Pictures of the screen come as text lines "XFFSHOT <base64>", see /xff/init-xff.sh.
 E=$1; S=$2; [ "$S" = "-" ] && S=; M=$3; A=$4
-CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 cp -f gpu_runner.exe app/; rm -f out.txt serial.txt runner.txt prof.txt
 W=$(cygpath -m "$PWD")
 echo "=== Firefox: engine $E, ANGLE '${S:-old}', smooth $M, $A"
