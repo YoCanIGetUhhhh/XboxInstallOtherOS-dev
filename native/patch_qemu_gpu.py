@@ -14,6 +14,8 @@ library works. Measured with a desktop and Firefox: the virtual CPUs lost up to 
 
 Off with the environment variable UWP_GPU_SMOOTH=0 (switch in the app's Settings).
 
+It also switches on the video decoders of the graphics library (native/video), unless UWP_GPU_VIDEO=0.
+
 usage: python3 patch_qemu_gpu.py [folder with the QEMU sources, normally qemu-src]
 """
 import sys
@@ -68,6 +70,21 @@ bool gpu_smooth(void)
 #endif
         info_report("smooth graphics %s", on ? "on" : "off");
     }
+    return on;
+}
+
+/* Decoders of the host for the videos of the guest (UWP_GPU_VIDEO=0: no) */
+static bool gpu_video(void)
+{
+#ifdef _WIN32
+    char v[8];
+    DWORD n = GetEnvironmentVariableA("UWP_GPU_VIDEO", v, sizeof(v));
+    bool on = !(n == 1 && v[0] == '0');
+#else
+    const char *v = getenv("UWP_GPU_VIDEO");
+    bool on = !(v && !strcmp(v, "0"));
+#endif
+    info_report("video decoders for the guest: %s", on ? "yes" : "no");
     return on;
 }
 
@@ -264,6 +281,14 @@ patch(VIRGL, '''    uint32_t flags = 0;
 
 #if VIRGL_RENDERER_CALLBACKS_VERSION >= 4
 ''', "guard of the device")
+
+# Video decoders for the programs in the guest (native/video): offered unless the app says no
+patch(VIRGL, '''    ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);
+''', '''    if (gpu_video()) {
+        flags |= 1 << 11; /* VIRGL_RENDERER_USE_VIDEO */
+    }
+    ret = virgl_renderer_init(g, flags, &virtio_gpu_3d_cbs);
+''', "video decoders")
 
 patch(VIRGL, '''    virgl_renderer_reset();
 }''', '''    virgl_renderer_reset();
