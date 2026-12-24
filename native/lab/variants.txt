@@ -2,9 +2,7 @@
 rounds=7 ffruns=4 smp=2
 hw=
 prof=
-s95 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp | store=1 THP=never
-h80 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp hotlay | store=1 THP=never UWP_HOT=../native/lab/hot80.bin
-h90 | =h80 | store=1 THP=never UWP_HOT=../native/lab/hot90.bin
-h95 | =h80 | store=1 THP=never UWP_HOT=../native/lab/hot95.bin
-w1 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp atomic wake | store=1 THP=never UWP_IDLE_POLL=1
-w0 | =w1 | store=1 THP=never UWP_IDLE_POLL=0
+d1 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp atomic wake diet ident rcl direct | THP=never UWP_DIRECT=1
+d0 | =d1 | THP=never UWP_DIRECT=0
+s1 | =d1 | store=1 THP=never UWP_DIRECT=1
+s0 | =d1 | store=1 THP=never UWP_DIRECT=0

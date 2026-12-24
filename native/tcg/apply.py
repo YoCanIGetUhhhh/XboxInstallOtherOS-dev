@@ -30,6 +30,38 @@
   pause     Virtual CPUs that wait for each other (PAUSE) and page faults do not take QEMU's big lock any more.
   tsc       The guest knows that it can use the time stamp counter as its clock, so reading the time is not a system call.
   hpet      A HPET timer that Linux has switched off does not wake QEMU 250 to 1000 times per second.
+  kern      System calls, returns from interrupts and switches between programs do not return to the main loop.
+  stack     The guest's stack page is remembered: its address check needs half as many instructions.
+  lean      Flags that nothing reads are not computed for conditional jumps.
+  dense     Blocks follow each other without gaps, and a jump to the block that follows in memory is not taken.
+  near      The CPU fields that generated code uses most are reached with short offsets.
+  tags      A shorter address check: one constant less.
+  bail      Only the first access of a group is checked; if that fails, the instruction starts again without groups.
+  invert    Loops need one jump less for each round.
+  peep      R8 to R15 are loaded directly to where they are needed; shifts do not mask their count twice.
+  gap       Behind each page of the guest's memory are 4 KB that cannot be accessed: the host CPU finds accesses over the
+            end of a page.
+  flat      One table with an entry for each page of an address space takes the place of the TLB in generated code: an
+            address check has 7 instructions in place of 10, and reads 2 values in place of 4.
+  base      The address of this table stays in a register: 5 or 6 instructions, and one value.
+  bigtlb    The TLB behind it can be four times as large, because its size does not slow down generated code any more.
+  protect   Closes a gap of QEMU itself: code that one virtual CPU changed just while another one translated it could stay
+            in its old form (rare crashes of the guest's kernel).
+  store2    Finds more of the saved code: thousands of functions begin with the same bytes, which were not told apart.
+  ccguess   A block that begins with the flags of the block before it is made for the kind of flags that is there, instead of
+            asking a function each time.
+  signedcc  DEC, INC and ADD with a jump for signed numbers (the usual end of a loop) need one comparison and no function.
+  nonop     No empty instructions in front of the jumps between blocks.
+  envcmp    The check for interrupts in loops and jumps that depend on R8 to R15 are one instruction shorter.
+  atomic    LOCK instructions and XCHG run directly on the host CPU, without a function call; a page fault in one of the rare
+            ones no longer loses the guest's flags.
+  wake      A virtual CPU that has nothing to do looks for work for a moment before its thread sleeps, so programs that
+            wait for each other (a browser and its processes) go on sooner.
+  diet      Smaller tables, and no end of the program when there is no memory for a larger one.
+  ident     Linux does not need its protection against guessed jumps, which made each switch between programs slower.
+  rcl       A rare error of QEMU itself: RCL and RCR behind a shift took more than one bit as the carry.
+  direct    Simple instructions (19 of 20 blocks consist only of them) are translated straight to instructions of the host,
+            five times as fast as by TCG and to fewer instructions.
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -37,7 +69,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
