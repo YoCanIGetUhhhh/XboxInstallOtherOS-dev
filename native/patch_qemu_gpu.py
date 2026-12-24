@@ -296,6 +296,22 @@ patch(VIRGL, '''    virgl_renderer_reset();
     submit_reads_query = false;
 }''', "reset")
 
+# ---------- hw/display/virtio-gpu.c ----------
+# The guest resets the card when it shuts down or restarts, from a virtual CPU. That deletes the list of commands. The main
+# thread may be in the middle of one of them, without the lock (it can start with new ones as soon as reset_bh is done).
+patch("hw/display/virtio-gpu.c", '''        while (!g->reset_finished) {
+            qemu_cond_wait_bql(&g->reset_cond);
+        }
+''', '''        while (!g->reset_finished) {
+            qemu_cond_wait_bql(&g->reset_cond);
+        }
+        while (g->processing_cmdq) {
+            bql_unlock();
+            g_usleep(200);
+            bql_lock();
+        }
+''', "reset while a command runs")
+
 # ---------- ui/egl-headless.c ----------
 HEAD = "ui/egl-headless.c"
 patch(HEAD, '#include "ui/shader.h"\n', '#include "ui/shader.h"\n#include "hw/virtio/virtio-gpu.h"\n', "header for the screen")

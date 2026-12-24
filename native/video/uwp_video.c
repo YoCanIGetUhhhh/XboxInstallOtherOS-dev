@@ -385,8 +385,7 @@ struct virgl_video_buffer *virgl_video_create_buffer(const struct virgl_video_cr
 {
     struct virgl_video_buffer *b;
     if (args->format != PIPE_FORMAT_NV12 && args->format != PIPE_FORMAT_P010 && args->format != PIPE_FORMAT_YV12 && args->format != PIPE_FORMAT_IYUV) {
-        virgl_error("video: buffer format %d not supported\n", args->format);
-        return NULL;
+        return NULL;                /* no decoder makes this; GStreamer tries out many formats when it starts */
     }
     b = calloc(1, sizeof(*b));
     if (!b) return NULL;
