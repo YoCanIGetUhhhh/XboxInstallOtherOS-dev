@@ -37,6 +37,7 @@ enum {
     D_SHIFT,        /* op: SHIFT_xxx, by a constant */
     D_SHIFTCL,
     D_IMUL,
+    D_MULDIV,       /* op: 4 MUL, 5 IMUL, 6 DIV, 7 IDIV with RAX and RDX */
     D_CMOV,         /* op: condition */
     D_SETCC,
     D_PUSH,
@@ -132,6 +133,8 @@ typedef struct DCtx {
     int nb, cur;
     bool fail;
     bool touched;               /* something of this instruction has happened */
+    bool no_hold;               /* store the flags at once instead of keeping values for them: the second try */
+    bool short_of;              /* it failed because there was no register left */
     /* temporary registers: bits.  @held: values that are needed for the flags */
     uint32_t busy, lock, held;
     int8_t holds[16];           /* register of the guest, or D_NONE */
@@ -367,12 +370,12 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         i->sreg = (b & 7) | (c.rex & 1) << 3;
         break;
     case 0x58 ... 0x5f:
-        i->dreg = (b & 7) | (c.rex & 1) << 3;
-        if (data16 || i->dreg == D_RSP) {
+        if (data16) {
             return 0;
         }
         i->kind = D_POP;
         i->ot = word;
+        i->dreg = (b & 7) | (c.rex & 1) << 3;
         break;
     case 0x68:
     case 0x6a:
@@ -595,6 +598,20 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         i->imm = d_simm(&c, b == 0xeb ? 1 : 4);
         break;
 
+    case 0x8f:
+        reg = d_modrm(&c, i, &rm);
+        if (data16 || reg & 7) {
+            return 0;           /* XOP */
+        }
+        i->kind = D_POP;
+        i->ot = word;
+        i->dreg = rm;
+        i->mem_dst = i->mem;
+        if (i->base == D_RSP) {
+            i->disp += 1 << word;       /* the address is that with the new RSP */
+        }
+        break;
+
     case 0xf6:
     case 0xf7:
         i->ot = b & 1 ? ot : MO_8;
@@ -618,7 +635,15 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
             i->fw = DF_ALL;
             break;
         default:
-            return 0;
+            if (i->ot < MO_32) {
+                return 0;
+            }
+            i->kind = D_MULDIV;
+            i->sreg = rm;
+            i->dreg = D_NONE;
+            i->mem_dst = false;
+            i->fw = i->op < 6 ? DF_ALL : 0;     /* DIV: undefined, so they stay */
+            break;
         }
         break;
 
@@ -947,9 +972,14 @@ static void d_analyze(DInsn *insn, int nb, int word)
             break;
         case D_POP:
         case D_RET:
-            i->acc[n].sym = sym[D_RSP];
-            i->acc[n].ofs = ofs[D_RSP];
-            i->acc[n++].size = size;
+            if (n) {
+                i->acc[1] = i->acc[0];          /* POP [mem]: first the stack */
+                i->acc[0] = (DAcc) { 0 };
+            }
+            i->acc[0].sym = sym[D_RSP];
+            i->acc[0].ofs = ofs[D_RSP];
+            i->acc[0].size = size;
+            n++;
             ofs[D_RSP] += size + (i->kind == D_RET ? i->imm : 0);
             i->wmask = 1 << D_RSP;
             break;
@@ -965,6 +995,13 @@ static void d_analyze(DInsn *insn, int nb, int word)
             break;
         case D_CDQ:
             i->wmask = 1 << 2;
+            sym[2] = next++;
+            ofs[2] = 0;
+            break;
+        case D_MULDIV:
+            i->wmask = 1 << 0 | 1 << 2;
+            sym[0] = next++;
+            ofs[0] = 0;
             sym[2] = next++;
             ofs[2] = 0;
             break;
@@ -1196,6 +1233,7 @@ static TCGReg d_temp(DCtx *c, uint32_t prefer)
         free = D_TEMPS & ~c->busy & ~c->lock;
         if (!free) {
             c->fail = true;
+            c->short_of = true;
             return TCG_REG_RAX;
         }
     }
@@ -1302,7 +1340,8 @@ static void d_changed(DCtx *c, int g)
 /* Keep a temporary register: a value for DCtx.ra or rb */
 static int d_hold(DCtx *c, TCGReg t)
 {
-    tcg_debug_assert(!(c->busy >> t & 1));
+    /* d_temp() has none left: the same register as before, and the block is given up at the end of the instruction */
+    tcg_debug_assert(c->fail || !(c->busy >> t & 1));
     c->held |= 1u << t;
     c->busy |= 1u << t;
     return D_HOST | t;
@@ -1559,13 +1598,23 @@ static void d_remake(DCtx *c)
     c->hv = c->rv;
 }
 
-/* From memory, where this block has put them. */
-static void d_load_flags(DCtx *c)
+/* From memory, where this block or the one before (see d_guess_flags()) has put them.  @m: which are needed */
+static void d_load_flags(DCtx *c, uint8_t m)
 {
     TCGContext *s = c->s;
     int ext = d_size(c->eot) & ~1, b = c->eot == MO_8 ? P_REXB_R : 0, w = c->eot != MO_8;
     TCGReg t;
 
+    if (!(m & ~DF_C) && (c->ek == DK_EFLAGS || c->ek == DK_INC || c->ek == DK_DEC || c->ek == DK_SAR ||
+                         c->ek == DK_SHL)) {
+        /* One bit is CF. */
+        int bit = c->ek == DK_SHL ? (8 << c->eot) - 1 : 0;
+
+        tcg_out_modrm_offset(s, OPC_GRPBT + (bit > 31 ? P_REXW : 0), OPC_GRPBT_BT, TCG_AREG0, c->e->cc_src);
+        tcg_out8(s, bit);
+        c->hv = DF_C;
+        return;
+    }
     switch (c->ek) {
     case DK_EFLAGS:
         tcg_out_modrm_offset(s, OPC_GRP5, 6 /* push */, TCG_AREG0, c->e->cc_src);
@@ -1588,6 +1637,19 @@ static void d_load_flags(DCtx *c)
         tcg_out_ld(s, TCG_TYPE_I64, t, TCG_AREG0, c->e->cc_dst);
         tcg_out_modrm(s, (OPC_TESTB | w) + ext + (b ? P_REXB_R | P_REXB_RM : 0), t, t);
         break;
+    case DK_INC:
+    case DK_DEC:
+    case DK_SHL:
+    case DK_SAR:
+        if (!(m & ~DF_Z)) {
+            /* The result is enough. */
+            t = d_temp(c, D_LOW);
+            tcg_out_ld(s, TCG_TYPE_I64, t, TCG_AREG0, c->e->cc_dst);
+            tcg_out_modrm(s, (OPC_TESTB | w) + ext + (b ? P_REXB_R | P_REXB_RM : 0), t, t);
+            c->hv = DF_Z;
+            return;
+        }
+        /* fall through */
     default:
         c->fail = true;
         break;
@@ -1598,7 +1660,7 @@ static void d_load_flags(DCtx *c)
 /* Does this instruction change the flags of the host although it does not set those of the guest? */
 static inline bool d_breaks_flags(const DInsn *i)
 {
-    return i->nb_acc || i->kind == D_CDQ || (i->base == D_RIP && !have_bmi2);
+    return i->nb_acc || i->kind == D_CDQ || i->kind == D_MULDIV || (i->base == D_RIP && !have_bmi2);
 }
 
 /*
@@ -1687,7 +1749,7 @@ static void d_need_flags(DCtx *c, uint8_t m)
     if (!(m & ~c->rv)) {
         d_remake(c);
     } else if (!(m & ~c->ev) && c->ek) {
-        d_load_flags(c);
+        d_load_flags(c, m);
     } else {
         c->fail = true;
     }
@@ -1872,9 +1934,12 @@ static void d_slow_flags(DCtx *c, TCGLabelQemuLdst *l, TCGReg t)
     tcg_out_st(s, TCG_TYPE_I64, t, TCG_AREG0, c->e->cc_src);
     d_cc_op(c, c->e->cc_eflags);
 
-    l->nb_pre = s->code_ptr - from;
-    g_assert(l->nb_pre <= sizeof(l->pre));
-    memcpy(l->pre, from, l->nb_pre);
+    if (s->code_ptr - from > sizeof(l->pre)) {
+        c->fail = true;
+    } else {
+        l->nb_pre = s->code_ptr - from;
+        memcpy(l->pre, from, l->nb_pre);
+    }
     s->code_ptr = from;
 }
 
@@ -1980,7 +2045,7 @@ static DAddr d_address(DCtx *c, const DInsn *i)
     TCGReg t;
     int b, x;
 
-    if (d_find_group(c, &i->acc[0])) {
+    if (d_find_group(c, &i->acc[i->kind == D_POP])) {
         return a;               /* not needed */
     }
     if (c->d->code32) {
@@ -2138,9 +2203,12 @@ static void d_only_slow(DCtx *c, DHost *h, tcg_insn_unit *from)
 {
     size_t n = c->s->code_ptr - from;
 
-    g_assert(n <= sizeof(h->l->extra));
-    memcpy(h->l->extra, from, n);
-    h->l->nb_extra = n;
+    if (n > sizeof(h->l->extra)) {
+        c->fail = true;
+    } else {
+        memcpy(h->l->extra, from, n);
+        h->l->nb_extra = n;
+    }
     c->s->code_ptr = from;
 }
 
@@ -2781,6 +2849,34 @@ static void d_keep_flags(DCtx *c, const DInsn *i)
     }
 }
 
+/*
+ * LOCK INC and LOCK DEC of memory if CF, which they do not change, may be
+ * needed later: there is no place for its load between the check of the
+ * address and the access, so it goes to a register before.
+ */
+static void d_lock_incdec(DCtx *c, const DInsn *i)
+{
+    TCGContext *s = c->s;
+    int fb;
+    TCGReg v, r;
+    DHost h;
+
+    d_need_flags(c, DF_C);
+    v = d_temp(c, D_LOW);
+    tcg_out_modrm(s, OPC_SETCC | JCC_JB, 0, v);
+    tcg_out_ext8u(s, v, v);
+    fb = d_hold(c, v);
+    r = d_temp(c, D_LOW);
+    d_movi(c, r, i->op ? -1 : 1);
+    h = d_access(c, i, 0, d_address(c, i), i->ot, TCG_TYPE_I64, true, true, -1);
+    d_lock(c, i);
+    tcg_out_modrm_offset(s, (0xc0 | P_EXT) + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, h.reg, h.ofs);
+    d_done(c, &h);
+    tcg_out_modrm(s, 0xfe + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_RM : 0), i->op, r);
+    c->hv = 0;                  /* CF of the host is the one of XADD */
+    d_new_flags(c, i, i->op ? DK_DEC : DK_INC, d_hold(c, r), fb, 0);
+}
+
 /* Instructions with one operand that is read and written: @opc / @sub, a constant of 8 bits if @imm >= 0 */
 static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
 {
@@ -2790,6 +2886,10 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
     DHost h = { .reg = 0 };
     TCGReg r, v;
 
+    if (i->lock && i->kind == D_INCDEC && (i->need & DF_C) && (i->need & i->fw)) {
+        d_lock_incdec(c, i);
+        return;
+    }
     if (split) {
         /* Two checks: the flags have to survive the second one. */
         keep = i->need & i->fw;
@@ -2801,7 +2901,7 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
         r = d_temp(c, D_LOW);
         h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, true, true, -1);
         if (!keep || i->lock) {
-            if (i->need & ~i->fw & ~c->hv) {
+            if (i->need & ~i->fw & ~c->hv & ((i->need & i->fw) ? DF_ALL : ~c->ev)) {
                 c->fail = true;         /* flags of before, which are only in memory now */
             }
             d_lock(c, i);
@@ -2949,6 +3049,84 @@ static void d_imul(DCtx *c, const DInsn *i)
     }
 }
 
+/* This cannot go on here: the instruction starts again in a block of TCG.  R8 to R15, RSP and flags are in place. */
+static void d_bail(DCtx *c, int cond)
+{
+    TCGContext *s = c->s;
+    tcg_insn_unit *miss;
+
+    tcg_out_opc(s, OPC_JCC_long + cond, 0, 0, 0);
+    miss = s->code_ptr;
+    s->code_ptr += 4;
+    tcg_out_section(s, true);
+    tcg_patch32(miss, s->code_ptr - miss - 4);
+    tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_ECX, s->bail_pc);
+    tcg_out_movi(s, TCG_TYPE_I32, TCG_REG_EAX, s->bail_slot);
+    tcg_out_jmp(s, tcg_bail);
+    tcg_out_section(s, false);
+}
+
+static void d_muldiv(DCtx *c, const DInsn *i)
+{
+    TCGContext *s = c->s;
+    TCGType type = i->ot == MO_64 ? TCG_TYPE_I64 : TCG_TYPE_I32;
+    int ext = d_rexw(i->ot);
+    TCGReg v = TCG_REG_RCX;
+
+    if (i->mem) {
+        v = d_temp(c, 1u << TCG_REG_RCX | D_HIGH);
+        d_load(c, i, 0, d_address(c, i), i->ot, v);
+        c->lock = 1u << v;
+        if (v == TCG_REG_RAX || v == TCG_REG_RDX) {
+            c->fail = true;
+            return;
+        }
+    }
+    /* The host uses these two as well. */
+    d_take(c, TCG_REG_RAX);
+    d_take(c, TCG_REG_RDX);
+    if (!i->mem) {
+        v = d_use(c, i->sreg);
+    }
+
+    if (i->op >= 6) {
+        /* A division that causes an exception is not for the host. */
+        if (s->bail_slot < 0 || (c->live & ~c->ev)) {
+            c->fail = true;
+            return;
+        }
+        d_flush(c);
+        c->hv = 0;
+        if (i->op == 6) {
+            tcg_out_modrm(s, OPC_CMP_GvEv + ext, d_pin[2], v);
+            d_bail(c, JCC_JAE);
+        } else {
+            /* 0 and -1 */
+            tcg_out_modrm_offset(s, OPC_LEA + ext, TCG_REG_RAX, v, 1);
+            tgen_arithi(s, ARITH_CMP + ext, TCG_REG_RAX, 1, 0);
+            d_bail(c, JCC_JBE);
+            /* Is it a number that fits in half of the bits? */
+            tcg_out_mov(s, type, TCG_REG_RDX, d_pin[0]);
+            tcg_out_shifti(s, SHIFT_SAR + ext, TCG_REG_RDX, i->ot == MO_64 ? 63 : 31);
+            tcg_out_modrm(s, OPC_CMP_GvEv + ext, TCG_REG_RDX, d_pin[2]);
+            d_bail(c, JCC_JNE);
+        }
+        tcg_out_mov(s, type, TCG_REG_RDX, d_pin[2]);
+    }
+    tcg_out_mov(s, type, TCG_REG_RAX, d_pin[0]);
+    tcg_out_modrm(s, OPC_GRP3_Ev + ext, i->op, v);
+    tcg_out_mov(s, type, d_pin[0], TCG_REG_RAX);
+    tcg_out_mov(s, type, d_pin[2], TCG_REG_RDX);
+    d_set(c, 0);
+    d_set(c, 2);
+    if (i->op == 4) {
+        /* CF and OF: is there something in RDX? */
+        d_new_flags(c, i, DK_MUL, 0, 2, 0);
+    } else if (i->op == 5) {
+        d_new_flags(c, i, DK_NONE, 0, 0, 0);
+    }
+}
+
 static void d_cmov(DCtx *c, const DInsn *i)
 {
     TCGContext *s = c->s;
@@ -3048,6 +3226,21 @@ static void d_pop(DCtx *c, const DInsn *i)
 {
     TCGReg r;
 
+    if (i->mem) {
+        r = d_temp(c, D_LOW);
+        d_load(c, i, 0, d_stack(c, i, 0, D_RSP, 0), d_word(c), r);
+        d_store(c, i, 1, d_address(c, i), d_word(c), r);
+        d_add_rsp(c, 1 << d_word(c));
+        return;
+    }
+    if (i->dreg == D_RSP) {
+        r = d_temp(c, D_LOW);
+        d_load(c, i, 0, d_stack(c, i, 0, D_RSP, 0), d_word(c), r);
+        c->rsp = 0;             /* has a new value */
+        tcg_out_mov(c->s, TCG_TYPE_I64, d_pin[D_RSP], r);
+        d_set(c, D_RSP);
+        return;
+    }
     d_ready(c, i, 0);
     r = d_def(c, i->dreg);
     d_load(c, i, 0, d_stack(c, i, 0, D_RSP, 0), d_word(c), r);
@@ -3481,6 +3674,7 @@ static void d_jump_ind(DCtx *c, const DInsn *i)
         d_take(c, TCG_REG_RCX);          /* it could have the group for this address */
         a = d_address(c, i);
         d_load(c, i, 0, a, d_word(c), TCG_REG_RCX);
+        c->lock = 1u << TCG_REG_RCX;     /* the registers of the address are free again */
     } else {
         TCGReg r = d_use(c, i->sreg);
 
@@ -3566,6 +3760,9 @@ static void d_insn(DCtx *c, const DInsn *i)
     case D_IMUL:
         d_imul(c, i);
         break;
+    case D_MULDIV:
+        d_muldiv(c, i);
+        break;
     case D_CMOV:
         d_cmov(c, i);
         break;
@@ -3646,6 +3843,31 @@ static void d_insn(DCtx *c, const DInsn *i)
     }
 }
 
+/* The flags of the block before are in memory: @op is env->cc_op.  Is that a kind that d_load_flags() knows for @m? */
+static bool d_guess_flags(DCtx *c, uint32_t op, uint8_t m)
+{
+    const TCGDirectEnv *e = c->e;
+    const struct {
+        int first, kind;
+    } known[] = {
+        { e->cc_subb, DK_SUB }, { e->cc_addb, DK_ADD }, { e->cc_logicb, DK_LOGIC }, { e->cc_shlb, DK_SHL },
+        { e->cc_sarb, DK_SAR }, { e->cc_incb, DK_INC }, { e->cc_decb, DK_DEC },
+    };
+
+    for (int n = 0; n < ARRAY_SIZE(known); n++) {
+        if (op - known[n].first < 4) {
+            c->ek = known[n].kind;
+            c->eot = op - known[n].first;
+            return true;
+        }
+    }
+    if (op == e->cc_eflags && m == DF_C) {
+        c->ek = DK_EFLAGS;
+        return true;
+    }
+    return false;
+}
+
 /*
  * Returns the size of the code, 0 if TCG has to do it, or the errors of
  * tcg_gen_code().
@@ -3656,9 +3878,9 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
     TranslationBlock *tb = s->gen_tb;
     uint64_t pc = d->pc, page = d->pc & s->page_mask;
     int avail = -(pc | s->page_mask), max = MIN(d->max_insns, D_MAX_INSNS), nb = 0, r;
-    uint8_t need, made = 0;
+    uint8_t need, made = 0, before = 0;
+    bool ends = false, dead_next = false, dead_to = false, no_hold = false;
     const DInsn *last;
-    bool ends = false;
     DCtx ctx, *c = &ctx;
 
     while (nb < max && avail > 0) {
@@ -3681,23 +3903,18 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         return 0;
     }
 
-    ctx = (DCtx) { .s = s, .d = d, .e = d->env, .insn = insn, .nb = nb, .next_pc = pc, .ev = DF_ALL,
-                   .ra = D_NONE, .rb = D_NONE };
-    memset(ctx.holds, D_NONE, sizeof(ctx.holds));
-    memset(ctx.where, D_NONE, sizeof(ctx.where));
-
     /* Which flags does the next block need? */
     last = &insn[nb - 1];
     if (!ends) {
-        c->dead_next = d->flags_dead(d, d_target(d, pc, 0));
-        need = c->dead_next ? 0 : DF_ALL;
+        dead_next = d->flags_dead(d, d_target(d, pc, 0));
+        need = dead_next ? 0 : DF_ALL;
     } else if (last->kind == D_JCC) {
-        c->dead_next = d->flags_dead(d, d_target(d, pc, 0));
-        c->dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
-        need = c->dead_next && c->dead_to ? 0 : DF_ALL;
+        dead_next = d->flags_dead(d, d_target(d, pc, 0));
+        dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
+        need = dead_next && dead_to ? 0 : DF_ALL;
     } else if (last->kind == D_JMP || last->kind == D_CALL) {
-        c->dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
-        need = c->dead_to ? 0 : DF_ALL;
+        dead_to = d->flags_dead(d, d_target(d, pc, last->imm));
+        need = dead_to ? 0 : DF_ALL;
     } else {
         need = DF_ALL;
     }
@@ -3708,17 +3925,25 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         need = (need & ~i->fw) | i->fr;
         i->live = need;
     }
-    /* Flags of the block before can only go through. */
+    /*
+     * Flags of the block before that are read here, or kept while others
+     * change: the block is made for the kind of flags that is there now, see
+     * tcg_out_x86_cc_guess().  Otherwise they can only go through.
+     */
     for (int k = 0; k < nb; k++) {
-        if (insn[k].fr & ~made) {
-            return 0;
-        }
+        before |= insn[k].fr & ~made;
         made |= insn[k].fw;
     }
-    if (made && made != DF_ALL && insn[nb - 1].need) {
-        return 0;
+    if (made && insn[nb - 1].need) {
+        before |= DF_ALL & ~made;
     }
     d_analyze(insn, nb, d->code32 ? MO_32 : MO_64);
+
+ again:
+    ctx = (DCtx) { .s = s, .d = d, .e = d->env, .insn = insn, .nb = nb, .next_pc = pc, .ev = DF_ALL,
+                   .ra = D_NONE, .rb = D_NONE, .no_hold = no_hold, .dead_next = dead_next, .dead_to = dead_to };
+    memset(ctx.holds, D_NONE, sizeof(ctx.holds));
+    memset(ctx.where, D_NONE, sizeof(ctx.where));
 
     /* As in tcg_gen_code() */
     tb->size = pc - d->pc;
@@ -3744,6 +3969,15 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
     s->bail_slot = d->no_group ? -1 : d->slot;
     s->bail_cc = tcg_guest_cc_dynamic;
 
+    if (before) {
+        const TCGArg guess[2] = { d->cc_op, insn[0].ofs };
+
+        if (s->bail_slot < 0 || !d_guess_flags(c, d->cc_op, before)) {
+            return 0;
+        }
+        tcg_out_x86_cc_guess(s, guess);
+    }
+
     for (int k = 0; k < nb; k++) {
         const DInsn *i = &insn[k];
 
@@ -3756,6 +3990,12 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         d_insn(c, i);
         c->live = i->need;
         c->lock = 0;
+        if (c->held && no_hold && (c->live & ~c->ev)) {
+            if (!c->cheap || (c->live & c->ev)) {
+                return 0;
+            }
+            d_store_cheap(c);
+        }
         if (c->held && !(c->live & ~c->ev)) {
             d_forget_flags(c);
         }
@@ -3765,23 +4005,28 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
             }
         }
         if (c->fail) {
-            return 0;
+            break;
         }
         s->gen_insn_end_off[k] = tcg_current_code_size(s);
         if (unlikely((void *)s->code_ptr > s->code_gen_highwater || (void *)s->other_ptr > s->cold_gen_highwater)) {
             return -1;
         }
     }
-    if (!ends) {
+    if (!ends && !c->fail) {
         d_flush(c);
         if (!c->dead_next) {
             d_exit_flags(c);
         }
         d_goto(c, d_target(d, pc, 0), 0);
-        if (c->fail) {
+        s->gen_insn_end_off[nb - 1] = tcg_current_code_size(s);
+    }
+    if (c->fail) {
+        if (!c->short_of || no_hold) {
             return 0;
         }
-        s->gen_insn_end_off[nb - 1] = tcg_current_code_size(s);
+        /* Too many registers were kept for the flags. */
+        no_hold = true;
+        goto again;
     }
     r = tcg_current_code_size(s);
     if (r > UINT16_MAX) {
@@ -3794,5 +4039,8 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         return (void *)s->code_ptr > s->cold_gen_highwater ? -1 : 0;
     }
     flush_idcache_range((uintptr_t)tcg_splitwx_to_rx(s->code_buf), (uintptr_t)s->code_buf, r);
+    if (before) {
+        tb->cc_guess = d->cc_op;
+    }
     return r;
 }

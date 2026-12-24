@@ -50,6 +50,7 @@ typedef struct TCGDirect {
     int max_insns;
     int mmu_idx;
     int slot;                   /* see tb_jc_slot() */
+    uint32_t cc_op;             /* env->cc_op: how the flags of the block before are in memory now */
     intptr_t jc_ofs, link_ofs;
     bool popcnt, lzcnt, bmi1;
     bool no_group;              /* CF_NO_GROUP: each access has a check of its own */
@@ -289,6 +290,7 @@ static int x86_direct_code(CPUState *cpu, TranslationBlock *tb, vaddr pc,
         .lzcnt = env->features[FEAT_8000_0001_ECX] & CPUID_EXT3_ABM,
         .bmi1 = env->features[FEAT_7_0_EBX] & CPUID_7_0_EBX_BMI1,
         .no_group = tb_cflags(tb) & CF_NO_GROUP,
+        .cc_op = env->cc_op,
         .code32 = !code64,
         .no_sse = (tb->flags & (HF_OSFXSR_MASK | HF_EM_MASK | HF_TS_MASK)) != HF_OSFXSR_MASK,
         .flags_dead = direct_flags_dead,

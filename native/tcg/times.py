@@ -2,7 +2,9 @@
 """times.py <qemu-src>: one line per minute in the log says what the virtual CPUs spend their time on.
 
 A thread looks 250 times per second what each virtual CPU is doing, so it costs nothing.  The line shows whether programs,
-Linux itself, new code or something else is the limit on the Xbox.  UWP_TIMES=0 switches it off.
+Linux itself, new code or something else is the limit on the Xbox.  Two more lines say what the main thread works on, and
+who had the lock of all devices when a virtual CPU had to wait for it (a virtual CPU: the place in the source; timers: the
+address of their function in the engine).  UWP_TIMES=0 switches it off.
 """
 import re
 import sys
@@ -102,7 +104,30 @@ sub("system/cpus.c", [("""    g_assert(!bql_locked());
     } else {
         bql_lock_fn(&bql, file, line);
     }
+    uwp_bql_line = current_cpu ? line : 0;
+    uwp_bql_file = file;
     set_bql_locked(true);
+"""), ("""    set_bql_locked(false);
+    qemu_mutex_unlock(&bql);
+""", """    set_bql_locked(false);
+    uwp_bql_file = NULL;
+    qemu_mutex_unlock(&bql);
+"""), ("""void bql_lock_impl(const char *file, int line)
+""", """/* Who has the lock of all devices: the place where it was taken, line 0 for the main thread.  See cpu_times_thread() */
+const char *volatile uwp_bql_file;
+volatile int uwp_bql_line;
+
+void bql_lock_impl(const char *file, int line)
+"""), ("""    qemu_cond_wait(cond, &bql);
+""", """    uwp_bql_file = NULL;
+    qemu_cond_wait(cond, &bql);
+    uwp_bql_line = current_cpu ? 1 : 0;
+    uwp_bql_file = "wake-up";
+"""), ("""    qemu_cond_timedwait(cond, &bql, ms);
+""", """    uwp_bql_file = NULL;
+    qemu_cond_timedwait(cond, &bql, ms);
+    uwp_bql_line = current_cpu ? 1 : 0;
+    uwp_bql_file = "wake-up";
 """), ("""    static __thread int64_t limit = IDLE_POLL_MIN;
     int64_t start = 0;
     bool slept = false;
@@ -116,14 +141,61 @@ sub("system/cpus.c", [("""    g_assert(!bql_locked());
 
 # Does the main thread wait, or does it have work?
 s = open(ROOT + "util/main-loop.c").read()
-s, n = re.subn(r"\n    ((?:g_poll_)?ret = qemu_poll_ns\([^;]*;)\n", r"\n    uwp_main_busy = 0;\n    \1\n    uwp_main_busy = 1;\n", s)
+s, n = re.subn(r'\n    ((?:g_poll_)?ret = qemu_poll_ns\([^;]*;)\n',
+               r'\n    uwp_main_busy = 0;\n    \1\n    uwp_main_in = "lock";\n    uwp_main_busy = 1;\n', s)
 if n != 2:
     sys.exit("times.py: the waits of the main loop: found %d" % n)
+s, n = re.subn(r'(uwp_main_busy = 1;\n+    replay_mutex_lock\(\);\n+    bql_lock\(\);\n)', r'\1    uwp_main_in = "loop";\n', s)
+if n != 2:
+    sys.exit("times.py: the lock of the main loop: found %d" % n)
 a = "static int os_host_main_loop_wait(int64_t timeout)\n"
 i = s.index('#include "qemu/main-loop.h"\n') + len('#include "qemu/main-loop.h"\n')
-s = s[:i] + "\nvolatile int uwp_main_busy;      /* see cpu_times_thread() */\n" + s[i:]
+s = s[:i] + ("\n/* What the main thread does: see cpu_times_thread() */\nvolatile int uwp_main_busy;\n"
+             "const char *volatile uwp_main_in = \"start\";\nconst void *volatile uwp_main_fn;\n") + s[i:]
 open(ROOT + "util/main-loop.c", "w").write(s)
 print("times: util/main-loop.c OK")
+
+sub("util/async.c", [("""    bh->cb(bh->opaque);
+
+    if (reentrancy_guard) {
+""", """    if (bql_locked()) {
+        uwp_main_fn = NULL;
+        uwp_main_in = bh->name;
+        bh->cb(bh->opaque);
+        uwp_main_in = "loop";
+    } else {
+        bh->cb(bh->opaque);
+    }
+
+    if (reentrancy_guard) {
+"""), ("""void aio_bh_call(QEMUBH *bh)
+""", """extern const char *volatile uwp_main_in;
+extern const void *volatile uwp_main_fn;
+
+void aio_bh_call(QEMUBH *bh)
+""")])
+s = open(ROOT + "util/async.c").read()
+if '#include "qemu/main-loop.h"\n' not in s:
+    s = s.replace('#include "block/aio.h"\n', '#include "block/aio.h"\n#include "qemu/main-loop.h"\n', 1)
+    open(ROOT + "util/async.c", "w").write(s)
+sub("util/qemu-timer.c", [("""        cb(opaque);
+        qemu_mutex_lock(&timer_list->active_timers_lock);
+""", """        if (bql_locked()) {
+            uwp_main_fn = cb;
+            uwp_main_in = "timer";
+            cb(opaque);
+            uwp_main_in = "loop";
+            uwp_main_fn = NULL;
+        } else {
+            cb(opaque);
+        }
+        qemu_mutex_lock(&timer_list->active_timers_lock);
+"""), ("""bool timerlist_run_timers(QEMUTimerList *timer_list)
+""", """extern const char *volatile uwp_main_in;
+extern const void *volatile uwp_main_fn;
+
+bool timerlist_run_timers(QEMUTimerList *timer_list)
+""")])
 
 # Pictures: Linux says that a part of the screen has changed.
 sub("hw/display/virtio-gpu-virgl.c", [("static void virgl_cmd_resource_flush(VirtIOGPU *g,\n",
@@ -132,6 +204,11 @@ s = open(ROOT + "hw/display/virtio-gpu-virgl.c").read()
 i = s.index("static void virgl_cmd_resource_flush(VirtIOGPU *g,\n")
 j = s.index("    VIRTIO_GPU_FILL_CMD(", i)
 s = s[:j] + "    cpu_times_pictures++;\n" + s[j:]
+a = "    virgl_renderer_force_ctx_0();\n    switch (cmd->cmd_hdr.type) {\n"
+if s.count(a) != 1:
+    sys.exit("times.py: virtio_gpu_virgl_process_cmd() not found")
+s = s.replace(a, "    uwp_main_fn = (void *)(uintptr_t)cmd->cmd_hdr.type;\n    uwp_main_in = \"gpu\";\n" + a)
+s = s.replace("extern unsigned cpu_times_pictures;\n", "extern unsigned cpu_times_pictures;\nextern const char *volatile uwp_main_in;\nextern const void *volatile uwp_main_fn;\n", 1)
 open(ROOT + "hw/display/virtio-gpu-virgl.c", "w").write(s)
 s = open(ROOT + "hw/display/virtio-gpu.c").read()
 a = "static void virtio_gpu_resource_flush(VirtIOGPU *g,\n"
@@ -158,8 +235,15 @@ s += r"""
  * What do the CPUs spend their time on?  A thread looks from time to time,
  * and writes one line per minute.
  */
-extern volatile int uwp_main_busy;
+extern volatile int uwp_main_busy, uwp_bql_line;
+extern const char *volatile uwp_main_in, *volatile uwp_bql_file;
+extern const void *volatile uwp_main_fn;
 extern unsigned cpu_times_pictures;
+#ifdef _WIN32
+extern char __ImageBase[];
+#else
+#define __ImageBase ((char *)0)
+#endif
 
 typedef struct CPUTimes {
     unsigned n[CPU_TIME_NUM], steps, main, pictures, blocks;
@@ -192,16 +276,86 @@ static void cpu_times_line(const char *what, const CPUTimes *a, const CPUTimes *
     fflush(stderr);
 }
 
+/* What the main thread does, or who has the lock: a name with a function, a number or a line, and how often it was seen */
+typedef struct CPUWhere {
+    const char *name;
+    const void *fn;
+    unsigned line, n;
+} CPUWhere;
+
+#define CPU_WHERES  48
+
+static void cpu_where_add(CPUWhere *w, const char *name, const void *fn, unsigned line, unsigned n)
+{
+    int i = 0;
+
+    while (i < CPU_WHERES - 1 && w[i].name && (w[i].name != name || w[i].fn != fn || w[i].line != line)) {
+        i++;
+    }
+    w[i].name = name;
+    w[i].fn = fn;
+    w[i].line = line;
+    w[i].n += n;
+}
+
+static void cpu_where_line(const char *what, CPUWhere *w)
+{
+    unsigned all = 0;
+    char s[400];
+    int pos = 0;
+
+    for (int i = 0; i < CPU_WHERES; i++) {
+        all += w[i].n;
+    }
+    for (int k = 0; k < 7 && all >= 50 && pos < 300; k++) {
+        int best = 0;
+        const char *name;
+
+        for (int i = 1; i < CPU_WHERES; i++) {
+            best = w[i].n > w[best].n ? i : best;
+        }
+        if (w[best].n * 50 < all) {
+            break;
+        }
+        name = strrchr(w[best].name, '/');
+        name = name ? name + 1 : w[best].name;
+        pos += snprintf(s + pos, sizeof(s) - pos, "%s %.60s", k ? "," : "", name);
+        if (w[best].line) {
+            pos += snprintf(s + pos, sizeof(s) - pos, ":%u", w[best].line);
+        } else if (w[best].fn) {
+            uintptr_t a = (uintptr_t)w[best].fn;
+
+            pos += snprintf(s + pos, sizeof(s) - pos, " %#lx", (unsigned long)(a < 65536 ? a : a - (uintptr_t)__ImageBase));
+        }
+        pos += snprintf(s + pos, sizeof(s) - pos, " %u%%", (unsigned)((100ull * w[best].n + all / 2) / all));
+        w[best].n = 0;
+    }
+    if (pos) {
+        fprintf(stderr, "time, %s:%s\n", what, s);
+        fflush(stderr);
+    }
+    memset(w, 0, CPU_WHERES * sizeof(*w));
+}
+
 static void *cpu_times_thread(void *opaque)
 {
+    static CPUWhere main_does[CPU_WHERES], lock_of[CPU_WHERES];
     CPUTimes first = { .clock = get_clock() }, last = first, now = first;
     int minute = 0;
 
     rcu_register_thread();
     while (!qatomic_read(&cpu_times_quit)) {
         CPUState *cs;
+        unsigned waiting = 0;
+        const char *in, *file;
+        const void *fn;
+        int line;
 
         g_usleep(4000);
+        in = uwp_main_in;
+        fn = uwp_main_fn;
+        file = uwp_bql_file;
+        line = uwp_bql_line;
         now.blocks = 0;
         WITH_RCU_READ_LOCK_GUARD() {
             CPU_FOREACH(cs) {
@@ -211,11 +365,24 @@ static void *cpu_times_thread(void *opaque)
                     what = CPU_TIME_KERNEL;
                 }
                 now.n[what]++;
+                waiting += what == CPU_TIME_LOCK;
                 now.blocks += qatomic_read(&cs->time_blocks);
             }
         }
         now.steps++;
         now.main += uwp_main_busy != 0;
+        if (uwp_main_busy) {
+            cpu_where_add(main_does, in, fn, 0, 1);
+        }
+        if (waiting) {
+            if (!file) {
+                cpu_where_add(lock_of, "nobody", NULL, 0, waiting);
+            } else if (line) {
+                cpu_where_add(lock_of, file, NULL, line, waiting);
+            } else {
+                cpu_where_add(lock_of, in, fn, 0, waiting);
+            }
+        }
         now.pictures = qatomic_read(&cpu_times_pictures);
         now.clock = get_clock();
         if (now.clock - last.clock >= 60 * NANOSECONDS_PER_SECOND) {
@@ -224,11 +391,15 @@ static void *cpu_times_thread(void *opaque)
             snprintf(what, sizeof(what), "minute %d", ++minute);
             if (minute <= 120) {
                 cpu_times_line(what, &last, &now);
+                cpu_where_line("the CPUs waited for", lock_of);
+                cpu_where_line("the main thread did", main_does);
             }
             last = now;
         }
     }
     cpu_times_line("all together", &first, &now);
+    cpu_where_line("last minute, the CPUs waited for", lock_of);
+    cpu_where_line("last minute, the main thread did", main_does);
     rcu_unregister_thread();
     return NULL;
 }
