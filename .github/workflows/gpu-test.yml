@@ -119,3 +119,53 @@ jobs:
       - name: Start test and CPU test
         run: |
           for e in $START; do cp app/qemu_$e.dll qemu-src/build/qemu.dll; bash native/pgo/smoke.sh $e; done
+  # Firefox in a window through the virtual graphics card, with pictures of the screen
+  firefox:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which tests
+        run: cat native/gpu/test-run.txt | tr -d '\r' | grep "^RUN=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+          ls test/app
+      - name: Build the test program and the Linux with Firefox
+        run: |
+          set -e
+          cd test
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c
+          python -m pip install -q zstandard
+          U=http://archive.ubuntu.com/ubuntu
+          python ../native/gpu/get_kernel_gpu.py $U noble-updates
+          python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
+          X=../native/gpu/xff
+          python $X/mk.py xff.cpio $X/init-xff.sh $U noble,noble-updates main,universe firefox@focal-updates,busybox-static,fontconfig,fonts-dejavu-core,libc-bin,xserver-xorg-core,x11-xkb-utils,xkb-data,libgl1-mesa-dri,libegl-mesa0,libglx-mesa0,libegl1,libgl1,libgles2,libgbm1,xdotool,imagemagick-6.q16,xfwm4,mesa-utils,mesa-utils-bin,libpci3 page.html=$X/page.html vp9.webm=$X/vp9.webm user.js=$X/user.js virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko | tail -2
+          ls -l
+      - name: Firefox
+        run: |
+          cd test
+          grep -v "^#" ../native/gpu/ff-tests.txt | tr -d '\r' | while IFS=: read -r e s m a; do [ -n "$e" ] && bash ../native/gpu/fftest.sh "$e" "${s:--}" "$m" "$a" 2>&1 < /dev/null; done

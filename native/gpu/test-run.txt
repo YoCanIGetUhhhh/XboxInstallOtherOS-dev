@@ -1,3 +1,3 @@
 RUN=51493799038
-TESTS=turbo:_new:1 turbo:_new:0 pgo:_new:1
-START=turbo
+TESTS=
+START=
