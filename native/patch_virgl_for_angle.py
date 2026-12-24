@@ -175,6 +175,17 @@ rt = int_sub(rt, '   if (getenv("VIRGL_USE_INTEGER"))\n      return true;\n', " 
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("whole numbers in shaders: %d conversions" % n_conv)
 
+# ---- OpenGL ES 3.0 for the guest ----
+# Mesa in the guest offers OpenGL ES 3.0 only when a shader can use 12 uniform blocks. ANGLE on Direct3D 11 has exactly 12,
+# and virglrenderer keeps one of them back for itself: 11 were left, so the guest got OpenGL ES 2.0 only and no uniform
+# blocks at all. Browsers then draw with the processor. No normal program uses 12 blocks in one shader, so offer the 12.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt, n = _re.subn(r"caps->v1\.max_uniform_blocks = max \+ 1( - 1)?;", "caps->v1.max_uniform_blocks = max < 13 ? max + 1 : max;", rt)
+if n != 1:
+    sys.exit("PATCH FAILED: uniform blocks: expected 1 match, found %d" % n)
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("uniform blocks: all of them are offered to the guest")
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:
