@@ -27,6 +27,33 @@ static __thread int depth;
 
 static double now_s(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return (double)(t.QuadPart - qpc0.QuadPart) / qpf.QuadPart; }
 
+/* UWP_GLMSG=1: the messages of the graphics library (errors with their reason), each different one once and with a count at the end */
+static struct { char *text; long n; } msgs[400];
+static int nmsgs, want_msgs;
+static void *(*p_curctx)(void);
+static void (*p_enable)(unsigned), (*p_dbgcb)(void *, void *), (*p_dbgctl)(unsigned, unsigned, unsigned, int, void *, unsigned char);
+static void gl_message(unsigned source, unsigned type, unsigned id, unsigned severity, int len, const char *m, const void *u)
+{
+    int i;
+    (void)source; (void)id; (void)len; (void)u;
+    if (type == 0x8251 && severity == 0x826B) return;      /* OTHER, NOTIFICATION */
+    for (i = 0; i < nmsgs; i++) if (!strcmp(msgs[i].text, m)) { msgs[i].n++; return; }
+    if (nmsgs == 400 || !prof) return;
+    msgs[nmsgs].text = _strdup(m); msgs[nmsgs++].n = 1;
+    fprintf(prof, "%8.2f message (type %x, severity %x): %.500s\n", now_s(), type, severity, m); fflush(prof);
+}
+static void new_context(void)
+{
+    static void *seen[4096]; static int n;
+    void *c = p_curctx ? p_curctx() : NULL;
+    int i;
+    if (!c || !p_enable || !p_dbgcb) return;
+    for (i = 0; i < n; i++) if (seen[i] == c) return;
+    if (n < 4096) seen[n++] = c;
+    p_enable(0x92E0); p_enable(0x8242); p_dbgcb((void *)gl_message, NULL);
+    if (p_dbgctl) p_dbgctl(0x1100, 0x1100, 0x1100, 0, NULL, 1);
+}
+
 void *prof_enter(Fn *f, void **ret, void **stackargs, ULONGLONG a2)
 {
     Frame *r = &frames[depth++];
@@ -52,6 +79,7 @@ void *prof_leave(void)
     QueryPerformanceCounter(&t); d = t.QuadPart - r->t;
     InterlockedIncrement64(&f->calls); InterlockedExchangeAdd64(&f->ticks, d); if (d > f->max) f->max = d;
     ms = d * 1000.0 / qpf.QuadPart;
+    if (want_msgs && !strcmp(f->name, "eglMakeCurrent")) new_context();
     if (prof && (ms > slow_ms || (r->is_d3d && ms > 20))) {
         EnterCriticalSection(&prof_lock);
         if (r->is_d3d) fprintf(prof, "%8.2f D3DCompile %s source %zu bytes, flags %x: %.0f ms\n", now_s(), r->tgt, r->size, r->flags, ms);
@@ -93,11 +121,24 @@ static void *wrap(void *real, const char *name)
 }
 
 static FARPROC (WINAPI *real_egpa)(const char *);
-static FARPROC WINAPI my_egpa(const char *n) { FARPROC r = real_egpa(n); return (FARPROC)wrap((void *)r, n); }
+static void note(const char *n, void *r)
+{
+    if (!strcmp(n, "eglGetCurrentContext")) p_curctx = r;
+    if (!strcmp(n, "glEnable")) p_enable = r;
+    if (!strcmp(n, "glDebugMessageCallbackKHR") || (!p_dbgcb && !strcmp(n, "glDebugMessageCallback"))) p_dbgcb = r;
+    if (!strcmp(n, "glDebugMessageControlKHR")) p_dbgctl = r;
+}
+static FARPROC WINAPI my_egpa(const char *n) { FARPROC r = real_egpa(n); note(n, (void *)r); return (FARPROC)wrap((void *)r, n); }
 static FARPROC WINAPI my_gpa(HMODULE m, LPCSTR n)
 {
     FARPROC r = GetProcAddress(m, n);
     if (!r || !prof || (ULONG_PTR)n < 65536) return r;
+    note(n, (void *)r);
+    if (want_msgs && !p_dbgcb && !strncmp(n, "gl", 2)) {     /* the engine may never ask for these */
+        note("glDebugMessageCallbackKHR", (void *)GetProcAddress(m, "glDebugMessageCallbackKHR"));
+        note("glDebugMessageControlKHR", (void *)GetProcAddress(m, "glDebugMessageControlKHR"));
+        note("glEnable", (void *)GetProcAddress(m, "glEnable"));
+    }
     if (!strcmp(n, "eglGetProcAddress")) { real_egpa = (void *)r; return (FARPROC)my_egpa; }
     if ((n[0] == 'g' && n[1] == 'l') || !strncmp(n, "egl", 3) || !strcmp(n, "D3DCompile")) return (FARPROC)wrap((void *)r, n);
     return r;
@@ -133,11 +174,14 @@ static void prof_total(void)
     int i;
     if (!prof) return;
     for (i = 0; i < nfns; i++) { fns[i].ticks_seen = 0; fns[i].calls_seen = 0; }
-    report(40, "TOTAL"); prof = NULL;
+    report(40, "TOTAL");
+    for (i = 0; i < nmsgs; i++) fprintf(prof, "message %ld x: %.300s\n", msgs[i].n, msgs[i].text);
+    fflush(prof); prof = NULL;
 }
 static void prof_start(void)
 {
     const char *f = getenv("UWP_GLPROF");
+    want_msgs = getenv("UWP_GLMSG") != NULL;
     if (!f || !*f) return;
     QueryPerformanceFrequency(&qpf); QueryPerformanceCounter(&qpc0); InitializeCriticalSection(&prof_lock);
     code = VirtualAlloc(NULL, 3000 * 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
