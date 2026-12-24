@@ -7,7 +7,19 @@ permissions:
   contents: read
 
 jobs:
+  # train-run.txt: RUN= an earlier run whose engine is used again (empty: build one)
+  pick:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.p.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: echo "run=$(sed -n 's/^RUN=//p' native/pgo/train-run.txt | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
   qemu:
+    needs: pick
+    if: ${{ needs.pick.outputs.run == '' }}
     runs-on: windows-latest
     timeout-minutes: 240
     strategy:
@@ -259,25 +271,51 @@ jobs:
           gcc -O2 -static -o pgo_runner.exe ../native/pgo/pgo_runner.c
           ls -l
 
-      - name: Start it several times
+      - name: Keep the engine and the test Linux
         run: |
-          BIOS=$(cygpath -m "$PWD/qemu-src/pc-bios"); DLL=$(cygpath -m "$PWD/qemu-src/build/qemu.dll")
-          cd pgo-tools
-          gcc -O2 -static -o crash_runner.exe ../native/pgo/crash_runner.c
-          nm -n ../qemu-src/build/qemu.dll | grep -i " t " > syms.txt; wc -l syms.txt
-          go() {   # name, seconds, smp, variables...
-            n=$1; t=$2; p=$3; shift 3; rm -f train-serial.txt out.txt
-            echo "=== $n (smp $p, $*)"
-            env "$@" timeout $t ./crash_runner.exe "$DLL" out.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu max,-la57,-pku,-3dnow,-3dnowext -smp $p -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot > crash.txt 2>&1
-            echo "exit code $?"; grep -a "BENCH" train-serial.txt | tr '\r\n' '  ' | cut -c1-400; echo; tail -n 12 out.txt; python ../native/pgo/crash_names.py crash.txt syms.txt | head -90
-          }
-          go normal 300 4 A=1
-          go again 300 4 A=1
-          go "without direct translation" 300 4 UWP_DIRECT=0
-          go "without the statistic" 300 4 UWP_TIMES=0
-          go "without MWAIT" 300 4 UWP_MWAIT=0
-          go "without the memory table" 300 4 UWP_FLAT=0
-          go "one processor" 300 1 A=1
-          run=(./pgo_runner.exe "$DLL" out-gdb.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu max,-la57,-pku,-3dnow,-3dnowext -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot)
-          UWP_FLAT=0 timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 20" -ex "info registers" -ex "x/20i \$pc-40" -ex "thread apply all bt 8" --args "${run[@]}" 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited" | tail -n 150
+          mkdir -p keep/pc-bios; cp qemu-src/build/qemu.dll pgo-tools/vmlinuz pgo-tools/initrd.gz pgo-tools/pgo_runner.exe keep/
+          cp qemu-src/pc-bios/{bios-256k.bin,kvmvapic.bin,linuxboot_dma.bin,linuxboot.bin,vgabios-stdvga.bin,multiboot_dma.bin} keep/pc-bios/
+          nm -n qemu-src/build/qemu.dll | grep -i " t " > keep/syms.txt; ls -la keep
 
+      - name: Upload it
+        uses: actions/upload-artifact@v4
+        with:
+          name: training-engine
+          path: keep
+          retention-days: 5
+          compression-level: 3
+
+  try:
+    needs: [pick, qemu]
+    if: ${{ !cancelled() && (needs.qemu.result == 'success' || needs.pick.outputs.run != '') }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up the MSYS2 tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gdb
+            mingw-w64-ucrt-x86_64-python
+
+      - name: Get the engine
+        uses: actions/download-artifact@v4
+        with:
+          name: training-engine
+          path: keep
+          run-id: ${{ needs.pick.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Start it several times
+        run: bash native/pgo/try.sh
