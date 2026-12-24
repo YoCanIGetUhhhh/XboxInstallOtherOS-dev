@@ -1,0 +1,34 @@
+name: Names for addresses in an engine
+# names.txt: the run of a build, the engine, and addresses from the log ("timer 0x..." of the lines about the main thread)
+on:
+  push:
+    branches: [names]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  names:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: tr -d '\r' < names.txt | grep = >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: symbols-${{ env.ENGINE }}
+          path: s
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - run: |
+          zcat s/*.gz > syms.txt; head -2 syms.txt; wc -l syms.txt
+          python3 - <<'PYEOF'
+          import bisect, os
+          S = []
+          for l in open("syms.txt", errors="replace"):
+              f = l.split()
+              if len(f) == 3: S.append((int(f[0], 16), f[2]))
+          S.sort(); A = [a for a, _ in S]; base = S[0][0] & ~0xffff
+          for x in os.environ["ADDRESSES"].split(","):
+              a = base + int(x, 16); i = bisect.bisect_right(A, a) - 1
+              print("NAME", x, S[i][1], "+%#x" % (a - A[i]))
+          PYEOF
