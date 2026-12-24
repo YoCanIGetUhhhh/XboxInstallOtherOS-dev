@@ -1,8 +1,8 @@
 #!/bin/bash
 # Smoke test of the finished qemu.dll on the build machine: boots the small test Linux with the same devices the
-# Xbox app uses in "Auto" screen mode (where QEMU 11.2 crashed on the Xbox), under gdb, so a crash shows the exact
-# function. Variant A has the app's XAudio2 sound; if A fails, B (no sound device) and C (sound card, silent backend)
-# narrow it down. Usage (repository root, after pgo-tools exist): bash native/pgo/smoke.sh <engine label>
+# Xbox app uses in "Auto" screen mode (where QEMU 11.2 crashed on the Xbox). Variant A has the app's XAudio2 sound; if A
+# fails, B (no sound device) and C (sound card, silent backend) narrow it down, then A runs again under gdb, which shows
+# the exact function of a crash. Usage (repository root, after pgo-tools exist): bash native/pgo/smoke.sh <engine label>
 set -u
 L=$1
 R=$(cygpath -m "$PWD")
@@ -19,8 +19,9 @@ run() {   # $1 = variant, rest = sound arguments
     rm -f smoke-serial.txt smoke-out.txt gdb.txt
     echo "=== engine $L, variant $v ($*)" >> "$OUT"
     local t0=$(date +%s)
-    timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 25" -ex "info registers rip" \
-        --args ./pgo_runner.exe "$DLL" "$R/pgo-tools/smoke-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
+    # $DEBUGGER: empty for the test itself.  The Turbo engine's memory table uses access violations as a normal thing
+    # (native/tcg/flat.py), where the debugger would stop, so the second try after a failure runs without the table.
+    timeout 900 "${DEBUGGER[@]}" ./pgo_runner.exe "$DLL" "$R/pgo-tools/smoke-out.txt" qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off \
         -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 1536 -nodefaults -monitor none -serial file:smoke-serial.txt \
         -display none -device VGA,edid=on,xres=1280,yres=720 \
         -drive file=smoke.img,format=raw,if=none,id=hd0,cache=writeback -object iothread,id=io0 \
@@ -39,10 +40,14 @@ run() {   # $1 = variant, rest = sound arguments
     fi
     echo >> "$OUT"
 }
+DEBUGGER=()
 run A-xaudio2 -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0
 if [ "$result" = FAIL ]; then
+    echo "::warning::Engine $L does not start Linux with the devices of the app"
     run B-no-sound
     run C-sound-card-silent -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0
+    DEBUGGER=(env UWP_FLAT=0 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 25" -ex "info registers rip" --args)
+    run A-in-debugger -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0
 fi
 # Turbo has its own code generator changes: compare 60000 random programs with the results of a real CPU
 case "$L" in turbo*)
