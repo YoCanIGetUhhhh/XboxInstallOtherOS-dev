@@ -4,17 +4,17 @@
 E=$1; S=$2; [ "$S" = "-" ] && S=; M=$3; V=$4; A=$5
 CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 cp -f gpu_runner.exe app/; rm -rf out.txt serial.txt runner.txt prof.txt shots; mkdir shots
-W=$(cygpath -m "$PWD"); N=$((N + 1))
+W=$(cygpath -m "$PWD"); for x in $V; do case $x in LOGL=*) LOGL=${x#LOGL=};; esac; done
 VGA="-display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720"; case " $V " in *" PLAIN=1 "*) VGA="-display none -vga std";; *" PLAIN=2 "*) VGA="-display none -device virtio-vga,edid=on,xres=1280,yres=720";; esac
 echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
 env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial "file:$W/serial.txt" \
   $VGA -kernel vmlinuz -initrd initrd.img \
   -drive "file=$W/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= -device virtio-tablet-pci \
-  -append "root=/dev/vda rw quiet loglevel=3 panic=-1 $A" -no-reboot > runner.txt 2>&1
+  -append "root=/dev/vda rw console=ttyS0 console=tty0 ${LOGL:-loglevel=4} systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service panic=-1 $A" -no-reboot > runner.txt 2>&1
 echo "exit $?"
 grep -a "^XFF" serial.txt | tr -d '\r'
-grep -aq "XFF.* END" serial.txt || { echo "--- runner:"; tail -n 15 runner.txt; echo "--- guest:"; tail -c 1500 serial.txt; }
+grep -aq "XFF.* END" serial.txt || { echo "--- runner:"; tail -n 15 runner.txt; echo "--- guest:"; tail -c 6000 serial.txt; }
 python - <<'PY'
 import glob, base64, io, os
 from PIL import Image
