@@ -1,2 +1,2 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 UWP_GLMSG=1|dur=60 every=50 ffenv=MESA_GL_VERSION_OVERRIDE=3.3,MESA_GLSL_VERSION_OVERRIDE=330
+turbo|_new|1|UWP_PANEL=1 UWP_GLERR=1|dur=60 every=50 ffenv=MESA_GL_VERSION_OVERRIDE=3.3,MESA_GLSL_VERSION_OVERRIDE=330

@@ -42,6 +42,24 @@ static void gl_message(unsigned source, unsigned type, unsigned id, unsigned sev
     msgs[nmsgs].text = _strdup(m); msgs[nmsgs++].n = 1;
     fprintf(prof, "%8.2f message (type %x, severity %x): %.500s\n", now_s(), type, severity, m); fflush(prof);
 }
+/* UWP_GLERR=1: ask for errors after every call, print the first ones of each function and count them */
+static unsigned (*p_geterror)(void);
+static void (*p_getint)(unsigned, int *);
+static int want_err;
+static struct { char fn[60]; unsigned e; long n; } errs[200];
+static int nerrs;
+static void check_error(const char *fn)
+{
+    unsigned e = p_geterror ? p_geterror() : 0;
+    int i, prog = 0;
+    if (!e || !prof) return;
+    for (i = 0; i < nerrs; i++) if (errs[i].e == e && !strcmp(errs[i].fn, fn)) break;
+    if (i == nerrs) { if (nerrs == 200) return; nerrs++; snprintf(errs[i].fn, sizeof errs[i].fn, "%s", fn); errs[i].e = e; }
+    if (++errs[i].n <= 12 && now_s() > 20) {
+        if (p_getint) p_getint(0x8B8D, &prog);
+        fprintf(prof, "%8.2f error %x after %s, program %d\n", now_s(), e, fn, prog); fflush(prof);
+    }
+}
 static void new_context(void)
 {
     static void *seen[4096]; static int n;
@@ -80,6 +98,7 @@ void *prof_leave(void)
     InterlockedIncrement64(&f->calls); InterlockedExchangeAdd64(&f->ticks, d); if (d > f->max) f->max = d;
     ms = d * 1000.0 / qpf.QuadPart;
     if (want_msgs && !strcmp(f->name, "eglMakeCurrent")) new_context();
+    if (want_err && f->name[0] == 'g' && f->name[1] == 'l' && strcmp(f->name, "glGetError")) check_error(f->name);
     if (prof && (ms > slow_ms || (r->is_d3d && ms > 20))) {
         EnterCriticalSection(&prof_lock);
         if (r->is_d3d) fprintf(prof, "%8.2f D3DCompile %s source %zu bytes, flags %x: %.0f ms\n", now_s(), r->tgt, r->size, r->flags, ms);
@@ -125,6 +144,8 @@ static void note(const char *n, void *r)
 {
     if (!strcmp(n, "eglGetCurrentContext")) p_curctx = r;
     if (!strcmp(n, "glEnable")) p_enable = r;
+    if (!strcmp(n, "glGetError")) p_geterror = r;
+    if (!strcmp(n, "glGetIntegerv")) p_getint = r;
     if (!strcmp(n, "glDebugMessageCallbackKHR") || (!p_dbgcb && !strcmp(n, "glDebugMessageCallback"))) p_dbgcb = r;
     if (!strcmp(n, "glDebugMessageControlKHR")) p_dbgctl = r;
 }
@@ -175,6 +196,7 @@ static void prof_total(void)
     if (!prof) return;
     for (i = 0; i < nfns; i++) { fns[i].ticks_seen = 0; fns[i].calls_seen = 0; }
     report(40, "TOTAL");
+    for (i = 0; i < nerrs; i++) fprintf(prof, "errors %ld x: %x after %s\n", errs[i].n, errs[i].e, errs[i].fn);
     for (i = 0; i < nmsgs; i++) fprintf(prof, "message %ld x: %.300s\n", msgs[i].n, msgs[i].text);
     fflush(prof); prof = NULL;
 }
@@ -182,6 +204,7 @@ static void prof_start(void)
 {
     const char *f = getenv("UWP_GLPROF");
     want_msgs = getenv("UWP_GLMSG") != NULL;
+    want_err = getenv("UWP_GLERR") != NULL;
     if (!f || !*f) return;
     QueryPerformanceFrequency(&qpf); QueryPerformanceCounter(&qpc0); InitializeCriticalSection(&prof_lock);
     code = VirtualAlloc(NULL, 3000 * 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
