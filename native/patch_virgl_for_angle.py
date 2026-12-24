@@ -126,6 +126,55 @@ if blit_n == 0:
             if "310 es" in l:
                 report.append("%s:%d: %s" % (path, i + 1, l.strip()))
 
+# ---- Whole numbers in shaders ----
+# The shaders of the guest arrive in a form where every register is a float, and whole numbers are kept in them with
+# uintBitsToFloat(). The compiler of Direct3D (fxc) knows that the bits of a small whole number are a "denormal" float,
+# and that Direct3D treats those as zero: so it replaces x & 255 by 0, and with it everything that depends on it.
+# Firefox's hardware mode (WebRender) finds all its data with such numbers, so it drew nothing: a white window.
+#   1. The conversions go through a small function which first does an XOR with a uniform that is always zero. Now the
+#      compiler cannot know the value any more, and the bits stay as they are.
+#   2. The same for constants which would be written as denormal floats (2.80259693e-45 is the number 2).
+#   3. Vertex data that are whole numbers get inputs of that type ("use_integer"), a mix of both is undefined in OpenGL ES.
+sp = "virgl-src/src/vrend/vrend_shader.c"
+st = open(sp, encoding="utf-8", errors="replace").read()
+
+
+def int_sub(text, old, new, what, count=1):
+    n = text.count(old)
+    if n != count:
+        sys.exit("PATCH FAILED: whole numbers, %s: expected %d match(es), found %d" % (what, count, n))
+    return text.replace(old, new)
+
+
+st = int_sub(st, '{UINT_BITS_TO_FLOAT, "uintBitsToFloat"}', '{UINT_BITS_TO_FLOAT, "uwp_float"}', "name 1")
+st = int_sub(st, '{INT_BITS_TO_FLOAT, "intBitsToFloat"}', '{INT_BITS_TO_FLOAT, "uwp_float"}', "name 2")
+st = int_sub(st, '"intBitsToFloat")', '"uwp_float")', "name 3")
+n_conv = st.count("uintBitsToFloat(") + len(_re.findall(r"(?<!u)intBitsToFloat\(", st))
+st = st.replace("uintBitsToFloat(", "uwp_float(").replace("intBitsToFloat(", "uwp_float(")
+if n_conv < 9:
+    sys.exit("PATCH FAILED: whole numbers: only %d conversions found" % n_conv)
+st, n = _re.subn(r"if \(isinf\((imd->val\[idx\]\.f)\) \|\| isnan\(imd->val\[idx\]\.f\)\)",
+                 r"if (isinf(\1) || isnan(\1) || fpclassify(\1) == FP_SUBNORMAL)", st)
+if n != 1:
+    sys.exit("PATCH FAILED: whole numbers, constants: expected 1 match, found %d" % n)
+funcs = ["uniform uint uwp_zero;"]
+for size in ("", "2", "3", "4"):
+    f = "vec" + size if size else "float"
+    u = "uvec" + size if size else "uint"
+    i = "ivec" + size if size else "int"
+    funcs.append("%s uwp_float(%s x) { return uintBitsToFloat(x ^ uwp_zero); }" % (f, u))
+    funcs.append("%s uwp_float(%s x) { return intBitsToFloat(x ^ int(uwp_zero)); }" % (f, i))
+st = int_sub(st, '      emit_hdr(glsl_strbufs, "precision highp int;\\n");\n',
+             '      emit_hdr(glsl_strbufs, "precision highp int;\\n");\n'
+             + "".join('      emit_hdr(glsl_strbufs, "%s\\n");\n' % x for x in funcs), "header")
+if "#include <math.h>" not in st:
+    st = "#include <math.h>\n" + st
+open(sp, "w", encoding="utf-8", newline="\n").write(st)
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = int_sub(rt, '   if (getenv("VIRGL_USE_INTEGER"))\n      return true;\n', "   return true;\n", "vertex data")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("whole numbers in shaders: %d conversions" % n_conv)
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:

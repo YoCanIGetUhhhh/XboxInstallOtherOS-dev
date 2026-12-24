@@ -1,0 +1,272 @@
+name: Quick engine for a test
+# Only for tests of the graphics code: the Turbo engine without the training run (about 15 minutes). Not for the app.
+on:
+  push:
+    branches: [quick]
+permissions:
+  contents: read
+
+jobs:
+  qemu:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      # name = engine label, ref = QEMU version, flavor = normal or pgo (profile-guided). "normal" uses the qemu_ref input.
+      matrix: {include: [{name: turbo, ref: v10.0.0, flavor: normal}]}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up the MSYS2 build tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-pixman
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-libslirp
+            mingw-w64-ucrt-x86_64-ccache
+            mingw-w64-ucrt-x86_64-gdb
+
+      - name: Restore the compiled QEMU files from earlier builds
+        if: ${{ matrix.flavor == 'normal' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-qemu-${{ matrix.name }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-qemu-${{ matrix.name }}-
+            ccache-qemu-
+
+      - name: Point the compile cache at that folder
+        run: |
+          E=$(cygpath -u "$GITHUB_ENV")
+          echo "CCACHE_DIR=$(cygpath -u "$GITHUB_WORKSPACE")/.ccache" >> "$E"
+          echo "CCACHE_MAXSIZE=1500M" >> "$E"
+          echo "CCACHE_BASEDIR=$(cygpath -u "$GITHUB_WORKSPACE")" >> "$E"
+          echo "CCACHE_NOHASHDIR=1" >> "$E"
+          # The PGO engine is compiled twice with profile flags; the cache would only get in the way there.
+          if [ "${{ matrix.flavor }}" = "pgo" ]; then echo "CCACHE_DISABLE=1" >> "$E"; fi
+
+      - name: Install the Python helper QEMU needs
+        run: python -m pip install --break-system-packages pycotap
+
+      - name: Build virglrenderer (translates the guest's graphics calls) as a static library
+        run: |
+          set -eo pipefail
+          pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-python-yaml mingw-w64-ucrt-x86_64-libepoxy
+          git clone --depth 1 https://gitlab.freedesktop.org/virgl/virglrenderer.git virgl-src
+          git -C virgl-src log -1 --format='virglrenderer commit %h %ad' --date=short
+          python native/patch_virgl_for_angle.py || { echo "VIRGL PATCH FAILED"; cat virgl-patch.txt 2>/dev/null; echo "::error title=virglrenderer patch failed::$(head -c 1500 virgl-patch.txt 2>/dev/null | tr '\n' ' ')"; exit 1; }
+          # Windows has no <sys/ioccom.h> (Linux/BSD DRM header). The ioctls are never used here, so a stand-in is enough to compile.
+          mkdir -p shim/sys
+          cat > shim/sys/ioccom.h <<'HDREOF'
+          #ifndef SHIM_IOCCOM_H
+          #define SHIM_IOCCOM_H
+          #define _IOC(dir,type,nr,size) (((dir)<<30)|((size)<<16)|((type)<<8)|(nr))
+          #define _IO(g,n) _IOC(0,(g),(n),0)
+          #define _IOR(g,n,t) _IOC(2,(g),(n),sizeof(t))
+          #define _IOW(g,n,t) _IOC(1,(g),(n),sizeof(t))
+          #define _IOWR(g,n,t) _IOC(3,(g),(n),sizeof(t))
+          #endif
+          HDREOF
+          cd virgl-src
+          CFLAGS="-I$PWD/../shim" meson setup build --prefix="$MSYSTEM_PREFIX" -Dtests=false -Dplatforms=egl --default-library=static
+          ninja -C build
+          ninja -C build install
+          pkg-config --modversion virglrenderer
+          pkg-config --static --libs virglrenderer
+
+      - name: Get the QEMU source
+        env:
+          QEMU_REF: ${{ matrix.name == 'normal' && (inputs.qemu_ref || 'v10.0.0') || matrix.ref }}
+        run: |
+          echo "Building QEMU $QEMU_REF"
+          git clone --depth 1 --branch "$QEMU_REF" https://github.com/qemu/qemu.git qemu-src
+
+      - name: Rename QEMU's main() so start-up code only runs once
+        run: |
+          set -e
+          sed -i 's/^int main(int argc, char \*\*argv)/int qemu_real_main(int argc, char **argv)/' qemu-src/system/main.c
+          grep -n "qemu_real_main" qemu-src/system/main.c
+          # Also let our screen/keyboard code start up right before QEMU's main loop begins.
+          sed -i 's/^#include "system\/system.h"/#include "system\/system.h"\nvoid uwp_after_init(void);/' qemu-src/system/main.c
+          sed -i 's/^    status = qemu_main_loop();/    uwp_after_init();\n    status = qemu_main_loop();/' qemu-src/system/main.c
+          grep -n "uwp_after_init" qemu-src/system/main.c
+          test "$(grep -c uwp_after_init qemu-src/system/main.c)" = "2"
+
+      - name: Skip QEMU's Direct3D device lookup (the OpenGL loader cannot resolve it before a context exists)
+        run: |
+          set -e
+          sed -i 's/^#ifdef EGL_D3D11_DEVICE_ANGLE/#if 0 \/* EGL_D3D11_DEVICE_ANGLE skipped for the Xbox app *\//' qemu-src/ui/egl-helpers.c
+          grep -n "EGL_D3D11_DEVICE_ANGLE skipped" qemu-src/ui/egl-helpers.c
+          test "$(grep -c 'EGL_D3D11_DEVICE_ANGLE skipped' qemu-src/ui/egl-helpers.c)" = "1"
+
+      - name: Match our display code to this QEMU version's function names
+        run: |
+          set -e
+          # QEMU 11.2 renamed graphic_hw_update to qemu_console_hw_update; the patch scripts handle their own copies.
+          if grep -q "qemu_console_hw_update(" qemu-src/include/ui/console.h; then
+            sed -i 's/graphic_hw_update(/qemu_console_hw_update(/' native/uwp_display.c
+            # ... and register_displaychangelistener(&dcl) became qemu_console_register_listener(con, &dcl, ops)
+            sed -i 's/register_displaychangelistener(&g_dcl);/qemu_console_register_listener(con, \&g_dcl, \&g_dcl_ops);/' native/uwp_display.c
+            echo "uwp_display.c now uses the QEMU 11.2 console function names"
+          else
+            echo "uwp_display.c keeps graphic_hw_update"
+          fi
+          grep -n "hw_update\|register_" native/uwp_display.c
+
+      - name: Make QEMU's OpenGL helper code work with ANGLE (OpenGL ES 3 on Direct3D 11)
+        run: |
+          set -e
+          python native/patch_qemu_gpu.py
+          python native/patch_egl_for_angle.py
+          python native/patch_vvfat_big.py
+          python native/patch_qemu_speed.py
+          python native/patch_qemu_audio.py
+
+      - name: Let QEMU's code generator use the memory calls an Xbox app is allowed to use
+        run: |
+          set -e
+          python - <<'PYEOF'
+          p = "qemu-src/tcg/region.c"
+          s = open(p).read()
+          old = "buf = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT,\n                             PAGE_EXECUTE_READWRITE);"
+          if old not in s:
+              raise SystemExit("could not find the VirtualAlloc call in tcg/region.c")
+          s = s.replace(old, "buf = uwp_jit_alloc(size);")
+          s = s.replace("static int alloc_code_gen_buffer(size_t size, int splitwx, Error **errp)\n{\n    void *buf;\n\n    if (splitwx > 0) {\n        error_setg(errp, \"jit split-wx not supported\");", "extern void *uwp_jit_alloc(size_t size);\nstatic int alloc_code_gen_buffer(size_t size, int splitwx, Error **errp)\n{\n    void *buf;\n\n    if (splitwx > 0) {\n        error_setg(errp, \"jit split-wx not supported\");", 1)
+          open(p, "w").write(s)
+          # Disk files: UWP apps may not ask Windows for the sector size, so GetDiskFreeSpace
+          # fails and leaves garbage. Start from 512 so a failed call still gives a valid value.
+          p2 = "qemu-src/block/file-win32.c"
+          t = open(p2).read()
+          old2 = "        GetDiskFreeSpace(s->drive_path, &sectorsPerCluster,"
+          if t.count(old2) != 1:
+              raise SystemExit("could not find GetDiskFreeSpace in block/file-win32.c")
+          t = t.replace(old2, "        dg.Geometry.BytesPerSector = 512;\n" + old2)
+          # If the call "succeeds" but hands back 0 or an odd number, use 512 as well.
+          old3 = "&freeClusters, &totalClusters);\n        bs->bl.request_alignment = dg.Geometry.BytesPerSector;\n"
+          if t.count(old3) != 1:
+              raise SystemExit("could not find the alignment assignment in block/file-win32.c")
+          t = t.replace(old3, old3 + "        if (bs->bl.request_alignment == 0 || (bs->bl.request_alignment & (bs->bl.request_alignment - 1))) {\n            bs->bl.request_alignment = 512;\n        }\n")
+          open(p2, "w").write(t)
+          PYEOF
+          grep -n "uwp_jit_alloc" qemu-src/tcg/region.c
+          grep -n "BytesPerSector = 512" qemu-src/block/file-win32.c
+
+      - name: Engine extras (shader cache, CPU pinning)
+        run: |
+          set -e
+          python native/patch_qemu_extras.py
+          python native/patch_qemu_timer.py
+          # The "turbo" engine: our own work on QEMU's code generator (see native/tcg/apply.py)
+          if [ "${{ matrix.name }}" = "turbo" ]; then python native/tcg/apply.py qemu-src; fi
+
+      - name: Configure QEMU
+        run: |
+          set -o pipefail
+          mkdir -p qemu-src/build
+          cd qemu-src/build
+          # QEMU 11 made the human monitor optional (CONFIG_HMP); the app's save-state bridge needs it. QEMU 10 has no such switch.
+          HMP_OPT=""
+          # (read the help into a file first: this step runs with pipefail, and grep -q ending early would make the pipe "fail")
+          ../configure --help > configure-help.txt 2>&1 || true
+          if grep -q -E "^ +hmp +" configure-help.txt; then HMP_OPT="--enable-hmp"; fi
+          echo "configure --help gave $(wc -l < configure-help.txt) lines; hmp line: $(grep -E '^ +hmp +' configure-help.txt || echo none)"
+          echo "HMP option: '$HMP_OPT'"
+          XC="-O3 -march=znver2 -mtune=znver2"; XL=""
+          # PGO engine, first pass: an instrumented build that records which code runs during the training run.
+          if [ "${{ matrix.flavor }}" = "pgo" ]; then XC="$XC -fprofile-generate -fprofile-update=atomic -Wno-coverage-mismatch -Wno-missing-profile"; XL="-fprofile-generate"; fi
+          echo "compiler flags: $XC   linker flags: $XL"
+          ../configure $HMP_OPT --cc="ccache gcc" --static --target-list=x86_64-softmmu --without-default-features --enable-tcg --enable-slirp --enable-opengl --enable-virglrenderer --enable-vvfat --enable-lto --disable-werror --extra-cflags="$XC" ${XL:+--extra-ldflags="$XL"} 2>&1 | tee configure.log
+
+      - name: Build QEMU
+        run: |
+          set -o pipefail
+          cd qemu-src/build
+          # The last step (linking the .exe) is expected to fail on a missing iconv library.
+          # Everything is compiled by then, and the next step does the final link itself.
+          make -k -j4 qemu-system-x86_64.exe 2>&1 | tee build.log || echo "NOTE: make reported a problem (expected if only the final link failed)"
+          ccache -s 2>&1 | tee ccache-stats.txt || true
+
+      - name: Keep the compiled QEMU files for the next build
+        if: ${{ always() && matrix.flavor == 'normal' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-qemu-${{ matrix.name }}-${{ github.run_id }}
+
+      - name: Find the UWP-allowed function list (WindowsApp.lib)
+        shell: pwsh
+        run: |
+          $lib = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Lib" -Recurse -Filter WindowsApp.lib | Where-Object { $_.FullName -match "\\um\\x64\\" } | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "Found: $lib"
+          "WINDOWSAPP_LIB=$lib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Turn QEMU into a DLL
+        run: FLAVOR="${{ matrix.flavor == 'pgo' && 'pgo-training' || 'normal' }}" EXTRA_LINK="${{ matrix.flavor == 'pgo' && '-fprofile-generate' || '' }}" bash native/link_dll.sh
+
+      - name: Check the DLL against the UWP-allowed list
+        id: audit
+        continue-on-error: true
+        run: |
+          python -m pip install --break-system-packages pefile
+          cp "$(cygpath -u "$WINDOWSAPP_LIB")" windowsapp.lib
+          nm -g windowsapp.lib > windowsapp_symbols.txt 2>/dev/null || true
+          for f in CreateFiberEx ConvertThreadToFiberEx WaitForMultipleObjectsEx SetLastError LoadPackagedLibrary MultiByteToWideChar; do
+            if grep -qw "$f" windowsapp_symbols.txt; then echo "allowed: $f"; else echo "MISSING from allowed list: $f"; fi
+          done
+          python native/uwp_audit.py qemu-src/build/qemu.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin" 2>&1 | tee uwp-audit.txt
+
+      - name: Collect the DLL (only if it passed the check)
+        if: always()
+        run: |
+          mkdir -p qemudll
+          cp uwp-audit.txt qemudll/ 2>/dev/null || true
+          if [ "${{ steps.audit.outcome }}" = "success" ]; then
+            cp qemu-src/build/qemu.dll qemudll/
+            mkdir -p qemudll/pc-bios
+            for f in bios-256k.bin bios.bin kvmvapic.bin linuxboot_dma.bin multiboot_dma.bin pvh.bin vgabios.bin vgabios-stdvga.bin vgabios-cirrus.bin vgabios-virtio.bin; do
+              cp qemu-src/pc-bios/$f qemudll/pc-bios/ || echo "missing firmware file: $f"
+            done
+            ls -l qemudll/pc-bios
+            for d in $(ldd qemu-src/build/qemu.dll | grep -i ucrt64 | awk '{print $3}'); do cp "$d" qemudll/; done
+            if [ -f router/qemu_router.dll ]; then mkdir -p qemudll/router; cp router/qemu_router.dll qemudll/router/; fi
+            echo "DLL passed the check and was collected."
+          else
+            echo "DLL did NOT pass the check (or was not built), so it is left out of the app."
+          fi
+          ls -l qemudll
+
+      - name: Show the last lines of any failure
+        if: failure()
+        run: |
+          S=$(cygpath -u "$GITHUB_STEP_SUMMARY")
+          {
+            echo '## QEMU DLL build problem (last lines)'
+            echo '```'
+            tail -n 40 qemu-src/build/configure.log 2>/dev/null
+            tail -n 60 qemu-src/build/build.log 2>/dev/null
+            echo '```'
+          } >> "$S"
+
+      - name: Save the DLL files
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name == 'normal' && 'qemudll' || format('qemudll-{0}', matrix.name) }}
+          path: qemudll/
+          retention-days: 14
+          if-no-files-found: warn

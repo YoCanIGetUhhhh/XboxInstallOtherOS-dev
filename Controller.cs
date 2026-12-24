@@ -247,6 +247,7 @@ namespace XboxVmHost
                 _padY = Math.Max(0, Math.Min(32767, _padY - sy * speed * dt));
                 _absX = (int)_padX; _absY = (int)_padY;
                 _absDirty = true;
+                SetDrawPointer(true);
             }
             else if (_padX >= 0 && (Math.Abs(_padX - _absX) > 1 || Math.Abs(_padY - _absY) > 1))
             {
