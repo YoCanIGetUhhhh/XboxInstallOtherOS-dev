@@ -4,7 +4,7 @@ name: Test the GPU mode of a finished build
 on:
   push:
     branches: [gpu-test]      # takes the values from native/gpu/test-run.txt
-    paths: [native/gpu/test-run.txt, native/gpu/ff-tests.txt, native/gpu/desk-tests.txt]
+    paths: [native/gpu/test-run.txt, native/gpu/ff-tests.txt, native/gpu/desk-tests.txt, native/gpu/kern/tests.txt]
   workflow_dispatch:
     inputs:
       build_run:
@@ -133,6 +133,59 @@ jobs:
       - name: Start test and CPU test
         run: |
           for e in $START; do cp app/qemu_$e.dll qemu-src/build/qemu.dll; bash native/pgo/smoke.sh $e; done
+  # Wake-ups, system calls and many programs at once: only the kernel and the virtual CPUs
+  kern:
+    needs: pick
+    if: contains(needs.pick.outputs.jobs, ',kern,')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build
+        run: cat native/gpu/test-run.txt | tr -d '\r' | grep "RUN=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_turbo.dll; cp quick/pc-bios/* test/app/pc-bios/; fi
+      - name: Kernel tests
+        run: |
+          cd test
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32
+          python -m pip install -q zstandard
+          U=http://archive.ubuntu.com/ubuntu; K=../native/gpu/kern
+          python ../native/gpu/get_kernel_gpu.py $U noble-updates
+          python $K/mk.py kern.cpio $K/init.sh $U noble,noble-updates main,universe busybox-static,libc-bin,linux-tools-6.8.0-163 $K/pp=pp 2>&1 | tail -1
+          powershell -Command "Get-CimInstance Win32_Processor | Format-List Name,NumberOfCores,NumberOfLogicalProcessors"
+          grep -v "^#" $K/tests.txt | tr -d '\r' | while IFS='|' read -r e s v a; do [ -n "$e" ] && bash $K/run.sh "$e" "$s" "$v" "$a" 2>&1 < /dev/null; done
   # Firefox in a window through the virtual graphics card, with pictures of the screen
   firefox:
     needs: pick
