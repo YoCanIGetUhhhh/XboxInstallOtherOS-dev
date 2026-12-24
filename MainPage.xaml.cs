@@ -111,6 +111,15 @@ namespace XboxVmHost
         // Smooth graphics (GPU screen modes): Linux goes on while the GPU works, and does not wait for a timer after each picture.
         private static string GpuSmoothOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpusmooth.off"); } }
         private static bool GpuSmoothOn { get { try { return !File.Exists(GpuSmoothOffFlagPath); } catch { return true; } } }
+        // OpenGL 3 for Linux (GPU screen modes): the virtual graphics card offers OpenGL 3.0 and OpenGL ES 3.0, so Firefox draws
+        // with the GPU of the Xbox by itself. Off: OpenGL 2.1, as in 1.2.102 and older (native/patch_virgl_for_angle.py).
+        private static string Gl3OffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gl3.off"); } }
+        private static bool Gl3On { get { try { return !File.Exists(Gl3OffFlagPath); } catch { return true; } } }
+        // Fast screen (the screen sizes without GPU): the virtio screen card, which tells the engine what has changed and has a
+        // mouse pointer of its own, and an own thread that shows the picture at once (native/uwp_display.c, uwp_soft_* in
+        // uwp_d3d.c). Off: the standard VGA card and the picture through the app's page, as in 1.2.102 and older.
+        private static string FastScreenOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "fastscreen.off"); } }
+        private static bool FastScreenOn { get { try { return !File.Exists(FastScreenOffFlagPath); } catch { return true; } } }
         // Fast memory access: the Turbo engine looks up where a page of Linux's memory is in one big table, and lets the CPU
         // find accesses over the end of a page. That needs exceptions, so the engine counts starts that ended within 30
         // seconds in the .mark file: after two in a row it does not use the table until this switch is pressed again.
@@ -134,6 +143,7 @@ namespace XboxVmHost
         private DateTime _vmStartedAt;
         private long _peakMemMb;
         private DateTime _lastPeakSample = DateTime.MinValue;
+        private long _notedMemMb;           // last value written to the log file, so a log after a crash shows how much memory was used
 
         [DllImport("qemu.dll", EntryPoint = "qemu_router_engine")]
         private static extern IntPtr qemu_router_engine();
@@ -151,7 +161,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -501,6 +511,9 @@ namespace XboxVmHost
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_key")]
         private static extern void qemu_dll_key(int keyNumber, int down);
 
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_draw_pointer")]
+        private static extern void qemu_dll_draw_pointer(int on);
+
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_abs")]
         private static extern void qemu_dll_abs(int x, int y, int wheel, int buttons);
 
@@ -592,7 +605,7 @@ namespace XboxVmHost
                         return (v > 640 && AppLimitMb() < 1500) ? 640 : v;   // big sizes only when the Xbox allows them
                 }
                 catch { }
-                return AppLimitMb() >= 4500 ? 3584 : 640;   // 3584 MB when the Xbox gives the app 5120 MB (measured peak with Firefox about 4.7 GB in total)
+                return AppLimitMb() >= 4500 ? 3072 : 640;   // 3072 MB when the Xbox gives the app 5120 MB: with 3584 MB, Firefox needed all of it (1.2.102)
             }
         }
 
@@ -825,7 +838,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1052,6 +1065,8 @@ namespace XboxVmHost
                 CodeStoreButton.Content = CodeStoreOn ? "Faster starts: ON (press to turn off)" : "Faster starts: off (press to turn on)";
                 ClearCodeStoreButton.Content = "Clear saved code (" + CodeStoreMb + " MB)";
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
+                FastScreenButton.Content = FastScreenOn ? "Fast screen: ON (press to turn off)" : "Fast screen: off (press to turn on)";
+                Gl3Button.Content = Gl3On ? "OpenGL 3 for Linux: ON (press to turn off)" : "OpenGL 3 for Linux: off (press to turn on)";
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
                 FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
@@ -1251,6 +1266,28 @@ namespace XboxVmHost
                 SettingsMsg.Text = "Saved code removed (" + mb + " MB). The next start is a slow one again and saves it anew.";
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not remove the saved code: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void FastScreenButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (FastScreenOn) { File.WriteAllText(FastScreenOffFlagPath, "off"); SettingsMsg.Text = "Fast screen turned off: the standard VGA card, as in 1.2.102 and older. Used the next time Linux starts."; }
+                else { File.Delete(FastScreenOffFlagPath); SettingsMsg.Text = "Fast screen on: smoother picture, and the pointer does not trail (screen sizes without GPU). Used the next time Linux starts."; }
+            }
+            catch { }
+            RefreshStatus();
+        }
+
+        private void Gl3Button_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time Linux starts."; }
+                else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time Linux starts."; }
+            }
+            catch { }
             RefreshStatus();
         }
 
@@ -1708,12 +1745,14 @@ namespace XboxVmHost
                 list.AddRange(new string[] { "-display", "egl-headless,gl=es", "-device", dev });
             }
             else list.AddRange(new string[] { "-display", "none" });
+            bool fastScreen = !VmScreen.StartsWith("GPU") && FastScreenOn;
             if (VmScreen.StartsWith("GPU")) { }
-            else if (VmScreen == "Auto") list.AddRange(new string[] { "-vga", "std" });
+            else if (VmScreen == "Auto" && !fastScreen) list.AddRange(new string[] { "-vga", "std" });
             else
             {
-                string[] wh = VmScreen.Split('x');
-                list.AddRange(new string[] { "-device", "VGA,edid=on,xres=" + wh[0] + ",yres=" + wh[1] });
+                // Auto: the shape of the TV (it is only what Linux is offered first; other sizes can be chosen in Linux)
+                string[] wh = (VmScreen == "Auto" ? "1280x720" : VmScreen).Split('x');
+                list.AddRange(new string[] { "-device", (fastScreen ? "virtio-vga" : "VGA") + ",edid=on,xres=" + wh[0] + ",yres=" + wh[1] });
             }
             list.AddRange(extra);
             if (CaptureOn)
@@ -1757,12 +1796,13 @@ namespace XboxVmHost
             try { File.WriteAllText(FlagPath, title + "\nCommand: " + cmd + "\nStarted: " + DateTime.Now.ToString("HH:mm:ss") + "\n"); } catch { }
             Log("Command: " + cmd);
             Log("Step 1: handing over to QEMU...");
-            // GPU direct: QEMU draws straight into VmPanel; the normal picture (VmImage) is only used until then.
+            // GPU direct and Fast screen: the engine shows the picture in VmPanel itself; the normal picture (VmImage) is only
+            // used until then.
             _directCount = 0;
             _framesAfterDirect = 0;
             try
             {
-                if (VmScreen.StartsWith("GPU direct"))
+                if (VmScreen.StartsWith("GPU direct") || fastScreen)
                 {
                     if (_panelPtr == IntPtr.Zero) _panelPtr = Marshal.GetIUnknownForObject(VmPanel);
                     qemu_dll_set_panel(_panelPtr);
@@ -1774,17 +1814,19 @@ namespace XboxVmHost
                     if (pw < 16 || ph < 16) { pw = Window.Current.Bounds.Width; ph = Window.Current.Bounds.Height; }
                     qemu_dll_set_panel_size((int)Math.Round(pw * sx), (int)Math.Round(ph * sy), sx, sy);
                     _panelAttached = false; _attachResult = 0;
-                    Log("GPU direct: panel " + (int)pw + "x" + (int)ph + " at scale " + sx.ToString("F2") + " = " + (int)Math.Round(pw * sx) + "x" + (int)Math.Round(ph * sy) + " pixels");
-                    Log("GPU direct: the picture goes straight to the screen once Linux's desktop starts.");
+                    Log((fastScreen ? "Fast screen" : "GPU direct") + ": panel " + (int)pw + "x" + (int)ph + " at scale " + sx.ToString("F2") + " = " + (int)Math.Round(pw * sx) + "x" + (int)Math.Round(ph * sy) + " pixels");
+                    if (!fastScreen) Log("GPU direct: the picture goes straight to the screen once Linux's desktop starts.");
                 }
                 else qemu_dll_set_panel(IntPtr.Zero);
             }
-            catch (Exception ex) { Log("GPU direct not available: " + ex.Message); }
+            catch (Exception ex) { Log("Direct picture not available: " + ex.Message); }
             try
             {
+                SetEnvVar("UWP_FAST_SCREEN", fastScreen ? "1" : null);
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
+                SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
                 SetEnvVar("UWP_FLAT_MARK", FastMemMarkPath);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
@@ -1808,7 +1850,7 @@ namespace XboxVmHost
                 Log("Engine: " + EngineText());
             }
             catch (Exception ex) { Log("Could not apply the switches: " + ex.Message); }
-            _vmStartedAt = DateTime.Now; _peakMemMb = 0;
+            _vmStartedAt = DateTime.Now; _peakMemMb = 0; _notedMemMb = 0;
             try { SetEnvVar("UWP_ANGLE_SUFFIX", VmScreen.Contains("new ANGLE") ? "_new" : null); } catch (Exception ex) { Log("Could not choose the ANGLE files: " + ex.Message); }
 
             if (_frameBuf == null) _frameBuf = new byte[2560 * 1600 * 4];   // must match MAX_W x MAX_H in native/uwp_display.c
@@ -1820,6 +1862,7 @@ namespace XboxVmHost
             _vmDone = false;
             _vmResult = -999;
             _tablet = MouseOn;
+            SetDrawPointer(!_tablet, true);
             PadResetState(); _padActive = PadOn;
             _havePos = false; _havePosX = false; _gotCore = false; _gotRawMouse = false;
             _debugOn = false; VmDebug.Visibility = _debugOn ? Visibility.Visible : Visibility.Collapsed;
@@ -2106,8 +2149,8 @@ namespace XboxVmHost
             Log("--- QEMU messages ---");
             try { Log(ReadSharedText(QemuOutPath)); } catch (Exception ex) { Log("(none: " + ex.Message + ")"); }
             Log("--- end ---");
-            if (_panelPtr != IntPtr.Zero) Log("GPU direct: screen buffer attached to the panel: " + (_panelAttached ? "yes" : "no (code " + _attachResult + ")"));
-            if (_panelPtr != IntPtr.Zero) Log("GPU direct: " + _directCount + " pictures went straight to the screen; " + _framesAfterDirect + " normal pictures arrived after that (ignored).");
+            if (_panelPtr != IntPtr.Zero) Log("Direct picture: screen buffer attached to the panel: " + (_panelAttached ? "yes" : "no (code " + _attachResult + ")"));
+            if (_panelPtr != IntPtr.Zero) Log("Direct picture: " + _directCount + " pictures went straight to the screen; " + _framesAfterDirect + " normal pictures arrived after that (ignored).");
             Log("Input seen by the app: " + _dbgKeysSent + " key presses, " + _dbgMouse + " raw mouse moves, " + _dbgPtr + " window pointer moves, " + _dbgXaml + " page pointer moves (last type " + _dbgType + ").");
             Log("Restarting the app so Linux can be started again...");
             RestartAppSoon();
@@ -2127,6 +2170,16 @@ namespace XboxVmHost
             {
                 Log("The app could not restart itself (" + ex.GetType().Name + "). Close it and open it again to start Linux once more.");
             }
+        }
+
+        // Linux's own mouse pointer is only drawn when it is needed: the arrow of the Xbox is at the same place and faster.
+        // Needed: when the controller moves the pointer, and when the mouse is not used as a pointer of the Xbox.
+        private bool _drawPointer;
+        private void SetDrawPointer(bool on, bool always = false)
+        {
+            if (on == _drawPointer && !always) return;
+            _drawPointer = on;
+            try { qemu_dll_draw_pointer(on ? 1 : 0); } catch { }
         }
 
         private void HideCursor()
@@ -2161,7 +2214,17 @@ namespace XboxVmHost
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
                 _lastPeakSample = DateTime.UtcNow;
-                try { long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576); if (m > _peakMemMb) _peakMemMb = m; } catch { }
+                try
+                {
+                    long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576);
+                    if (m > _peakMemMb) _peakMemMb = m;
+                    if (!CaptureOn && _peakMemMb >= _notedMemMb + 100)
+                    {
+                        _notedMemMb = _peakMemMb;
+                        File.AppendAllText(LogPath, "Memory " + DateTime.Now.ToString("HH:mm:ss") + ": " + m + " MB of " + AppLimitMb() + " MB\n");
+                    }
+                }
+                catch { }
             }
             if (CaptureOn && (DateTime.UtcNow - _lastMemSample).TotalSeconds >= 5)
             {
@@ -2466,6 +2529,7 @@ namespace XboxVmHost
             double dw = _lastW * scale, dh = _lastH * scale;
             double fx = (p.X - (W - dw) / 2) / dw, fy = (p.Y - (H - dh) / 2) / dh;
             fx = Math.Max(0, Math.Min(1, fx)); fy = Math.Max(0, Math.Min(1, fy));
+            SetDrawPointer(false);
             _absX = (int)(fx * 32767); _absY = (int)(fy * 32767);
             if (wheel != 0) _absWheel = wheel;
             _absDirty = true;

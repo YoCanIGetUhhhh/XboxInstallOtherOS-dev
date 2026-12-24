@@ -204,3 +204,9 @@ patch("qemu-src/util/main-loop.c",
       "    ret = os_host_main_loop_wait(timeout_ns);\n    mlpoll.state",
       "    uwp_gt_loop(0);\n    ret = os_host_main_loop_wait(timeout_ns);\n    uwp_gt_loop(1);\n    mlpoll.state",
       "GPU timing: main loop busy time")
+
+# 5. The virtual monitor asks for 60 pictures per second instead of 75: a TV shows no more, and Linux draws fewer in vain.
+patch("qemu-src/hw/display/edid-generate.c",
+      "info->refresh_rate ? info->refresh_rate : 75000;",
+      "info->refresh_rate ? info->refresh_rate : 60000;",
+      "60 Hz monitor")
