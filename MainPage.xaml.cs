@@ -537,7 +537,8 @@ namespace XboxVmHost
         private int _lastW, _lastH;
         private int _frameSeq;
         private WriteableBitmap _bitmap;
-        private bool _stopAsked;
+        private volatile bool _stopAsked;
+        private bool _safeStop;             // Linux was asked to switch itself off
         private DateTime _stopAskedAt;
         private bool _gotFrame;
         private CoreCursor _savedCursor;
@@ -1892,6 +1893,7 @@ namespace XboxVmHost
             _bitmap = null;
             _gotFrame = false;
             _stopAsked = false;
+            _safeStop = false;
             _mouseButtons = 0;
             _vmDone = false;
             _vmResult = -999;
@@ -2148,6 +2150,46 @@ namespace XboxVmHost
             else _resuming = false;
         }
 
+        // ---- Keys that Linux's kernel listens to even if the desktop hangs ("magic SysRq") ----
+
+        // The person still holds Ctrl, Alt and Shift: Linux should not see them.
+        private static void ReleaseModifiers()
+        {
+            foreach (int n in new[] { 0x1D, 0x38, 0x2A, 0x9D, 0xB8, 0x36 }) qemu_dll_key(n, 0);
+        }
+
+        // Ctrl + Alt + Shift + Q: Linux writes its files to the disk (S), makes the disk read-only (U) and switches itself
+        // off (O). If that does not work, or if the keys are pressed again, the virtual PC stops at once.
+        private async void SafeStop()
+        {
+            if (_stopAsked) return;
+            if (_safeStop || !_gotFrame || _saving || _resuming) { StopVm(); return; }
+            _safeStop = true;
+            VmStatus.Text = "Linux saves its files and switches off... (press the keys again to stop at once)";
+            Log("Stop: Linux was asked to save its files and to switch off.");
+            ReleaseModifiers();
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (string k in new[] { "s", "u", "o" })
+                {
+                    if (_vmDone || _stopAsked) return;
+                    try { if (Hmp("sendkey alt-sysrq-" + k, 3000) == null) return; } catch { return; }
+                    System.Threading.Thread.Sleep(k == "s" ? 1000 : k == "u" ? 1200 : 0);
+                }
+                for (int i = 0; i < 70 && !_vmDone && !_stopAsked; i++) System.Threading.Thread.Sleep(100);
+            });
+            if (!_vmDone) StopVm();
+        }
+
+        // Ctrl + Alt + Shift + K: Linux ends everything on the current screen, also a program that hangs. The login screen comes back.
+        private async void RestartDesktop()
+        {
+            if (_stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
+            ReleaseModifiers();
+            ShowVmNote("The desktop starts again...");
+            await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
+        }
+
         private void StopVm()
         {
             if (_stopAsked) return;
@@ -2355,12 +2397,20 @@ namespace XboxVmHost
             // so these are kept away from the on-screen controls behind the virtual screen.
             if (vk >= 195 && vk <= 218) { if (_padActive) e.Handled = true; return; }
             CoreWindow w = Window.Current.CoreWindow;
-            // Emergency stop from a real keyboard: Ctrl + Alt + Shift + Q
+            // Stop from a real keyboard: Ctrl + Alt + Shift + Q
             if (down && e.VirtualKey == VirtualKey.Q && KeyDownNow(w, VirtualKey.Control) &&
                 KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
             {
                 e.Handled = true;
-                StopVm();
+                if (!e.KeyStatus.WasKeyDown) SafeStop();
+                return;
+            }
+            // Start a frozen desktop again: Ctrl + Alt + Shift + K
+            if (down && e.VirtualKey == VirtualKey.K && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) RestartDesktop();
                 return;
             }
             // Show or hide the mouse counters: Ctrl + Alt + Shift + D

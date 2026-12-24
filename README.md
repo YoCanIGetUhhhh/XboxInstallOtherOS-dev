@@ -46,7 +46,8 @@ The defaults are the recommended settings. Change one setting at a time.
 Hold **Ctrl + Alt + Shift**, then press:
 - **V** save the state of the virtual PC and return to the menu
 - **S** take a screenshot (saved in LocalState\screenshots)
-- **Q** stop the virtual PC
+- **Q** stop safely: Linux saves its files and switches itself off. Press it again to stop at once.
+- **K** start a frozen desktop again: Linux closes all programs and shows the login screen
 - **D** show or hide the input counters
 
 ## Save state

@@ -148,6 +148,16 @@ if n != 2:
 s, n = re.subn(r'(uwp_main_busy = 1;\n+    replay_mutex_lock\(\);\n+    bql_lock\(\);\n)', r'\1    uwp_main_in = "loop";\n', s)
 if n != 2:
     sys.exit("times.py: the lock of the main loop: found %d" % n)
+# Windows: the parts of the main loop, see native/patch_qemu_mainloop.py
+i = s.rindex("static int os_host_main_loop_wait(int64_t timeout)\n")
+for a, b in (("    g_main_context_prepare(context, &max_priority);\n", "    uwp_main_in = \"prepare\";\n%s"),
+             ("        select_ret = select(nfds + 1, &rfds, &wfds, &xfds, &tv0);\n", "        uwp_main_in = \"sockets\";\n%s"),
+             ("    if (g_main_context_check(context, max_priority, poll_fds, n_poll_fds)) {\n", "    uwp_main_in = \"events\";\n%s"),
+             ("        g_main_context_dispatch(context);\n    }\n", "%s    uwp_main_in = \"loop\";\n")):
+    if s.count(a, i) != 1:
+        sys.exit("times.py: the main loop of Windows: found %d matches for:\n%s" % (s.count(a, i), a))
+    j = s.index(a, i)
+    s = s[:j] + b % a + s[j + len(a):]
 a = "static int os_host_main_loop_wait(int64_t timeout)\n"
 i = s.index('#include "qemu/main-loop.h"\n') + len('#include "qemu/main-loop.h"\n')
 s = s[:i] + ("\n/* What the main thread does: see cpu_times_thread() */\nvolatile int uwp_main_busy;\n"
@@ -159,10 +169,13 @@ sub("util/async.c", [("""    bh->cb(bh->opaque);
 
     if (reentrancy_guard) {
 """, """    if (bql_locked()) {
+        const char *was = uwp_main_in;
+
         uwp_main_fn = NULL;
         uwp_main_in = bh->name;
         bh->cb(bh->opaque);
-        uwp_main_in = "loop";
+        uwp_main_fn = NULL;
+        uwp_main_in = was;
     } else {
         bh->cb(bh->opaque);
     }
@@ -181,11 +194,13 @@ if '#include "qemu/main-loop.h"\n' not in s:
 sub("util/qemu-timer.c", [("""        cb(opaque);
         qemu_mutex_lock(&timer_list->active_timers_lock);
 """, """        if (bql_locked()) {
+            const char *was = uwp_main_in;
+
             uwp_main_fn = cb;
             uwp_main_in = "timer";
             cb(opaque);
-            uwp_main_in = "loop";
             uwp_main_fn = NULL;
+            uwp_main_in = was;
         } else {
             cb(opaque);
         }
@@ -195,6 +210,39 @@ sub("util/qemu-timer.c", [("""        cb(opaque);
 extern const void *volatile uwp_main_fn;
 
 bool timerlist_run_timers(QEMUTimerList *timer_list)
+""")])
+
+# The network of the guest
+sub("net/slirp.c", [("""    MainLoopPoll *poll = data;
+    SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
+
+    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+""", """    MainLoopPoll *poll = data;
+    SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
+    const char *was = uwp_main_in;
+
+    uwp_main_in = "network";
+    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+        uwp_main_in = "network list";
+"""), ("""                           net_slirp_get_revents, poll->pollfds);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+""", """                           net_slirp_get_revents, poll->pollfds);
+        break;
+    default:
+        g_assert_not_reached();
+    }
+    uwp_main_in = was;
+"""), ("""static void net_slirp_poll_notify(Notifier *notifier, void *data)
+{
+""", """extern const char *volatile uwp_main_in;
+
+static void net_slirp_poll_notify(Notifier *notifier, void *data)
+{
 """)])
 
 # Pictures: Linux says that a part of the screen has changed.
@@ -289,7 +337,7 @@ static void cpu_where_add(CPUWhere *w, const char *name, const void *fn, unsigne
 {
     int i = 0;
 
-    while (i < CPU_WHERES - 1 && w[i].name && (w[i].name != name || w[i].fn != fn || w[i].line != line)) {
+    while (i < CPU_WHERES - 1 && w[i].name && (strcmp(w[i].name, name) || w[i].fn != fn || w[i].line != line)) {
         i++;
     }
     w[i].name = name;
