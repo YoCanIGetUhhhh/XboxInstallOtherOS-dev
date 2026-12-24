@@ -309,6 +309,44 @@ static void save_bmp(const char *name, const BYTE *px, int w, int h)
     if ((o = fopen(path, "wb"))) { fwrite(&f, sizeof f, 1, o); fwrite(&i, sizeof i, 1, o); fwrite(px, w * 4, h, o); fclose(o); }
 }
 
+/* UWP_HEAP=1: what the heaps of this process hold, every 50 s: how much, and the sizes that take the most */
+static DWORD WINAPI heap_thread(void *u)
+{
+    static struct { size_t size, sum; unsigned n; } c[600];
+    DWORD start = GetTickCount();
+    (void)u;
+    for (;;) {
+        HANDLE h[64]; DWORD nh;
+        Sleep(50000);
+        nh = GetProcessHeaps(64, h);
+        for (DWORD i = 0; i < nh && i < 64; i++) {
+            PROCESS_HEAP_ENTRY e; size_t busy = 0, unused = 0, committed = 0; unsigned n = 0; int nb = 0;
+            memset(&e, 0, sizeof e); memset(c, 0, sizeof c);
+            if (!HeapLock(h[i])) continue;
+            while (HeapWalk(h[i], &e)) {
+                if (e.wFlags & PROCESS_HEAP_REGION) committed += e.Region.dwCommittedSize;
+                else if (e.wFlags & PROCESS_HEAP_ENTRY_BUSY) {
+                    size_t z = e.cbData ? e.cbData : 1, step = 16; int k = 0;
+                    while (step * 16 < z) step *= 2;
+                    z = (z + step - 1) / step * step; busy += e.cbData; n++;
+                    while (k < nb && c[k].size != z) k++;
+                    if (k < 600) { if (k == nb) nb++; c[k].size = z; c[k].sum += e.cbData; c[k].n++; }
+                } else if (!(e.wFlags & PROCESS_HEAP_UNCOMMITTED_RANGE)) unused += e.cbData;
+            }
+            HeapUnlock(h[i]);
+            if (busy + unused < 1 << 20) continue;
+            printf("heap: %.0f s, heap %lu%s: committed %.1f MB, in use %.1f MB in %u blocks, unused %.1f MB; most:", (GetTickCount() - start) / 1000.0, i, h[i] == GetProcessHeap() ? " (main)" : "", committed / 1048576.0, busy / 1048576.0, n, unused / 1048576.0);
+            for (int t = 0; t < 22; t++) {
+                int best = 0;
+                for (int k = 1; k < nb; k++) if (c[k].sum > c[best].sum) best = k;
+                if (!nb || !c[best].sum) break;
+                printf(" %u x %.2f KB = %.1f,", c[best].n, c[best].size / 1024.0, c[best].sum / 1048576.0); c[best].sum = 0;
+            }
+            printf("\n"); fflush(stdout);
+        }
+    }
+}
+
 static DWORD WINAPI app_thread(void *u)
 {
     int (*get)(BYTE *, int, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_get_frame");
@@ -425,6 +463,7 @@ int main(int argc, char **argv)
     app_start(h);
     fflush(stdout);
     t0 = GetTickCount();
+    if (getenv("UWP_HEAP")) CreateThread(NULL, 0, heap_thread, NULL, 0, NULL);
     rc = f(argv[2], argc - 3, argv + 3);
     prof_total();
     printf("qemu_dll_main returned %d after %.1f s\n", rc, (GetTickCount() - t0) / 1000.0);

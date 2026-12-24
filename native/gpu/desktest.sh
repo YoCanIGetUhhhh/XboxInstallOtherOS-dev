@@ -27,7 +27,7 @@ for f in sorted(glob.glob("shots/*.bmp")):
     for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
     print("XFF 0 SHOTEND " + n)
 PY
-echo "--- runner:"; grep -a "panel\|window\|crash\|rror" runner.txt | head
+echo "--- runner:"; grep -a "panel\|window\|crash\|rror" runner.txt | head; grep -a "^heap" runner.txt
 echo "--- engine:"; grep -av "Supports readback\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 90 | cut -c1-600; grep -a gputime out.txt | tail -n 40
 echo "--- graphics calls:"; cut -c1-700 prof.txt | head -n 500
 for f in shots/shader-*.txt; do [ -e "$f" ] && { echo "SHADERFILE $f"; gzip -9c "$f" | base64 -w 1000 | sed 's/^/SHADER64 /'; }; done
