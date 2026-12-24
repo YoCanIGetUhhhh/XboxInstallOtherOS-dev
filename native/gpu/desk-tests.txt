@@ -1,5 +1,6 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p60.webm
-turbo|_new|1|UWP_PANEL=1 UWP_GPU_VIDEO=0|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p60.webm
-turbo|_new|1|UWP_PANEL=1|dur=200 every=30 prefs=test url=https://www.youtube.com/watch?v=aqz-KE-bpKQ
-turbo|_new|1|UWP_PANEL=1 UWP_GPU_VIDEO=0|dur=200 every=30 prefs=test url=https://www.youtube.com/watch?v=aqz-KE-bpKQ
+turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p30.webm
+turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#h264_1080p30.mp4
+turbo|_new|1|UWP_PANEL=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#av1_1080p30.mp4
+turbo|_new|1|PLAIN=2 UWP_PANEL=1 UWP_FAST_SCREEN=1 UWP_WINDOW=1|dur=90 every=30 prefs=test url=file:///opt/xff/page.html
+turbo|_new|1|UWP_PANEL=1|dur=90 every=30 url=file:///opt/xff/page.html
