@@ -1,8 +1,8 @@
 # name | steps (files in native/tcg or native/lab) | settings for the run (environment, or cpu=... smp=... THP=never store=1)
-rounds=6 ffruns=4 smp=2
+rounds=7 ffruns=4 smp=2
 hw=
-prof=s93 s94
+prof=
 s93 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop | store=1 THP=never
-s94 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop onward | store=1 THP=never
-s93new | =s93 | THP=never
-s94new | =s94 | THP=never
+s95 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp | store=1 THP=never
+s96 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp onward onbias | store=1 THP=never UWP_BIAS=../native/lab/bias95.bin
+s97 | =s96 | store=1 THP=never UWP_BIAS=../native/lab/bias100.bin
