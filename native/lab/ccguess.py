@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ccguess.py <qemu-src> (after probe.py): a block that begins with the flags of the block before it.
+"""ccguess.py <qemu-src> (after store2.py): a block that begins with the flags of the block before it.
 
     cmp eax, edx
     ja  ...
@@ -173,22 +173,22 @@ void tb_cc_guess_missed(uintptr_t ra)
     times = tb_cc_guessed(tb_page_addr0(tb));
     if (qatomic_read(times) < TB_CC_GUESS_AGAIN) {
         qatomic_set(times, qatomic_read(times) + 1);
-        tb_supersede(tb, TB_SUPERSEDED);
+        tb_supersede(tb);
     }
 }
 
 static TranslationBlock *tb_from_store(CPUState *cpu, vaddr pc, uint64_t cs_base,
 """),
-("""        /* One with more checks was made because it needs them, but for groups. */
-        if (!best || (tb->range_checks ^ TB_CHECK_GROUP) > (best->range_checks ^ TB_CHECK_GROUP)) {
+("""        /* One with more checks was made because it needs them. */
+        if (!best || tb->range_checks > best->range_checks) {
             best = tb;
         }
 """, """        /*
-         * One with more checks was made because it needs them, but for groups.
+         * One with more checks was made because it needs them.
          * The first time, a block for other flags is better than none: a loop
          * begins with those of the code in front of it.
          */
-        score = (tb->range_checks ^ TB_CHECK_GROUP) + 1;
+        score = tb->range_checks + 1;
         if (tb->cc_guess == TB_NO_CC_GUESS || tb->cc_guess == cpu_env(cpu)->cc_op) {
             score += 16;
         } else if (qatomic_read(tb_cc_guessed(phys_pc))) {
