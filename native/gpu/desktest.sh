@@ -7,7 +7,7 @@ cp -f gpu_runner.exe app/; rm -rf out.txt serial.txt runner.txt prof.txt shots; 
 W=$(cygpath -m "$PWD"); for x in $V; do case $x in LOGL=*) LOGL=${x#LOGL=};; esac; done
 VGA="-display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720"; case " $V " in *" PLAIN=1 "*) VGA="-display none -vga std";; *" PLAIN=2 "*) VGA="-display none -device virtio-vga,edid=on,xres=1280,yres=720";; esac
 echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
-env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial "file:$W/serial.txt" \
   $VGA -kernel vmlinuz -initrd initrd.img \
   -drive "file=$W/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= -device virtio-tablet-pci \
