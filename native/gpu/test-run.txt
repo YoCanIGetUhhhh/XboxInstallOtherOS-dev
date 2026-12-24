@@ -1,6 +1,6 @@
 RUN=51574670487
 IMAGE_RUN=51524019591
 ENGINE_RUN=51647141066
-JOBS=start,kern
+JOBS=desktop
 TESTS=turbo:_new:1 pgo:_new:1
 START=turbo
