@@ -21,7 +21,7 @@ static LARGE_INTEGER qpf, qpc0;
 static FILE *prof;
 static CRITICAL_SECTION prof_lock;
 static double slow_ms = 60;
-typedef struct { void *ret; Fn *f; LONG64 t; int is_d3d; char tgt[12]; size_t size; UINT flags; } Frame;
+typedef struct { void *ret; Fn *f; LONG64 t; int is_d3d; char tgt[12]; size_t size; UINT flags; const void *src; void **code; } Frame;
 static __thread Frame frames[32];
 static __thread int depth;
 
@@ -72,7 +72,30 @@ static void new_context(void)
     if (p_dbgctl) p_dbgctl(0x1100, 0x1100, 0x1100, 0, NULL, 1);
 }
 
-void *prof_enter(Fn *f, void **ret, void **stackargs, ULONGLONG a2)
+/* UWP_SHADERS=<seconds>: keep what the graphics library compiles after so many seconds, and the result */
+typedef HRESULT (WINAPI *disas_fn)(const void *, size_t, UINT, const char *, void **);
+static disas_fn p_disas;
+static int shader_from = -1, nshaders;
+static void save_shader(const Frame *r)
+{
+    char path[MAX_PATH];
+    FILE *o;
+    void ***blob = r->code ? *r->code : NULL, ***text = NULL;
+    if (shader_from < 0 || now_s() < shader_from || nshaders >= 60 || !getenv("UWP_SHOTS")) return;
+    snprintf(path, sizeof path, "%s/shader-%02d.txt", getenv("UWP_SHOTS"), nshaders++);
+    if (!(o = fopen(path, "wb"))) return;
+    fprintf(o, "// %s, %.2f s\n", r->tgt, now_s()); fwrite(r->src, 1, r->size, o);
+    if (blob && p_disas) {     /* ID3DBlob: 3 = GetBufferPointer, 4 = GetBufferSize */
+        const void *c = ((void *(WINAPI *)(void *))(*blob)[3])(blob);
+        size_t n = ((size_t (WINAPI *)(void *))(*blob)[4])(blob);
+        if (SUCCEEDED(p_disas(c, n, 0, NULL, (void **)&text)) && text) {
+            fprintf(o, "\n// ---- result\n"); fputs(((char *(WINAPI *)(void *))(*text)[3])(text), o);
+        }
+    }
+    fclose(o);
+}
+
+void *prof_enter(Fn *f, void **ret, void **stackargs, ULONGLONG a2, const void *a1)
 {
     Frame *r = &frames[depth++];
     LARGE_INTEGER t;
@@ -82,6 +105,7 @@ void *prof_enter(Fn *f, void **ret, void **stackargs, ULONGLONG a2)
         r->size = (size_t)a2;
         snprintf(r->tgt, sizeof r->tgt, "%s", (char *)stackargs[6]);
         r->flags = (UINT)(ULONGLONG)stackargs[7];
+        r->src = a1; r->code = (void **)stackargs[9];
     }
     QueryPerformanceCounter(&t); r->t = t.QuadPart;
     return f->real;
@@ -98,6 +122,7 @@ void *prof_leave(void)
     InterlockedIncrement64(&f->calls); InterlockedExchangeAdd64(&f->ticks, d); if (d > f->max) f->max = d;
     ms = d * 1000.0 / qpf.QuadPart;
     if (want_msgs && !strcmp(f->name, "eglMakeCurrent")) new_context();
+    if (r->is_d3d) save_shader(r);
     if (want_err && f->name[0] == 'g' && f->name[1] == 'l' && strcmp(f->name, "glGetError")) check_error(f->name);
     if (prof && (ms > slow_ms || (r->is_d3d && ms > 20))) {
         EnterCriticalSection(&prof_lock);
@@ -111,12 +136,12 @@ void *prof_leave(void)
 extern char prof_enter_stub[], prof_exit_stub[];
 __asm__(
     ".text\n.globl prof_enter_stub\nprof_enter_stub:\n"     /* r10 = Fn, [rsp] = return address */
-    " pushq %rcx\n pushq %rdx\n pushq %r8\n pushq %r9\n pushq %r10\n subq $96, %rsp\n"
-    " movups %xmm0, 32(%rsp)\n movups %xmm1, 48(%rsp)\n movups %xmm2, 64(%rsp)\n movups %xmm3, 80(%rsp)\n"
-    " movq %rdx, %r9\n movq %r10, %rcx\n leaq 136(%rsp), %rdx\n leaq 144(%rsp), %r8\n call prof_enter\n"
-    " leaq prof_exit_stub(%rip), %r11\n movq %r11, 136(%rsp)\n movq %rax, %r11\n"
-    " movups 32(%rsp), %xmm0\n movups 48(%rsp), %xmm1\n movups 64(%rsp), %xmm2\n movups 80(%rsp), %xmm3\n"
-    " addq $96, %rsp\n popq %r10\n popq %r9\n popq %r8\n popq %rdx\n popq %rcx\n jmp *%r11\n"
+    " pushq %rcx\n pushq %rdx\n pushq %r8\n pushq %r9\n pushq %r10\n subq $112, %rsp\n"
+    " movups %xmm0, 48(%rsp)\n movups %xmm1, 64(%rsp)\n movups %xmm2, 80(%rsp)\n movups %xmm3, 96(%rsp)\n"
+    " movq %rcx, 32(%rsp)\n movq %rdx, %r9\n movq %r10, %rcx\n leaq 152(%rsp), %rdx\n leaq 160(%rsp), %r8\n call prof_enter\n"
+    " leaq prof_exit_stub(%rip), %r11\n movq %r11, 152(%rsp)\n movq %rax, %r11\n"
+    " movups 48(%rsp), %xmm0\n movups 64(%rsp), %xmm1\n movups 80(%rsp), %xmm2\n movups 96(%rsp), %xmm3\n"
+    " addq $112, %rsp\n popq %r10\n popq %r9\n popq %r8\n popq %rdx\n popq %rcx\n jmp *%r11\n"
     ".globl prof_exit_stub\nprof_exit_stub:\n"
     " subq $8, %rsp\n pushq %rax\n subq $48, %rsp\n movups %xmm0, 32(%rsp)\n call prof_leave\n movq %rax, 56(%rsp)\n"
     " movups 32(%rsp), %xmm0\n addq $48, %rsp\n popq %rax\n ret\n");
@@ -160,6 +185,7 @@ static FARPROC WINAPI my_gpa(HMODULE m, LPCSTR n)
         note("glDebugMessageControlKHR", (void *)GetProcAddress(m, "glDebugMessageControlKHR"));
         note("glEnable", (void *)GetProcAddress(m, "glEnable"));
     }
+    if (!strcmp(n, "D3DCompile")) p_disas = (disas_fn)(void *)GetProcAddress(m, "D3DDisassemble");
     if (!strcmp(n, "eglGetProcAddress")) { real_egpa = (void *)r; return (FARPROC)my_egpa; }
     if ((n[0] == 'g' && n[1] == 'l') || !strncmp(n, "egl", 3) || !strcmp(n, "D3DCompile")) return (FARPROC)wrap((void *)r, n);
     return r;
@@ -204,6 +230,7 @@ static void prof_start(void)
 {
     const char *f = getenv("UWP_GLPROF");
     want_msgs = getenv("UWP_GLMSG") != NULL;
+    if (getenv("UWP_SHADERS")) shader_from = atoi(getenv("UWP_SHADERS"));
     want_err = getenv("UWP_GLERR") != NULL;
     if (!f || !*f) return;
     QueryPerformanceFrequency(&qpf); QueryPerformanceCounter(&qpc0); InitializeCriticalSection(&prof_lock);
