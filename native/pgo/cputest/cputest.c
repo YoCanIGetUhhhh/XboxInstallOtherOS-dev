@@ -320,6 +320,7 @@ static int rep_main(void){
   uint8_t*x=mmap(0,1<<20,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0),*y=mmap(0,1<<20,3,MAP_PRIVATE|MAP_ANONYMOUS,-1,0); memset(x,1,1<<20); memset(y,2,1<<20);
   int szs[]={8,16,32,64,256,1024,4096,65536};
   for(int k=0;k<8;k++){ int z=szs[k]; int R=2000000/(z+200)+10; double t0=now(); for(int r=0;r<R;r++){ uint8_t*D=x; const uint8_t*S=y; size_t C=z; MOVS("b"); } double t1=now(); for(int r=0;r<R;r++){ uint8_t*D=x; size_t C=z,v=0; STOS("b"); } double t2=now(); printf("speed %6d bytes: movsb %8.1f ns  stosb %8.1f ns\n",z,(t1-t0)/R*1e9,(t2-t1)/R*1e9); }
+  { double t0=now(); for(int i=0;i<100;i++){ struct timespec t={0,1000000}; nanosleep(&t,0); } printf("speed  a sleep of 1 ms takes %.2f ms\n",(now()-t0)*10); }
   printf(bad?"REP TEST FAILED\n":"REP TEST PASS (faults %d)\n",r_nf); return bad?1:0;
 }
 

@@ -194,6 +194,7 @@ jobs:
         run: |
           set -e
           python native/patch_qemu_extras.py
+          python native/patch_qemu_timer.py
           # The "turbo" engine: our own work on QEMU's code generator (see native/tcg/apply.py)
           if [ "${{ matrix.name }}" = "turbo" ]; then python native/tcg/apply.py qemu-src; fi
 
