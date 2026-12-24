@@ -6,13 +6,16 @@ CPU=max,-la57,-pku; [ "$E" = turbo ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 cp -f gpu_runner.exe app/; rm -rf out.txt serial.txt runner.txt prof.txt shots; mkdir shots; LOGL=
 W=$(cygpath -m "$PWD"); for x in $V; do case $x in LOGL=*) LOGL=${x#LOGL=};; esac; done
 VGA="-display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720"; case " $V " in *" PLAIN=1 "*) VGA="-display none -vga std";; *" PLAIN=2 "*) VGA="-display none -device virtio-vga,edid=on,xres=1280,yres=720";; esac
+# the guest finds the videos at http://10.0.2.2:8000/
+python -m http.server 8000 --bind 127.0.0.1 -d "$(dirname "$0")/video" > /dev/null 2>&1 & WEB=$!
 echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial "file:$W/serial.txt" \
   $VGA -kernel vmlinuz -initrd initrd.img \
   -drive "file=$W/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= -device virtio-tablet-pci \
   -append "root=/dev/vda rw console=ttyS0 console=tty0 ${LOGL:-loglevel=4} systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service panic=-1 $A" -no-reboot > runner.txt 2>&1
-echo "exit $?"
+echo "exit $?"; kill $WEB
+echo "--- video decoders:"; grep -a "video" out.txt | head -20
 grep -a "^XFF" serial.txt | tr -d '\r'
 grep -aq "XFF.* END" serial.txt || { echo "--- runner:"; tail -n 15 runner.txt; echo "--- guest:"; tail -c 6000 serial.txt; }
 python - <<'PY'

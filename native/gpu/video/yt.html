@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>yt</title><style>body{margin:0;background:#181818;color:#fff;font:15px sans-serif}video{width:1100px;height:619px;display:block;background:#000}</style>
+<video id=v muted playsinline></video><div id=t></div>
+<script>
+// like YouTube: the video comes in pieces through MediaSource.  #file  or  #file,plain
+const v=document.getElementById('v'),t=document.getElementById('t'),[f,how]=(location.hash||'#h264_1080p30.mp4').slice(1).split(',');
+const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':'video/webm; codecs="vp9"';
+let err='',seeks=0;const q=()=>v.getVideoPlaybackQuality();let l=q(),lt=performance.now(),all=[];
+v.addEventListener('error',()=>{err=' ERROR '+(v.error&&v.error.message)});
+v.addEventListener('ended',()=>{seeks++;v.currentTime=0;v.play()});
+async function go(){
+  if(how=='plain'){v.src=f;v.play();return}
+  const ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
+  const sb=ms.addSourceBuffer(type),d=new Uint8Array(await(await fetch(f)).arrayBuffer()),n=262144;
+  for(let i=0;i<d.length;i+=n){sb.appendBuffer(d.subarray(i,i+n));await new Promise(r=>sb.addEventListener('updateend',r,{once:true}));if(!i)v.play();await new Promise(r=>setTimeout(r,60))}
+  ms.endOfStream();
+}
+go().catch(e=>{err=' ERROR '+e});
+let n=0;
+setInterval(()=>{const a=q(),m=performance.now(),s=(m-lt)/1000,fps=(a.totalVideoFrames-l.totalVideoFrames)/s,dr=(a.droppedVideoFrames-l.droppedVideoFrames)/s;l=a;lt=m;n++;
+ all.push((fps-dr).toFixed(0));
+ document.title=f+' '+v.videoWidth+'x'+v.videoHeight+' at '+v.currentTime.toFixed(1)+' s: shown '+(fps-dr).toFixed(1)+'/s, dropped '+dr.toFixed(1)+'/s, loops '+seeks+err;t.textContent=document.title+' | '+all.join(' ')},3000);
+</script>
