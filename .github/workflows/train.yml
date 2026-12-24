@@ -1,8 +1,8 @@
-name: Quick engine for a test
-# Only for tests of the graphics code: the Turbo engine without the training run (about 15 minutes). Not for the app.
+name: Training engine, to find a crash
+# The instrumented Turbo engine of build.yml, started several times, with a report about crashes.
 on:
   push:
-    branches: [quick]
+    branches: [train]
 permissions:
   contents: read
 
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       # name = engine label, ref = QEMU version, flavor = normal or pgo (profile-guided). "normal" uses the qemu_ref input.
-      matrix: {include: [{name: turbo, ref: v10.0.0, flavor: normal}]}
+      matrix: {include: [{name: turbo, ref: v10.0.0, flavor: pgo}]}
     defaults:
       run:
         shell: msys2 {0}
@@ -236,54 +236,48 @@ jobs:
       - name: Turn QEMU into a DLL
         run: FLAVOR="${{ matrix.flavor == 'pgo' && 'pgo-training' || 'normal' }}" EXTRA_LINK="${{ matrix.flavor == 'pgo' && '-fprofile-generate' || '' }}" bash native/link_dll.sh
 
-      - name: Check the DLL against the UWP-allowed list
-        id: audit
-        continue-on-error: true
+      - name: Get a small test Linux (PGO training run and smoke test)
         run: |
-          python -m pip install --break-system-packages pefile
-          cp "$(cygpath -u "$WINDOWSAPP_LIB")" windowsapp.lib
-          nm -g windowsapp.lib > windowsapp_symbols.txt 2>/dev/null || true
-          for f in CreateFiberEx ConvertThreadToFiberEx WaitForMultipleObjectsEx SetLastError LoadPackagedLibrary MultiByteToWideChar; do
-            if grep -qw "$f" windowsapp_symbols.txt; then echo "allowed: $f"; else echo "MISSING from allowed list: $f"; fi
-          done
-          python native/uwp_audit.py qemu-src/build/qemu.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin" 2>&1 | tee uwp-audit.txt
-
-      - name: Collect the DLL (only if it passed the check)
-        if: always()
-        run: |
-          mkdir -p qemudll
-          cp uwp-audit.txt qemudll/ 2>/dev/null || true
-          if [ "${{ steps.audit.outcome }}" = "success" ]; then
-            cp qemu-src/build/qemu.dll qemudll/
-            mkdir -p qemudll/pc-bios
-            for f in bios-256k.bin bios.bin kvmvapic.bin linuxboot_dma.bin multiboot_dma.bin pvh.bin vgabios.bin vgabios-stdvga.bin vgabios-cirrus.bin vgabios-virtio.bin; do
-              cp qemu-src/pc-bios/$f qemudll/pc-bios/ || echo "missing firmware file: $f"
-            done
-            ls -l qemudll/pc-bios
-            for d in $(ldd qemu-src/build/qemu.dll | grep -i ucrt64 | awk '{print $3}'); do cp "$d" qemudll/; done
-            if [ -f router/qemu_router.dll ]; then mkdir -p qemudll/router; cp router/qemu_router.dll qemudll/router/; fi
-            echo "DLL passed the check and was collected."
-          else
-            echo "DLL did NOT pass the check (or was not built), so it is left out of the app."
+          set -e
+          mkdir -p pgo-tools
+          cd pgo-tools
+          curl -fsSL --retry 3 -o vmlinuz http://deb.debian.org/debian/dists/stable/main/installer-amd64/current/images/netboot/debian-installer/amd64/linux
+          BASE=https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64
+          MINI=$(curl -fsSL --retry 3 "$BASE/latest-releases.yaml" | grep -o 'alpine-minirootfs-[0-9.]*-x86_64\.tar\.gz' | head -1 || true)
+          if [ -n "$MINI" ]; then curl -fsSL --retry 3 -o rootfs.tar.gz "$BASE/$MINI"; else curl -fsSL --retry 3 -o rootfs.tar.gz https://dl-cdn.alpinelinux.org/alpine/v3.21/releases/x86_64/alpine-minirootfs-3.21.3-x86_64.tar.gz; fi
+          # The "turbo" engine also trains on JavaScript (Node.js) and on real Firefox; its files are used for the speed comparison too.
+          EXTRA=""
+          if [ "${{ matrix.name }}" = "turbo" ]; then
+            python ../native/pgo/make_node_tar.py ../native/pgo/web.js extra.tar; EXTRA=extra.tar
+            U=http://archive.ubuntu.com/ubuntu
+            python ../native/pgo/make_deb_initrd.py ff.cpio ../native/pgo/init-ff.sh $U focal,focal-updates main,universe firefox,busybox-static,fontconfig,fonts-dejavu-core,libc-bin ../native/pgo/ff.html=ff.html
+            python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
+            python ../native/pgo/get_kernel.py vmlinuz-ff $U noble-updates
+            rm -rf deb-cache
           fi
-          ls -l qemudll
+          python ../native/pgo/make_initrd.py rootfs.tar.gz ../native/pgo/init.sh initrd.gz $EXTRA
+          gcc -O2 -static -o pgo_runner.exe ../native/pgo/pgo_runner.c
+          ls -l
 
-      - name: Show the last lines of any failure
-        if: failure()
+      - name: Start it several times
         run: |
-          S=$(cygpath -u "$GITHUB_STEP_SUMMARY")
-          {
-            echo '## QEMU DLL build problem (last lines)'
-            echo '```'
-            tail -n 40 qemu-src/build/configure.log 2>/dev/null
-            tail -n 60 qemu-src/build/build.log 2>/dev/null
-            echo '```'
-          } >> "$S"
+          BIOS=$(cygpath -m "$PWD/qemu-src/pc-bios"); DLL=$(cygpath -m "$PWD/qemu-src/build/qemu.dll")
+          cd pgo-tools
+          gcc -O2 -static -o crash_runner.exe ../native/pgo/crash_runner.c
+          nm -n ../qemu-src/build/qemu.dll | grep -i " t " > syms.txt; wc -l syms.txt
+          go() {   # name, seconds, smp, variables...
+            n=$1; t=$2; p=$3; shift 3; rm -f train-serial.txt out.txt
+            echo "=== $n (smp $p, $*)"
+            env "$@" timeout $t ./crash_runner.exe "$DLL" out.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu max,-la57,-pku,-3dnow,-3dnowext -smp $p -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot > crash.txt 2>&1
+            echo "exit code $?"; grep -a "BENCH" train-serial.txt | tr '\r\n' '  ' | cut -c1-400; echo; tail -n 12 out.txt; python ../native/pgo/crash_names.py crash.txt syms.txt | head -90
+          }
+          go normal 300 4 A=1
+          go again 300 4 A=1
+          go "without direct translation" 300 4 UWP_DIRECT=0
+          go "without the statistic" 300 4 UWP_TIMES=0
+          go "without MWAIT" 300 4 UWP_MWAIT=0
+          go "without the memory table" 300 4 UWP_FLAT=0
+          go "one processor" 300 1 A=1
+          run=(./pgo_runner.exe "$DLL" out-gdb.txt qemu-system-x86_64 -L "$BIOS" -M pc,usb=off,hpet=off -accel tcg,thread=multi,tb-size=512 -cpu max,-la57,-pku,-3dnow,-3dnowext -smp 4 -m 1536 -nodefaults -display none -monitor none -serial file:train-serial.txt -kernel vmlinuz -initrd initrd.gz -append "console=ttyS0 rdinit=/init quiet panic=-1" -no-reboot)
+          UWP_FLAT=0 timeout 900 gdb -q -batch -ex "set pagination off" -ex "set print thread-events off" -ex run -ex "bt 20" -ex "info registers" -ex "x/20i \$pc-40" -ex "thread apply all bt 8" --args "${run[@]}" 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited" | tail -n 150
 
-      - name: Save the DLL files
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.name == 'normal' && 'qemudll' || format('qemudll-{0}', matrix.name) }}
-          path: qemudll/
-          retention-days: 14
-          if-no-files-found: warn
