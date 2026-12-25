@@ -1,2 +1,3 @@
 native/gpu/video/win/*.sh text eol=lf
 native/gpu/video/win/*.exe binary
+native/gpu/video/*.sh text eol=lf
