@@ -232,6 +232,7 @@ namespace XboxVmHost
                 catch { }
             }
             try { VersionText.Text = "Version " + AppVersionText(); } catch { }
+            CleanParts();
             OwnSettings(VmSlot);
             RefreshStatus();
             NameOldMachines();
@@ -1019,14 +1020,15 @@ namespace XboxVmHost
             {
                 Machine chosen = ChosenMachine();
                 string title = chosen == null ? "none yet" : chosen.Title;
-                FileInfo iso = ChosenIso(chosen);
+                FileInfo iso = OwnIso(chosen);
                 StatusIso.Text = iso == null ? "none"
                     : iso.Name + "  (" + (iso.Length / (1024 * 1024)) + " MB)";
                 bool haveDisk = DiskExists(DiskPath);
                 bool haveMedia = File.Exists(MediaPath);
                 StatusDisk.Text = !haveDisk ? "none yet"
                     : SizeText(DiskPath) + (haveMedia ? " + " + SizeText(MediaPath) + " storage disk" : "");
-                StatusDisk.Text += "   (free space for the app: " + FreeText() + ")";
+                bool onDev = haveDisk ? InDev(DiskPath) : BestArea();
+                StatusDisk.Text += "   (" + AreaName(onDev) + ": " + AreaText(onDev) + " free)";
                 MachineButton.Content = chosen == null ? "Machine: none yet  (press to make one)" : "Machine: " + title + "  (press to choose)";
                 BootDiskButton.Content = chosen == null ? "Start" : "Start " + title;
                 StatusRam.Text = VmRamMb + " MB   (Xbox app limit " + AppLimitMb() + " MB)";
@@ -1068,6 +1070,7 @@ namespace XboxVmHost
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
                 SharedButton.Content = SharedOn ? "Shared folder: ON (press to turn off)" : "Shared folder: off (press to turn on)";
                 BootDiskButton.IsEnabled = haveDisk && !_qemuUsed;
+                UpdateChart();
                 bool haveState = StateValid();
                 ResumeButton.IsEnabled = haveState && !_qemuUsed;
                 ResumeButton.Content = haveState ? "Resume saved state (saved " + StateWhen() + ")" : "Resume saved state (none saved)";
@@ -1674,6 +1677,8 @@ namespace XboxVmHost
                 return;
             }
             _qemuUsed = true;
+            _vmDev = InDev(DiskPath);
+            Log("Storage: the machine is on the " + AreaName(_vmDev) + "; App storage " + AreaText(false) + " free" + (DevOk ? ", Dev storage " + AreaText(true) + " free" : ", Dev storage not used: " + _devWhy));
             DisableQemuButtons();
             InitVm();
 
@@ -1882,9 +1887,9 @@ namespace XboxVmHost
         private bool _saving;
         private volatile bool _saveOk;
 
-        private static string StatePath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "vmstate" + SlotSuffix + ".bin"); } }
-        private static string StateArgsPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "vmstate" + SlotSuffix + ".args"); } }
-        private static string StateInfoPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "vmstate" + SlotSuffix + ".info"); } }
+        private static string StatePath { get { return StateFile(VmSlot, ".bin"); } }
+        private static string StateArgsPath { get { return StateFile(VmSlot, ".args"); } }
+        private static string StateInfoPath { get { return StateFile(VmSlot, ".info"); } }
 
         private static string DiskStamp()
         {
@@ -2725,16 +2730,20 @@ namespace XboxVmHost
 
                 var props = await file.GetBasicPropertiesAsync();
                 SLog("Picked: " + file.Name + "  (" + (props.Size / (1024 * 1024)) + " MB)");
-                SLog("Copying " + file.Name + " into the app's storage folder, this takes a while...");
+                bool dev = BestArea();
+                string to = dev ? DevDir + "\\" + file.Name : Local(file.Name);
+                if (!file.Name.EndsWith(".iso", StringComparison.OrdinalIgnoreCase) && File.Exists(to)) { SLog("A file with the name " + file.Name + " is there already."); return null; }
+                if (AreaFree(dev) < (long)props.Size + 200L * 1024 * 1024) { SLog("There is not enough room for it on the " + AreaName(dev) + ": " + AreaText(dev) + " free."); return null; }
+                SLog("Copying " + file.Name + " to the " + AreaName(dev) + ", this takes a while...");
 
                 Stopwatch sw = Stopwatch.StartNew();
-                StorageFolder local = ApplicationData.Current.LocalFolder;
-                StorageFile copy = await file.CopyAsync(local, file.Name, NameCollisionOption.ReplaceExisting);
+                using (Stream from = await file.OpenStreamForReadAsync())
+                    await CopyBig(from, (long)props.Size, to, "Copying " + file.Name);
                 sw.Stop();
 
                 SLog("Copied OK in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
                 RefreshStatus();
-                return copy.Name;
+                return file.Name;
             }
             catch (Exception ex)
             {
@@ -2749,7 +2758,14 @@ namespace XboxVmHost
             try
             {
                 StorageFolder local = ApplicationData.Current.LocalFolder;
-                Log("Storage folder: " + local.Path);
+                if (DevOk)
+                {
+                    Log("Dev storage (" + AreaText(true) + " free): " + DevDir);
+                    foreach (FileInfo f in new DirectoryInfo(DevDir).GetFiles())
+                        Log(" - " + f.Name + "  (" + (f.Length >= 1024 * 1024 ? (f.Length / (1024 * 1024)) + " MB" + (f.Name.EndsWith(".img") ? ", uses " + GbText(Math.Max(0, UsedBytes(f.FullName))) : "") : ((f.Length + 1023) / 1024) + " KB") + ")");
+                }
+                else Log("Dev storage: not used, " + _devWhy);
+                Log("App storage (" + AreaText(false) + " free): " + local.Path);
                 var files = await local.GetFilesAsync();
                 if (files.Count == 0)
                 {
