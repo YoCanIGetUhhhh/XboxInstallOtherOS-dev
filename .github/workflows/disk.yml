@@ -58,7 +58,7 @@ jobs:
           github-token: ${{ github.token }}
       - name: Freed space and a full storage
         run: |
-          cp native/gpu/disk/disk.sh native/gpu/video/
+          tr -d '\r' < native/gpu/disk/disk.sh > native/gpu/video/disk.sh
           cd test
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; cp gpu_runner.exe app/
           python -m pip install -q zstandard
