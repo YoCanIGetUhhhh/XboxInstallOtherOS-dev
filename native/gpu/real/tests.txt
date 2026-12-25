@@ -1,0 +1,3 @@
+# engine|angle suffix|smooth|variables for the engine|kernel arguments
+quick|_new|1|UWP_PANEL=1 SND=1|script=http://10.0.2.2:8000/real.sh real=duke
+quick|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/real.sh real=sanctuary,tropics video=direct3d9
