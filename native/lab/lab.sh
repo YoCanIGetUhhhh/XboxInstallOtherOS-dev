@@ -12,6 +12,7 @@ while IFS='|' read -r name steps set; do
   names+=("$name"); echo "$set" > $W/bin/$name.set
   case "$(echo $steps)" in =*) ln -sf "$(echo $steps | cut -c2-)" $W/bin/$name; continue;; esac
   (cd src && git checkout -q . && git clean -fdq)
+  python3 $R/native/patch_qemu_gpu.py src > /dev/null; python3 $R/native/patch_qemu_mainloop.py src > /dev/null
   for s in $steps; do f=$R/native/tcg/$s.py; [ -f $f ] || f=$R/native/lab/$s.py; python3 $f src > step.log 2>&1 || { echo "step $s failed"; tail -5 step.log; exit 1; }; done
   (cd b && ninja qemu-system-x86_64 > ../build.log 2>&1) || { grep -a "error" build.log | head; exit 1; }
   cp b/qemu-system-x86_64 bin/$name; echo "built $name: $(stat -c %s bin/$name) bytes"

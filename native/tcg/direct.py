@@ -50,9 +50,12 @@ typedef struct TCGDirect {
     int max_insns;
     int mmu_idx;
     int slot;                   /* see tb_jc_slot() */
+    uint32_t cc_op;             /* env->cc_op: how the flags of the block before are in memory now */
     intptr_t jc_ofs, link_ofs;
     bool popcnt, lzcnt, bmi1;
     bool no_group;              /* CF_NO_GROUP: each access has a check of its own */
+    bool code32;                /* 32 bit code, all segments but FS and GS start at 0 */
+    bool no_sse;
     /* Are the flags overwritten at @pc before something reads them? */
     bool (*flags_dead)(const struct TCGDirect *d, uint64_t pc);
 } TCGDirect;
@@ -238,7 +241,7 @@ s = s.replace(old, r'''#if defined(TARGET_X86_64) && !defined(CONFIG_USER_ONLY)
 static bool direct_flags_dead(const TCGDirect *d, uint64_t pc)
 {
     FAContext c = {
-        .cs = d->cpu, .pc_first = d->pc, .host_first = d->code, .code64 = true,
+        .cs = d->cpu, .pc_first = d->pc, .host_first = d->code, .code64 = !d->code32,
     };
     int64_t dist = (int32_t)(pc - d->pc);
     bool r = fa_flags_dead(&c, pc);
@@ -277,9 +280,8 @@ static int x86_direct_code(CPUState *cpu, TranslationBlock *tb, vaddr pc,
         .cc_incb = CC_OP_INCB,
         .cc_decb = CC_OP_DECB,
     };
-    const uint32_t must = HF_CS64_MASK | HF_LMA_MASK | HF_PE_MASK | HF_OSFXSR_MASK;
-    const uint32_t bad = HF_TF_MASK | HF_RF_MASK | HF_INHIBIT_IRQ_MASK | HF_MPX_EN_MASK |
-                         HF_EM_MASK | HF_TS_MASK | HF_GUEST_MASK | HF_VM_MASK;
+    const uint32_t bad = HF_TF_MASK | HF_RF_MASK | HF_INHIBIT_IRQ_MASK | HF_MPX_EN_MASK | HF_GUEST_MASK | HF_VM_MASK;
+    bool code64 = tb->flags & HF_CS64_MASK;
     CPUX86State *env = cpu_env(cpu);
     TCGDirect d = {
         .env = &direct_env, .cpu = cpu, .pc = pc, .code = host_pc, .max_insns = max_insns,
@@ -288,12 +290,16 @@ static int x86_direct_code(CPUState *cpu, TranslationBlock *tb, vaddr pc,
         .lzcnt = env->features[FEAT_8000_0001_ECX] & CPUID_EXT3_ABM,
         .bmi1 = env->features[FEAT_7_0_EBX] & CPUID_7_0_EBX_BMI1,
         .no_group = tb_cflags(tb) & CF_NO_GROUP,
+        .cc_op = env->cc_op,
+        .code32 = !code64,
+        .no_sse = (tb->flags & (HF_OSFXSR_MASK | HF_EM_MASK | HF_TS_MASK)) != HF_OSFXSR_MASK,
         .flags_dead = direct_flags_dead,
     };
 
-    if ((tb->flags & (must | bad)) != must || (tb_cflags(tb) & ~CF_NO_GROUP) != cpu->tcg_cflags ||
+    if ((tb->flags & (HF_PE_MASK | bad)) != HF_PE_MASK || (tb_cflags(tb) & ~CF_NO_GROUP) != cpu->tcg_cflags ||
+        (!code64 && (tb->flags & (HF_CS32_MASK | HF_SS32_MASK | HF_ADDSEG_MASK)) != (HF_CS32_MASK | HF_SS32_MASK)) ||
         !(tb_cflags(tb) & CF_PCREL) || tb->cs_base || !tcg_flat ||
-        (d.mmu_idx != 0 && d.mmu_idx != 2) ||
+        (d.mmu_idx != 0 && d.mmu_idx != MMU_USER64_IDX && d.mmu_idx != MMU_USER32_IDX) ||
         qemu_loglevel_mask(CPU_LOG_TB_IN_ASM | CPU_LOG_TB_OP | CPU_LOG_TB_OP_OPT)) {
         return 0;
     }
