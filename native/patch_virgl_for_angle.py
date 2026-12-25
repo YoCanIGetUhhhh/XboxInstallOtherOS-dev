@@ -1059,6 +1059,15 @@ rt = sub1(rt, r"\nstatic uint32_t vrend_renderer_get_video_memory\(void\)\n\{", 
 __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char *, char *, unsigned long);
 #endif
 \\g<0>""", "graphics memory 2")
+# ---- no waiting for the graphics card when a picture is copied ----
+# The four corners of the picture are written to the same buffer each time.  Marked as static, ANGLE writes them to memory
+# that the graphics card still reads for the copy before this one, so Direct3D waits until everything before that is drawn.
+# Each picture of a game ends with such a copy.  Data that is used once goes another way, without waiting.
+bp = "virgl-src/src/vrend/vrend_blitter.c"
+bt = open(bp, encoding="utf-8", errors="replace").read()
+bt = sub1(bt, r"glBufferData\(GL_ARRAY_BUFFER, sizeof\(blit_ctx->vertices\), blit_ctx->vertices, GL_STATIC_DRAW\);",
+          "glBufferData(GL_ARRAY_BUFFER, sizeof(blit_ctx->vertices), blit_ctx->vertices, GL_STREAM_DRAW);", "corners of a copy")
+open(bp, "w", encoding="utf-8", newline="\n").write(bt)
 # ---- how many draws there are and what the work consists of, for the log (see native/tcg/times.py) ----
 rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", "\n/* UWP: for the log */\nvolatile unsigned uwp_draws;\n\\g<0>", "draws 1")
 rt = sub1(rt, r"(?s)(\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n.*?\n   if \(ctx->in_error\)\n      return ENOTRECOVERABLE;\n)", r"\1\n   uwp_draws++;\n", "draws 2")
