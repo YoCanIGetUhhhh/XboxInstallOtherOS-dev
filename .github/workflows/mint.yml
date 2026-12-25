@@ -33,7 +33,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: env.DISK_RUN != ''
         with:
-          name: mint27-image
+          name: ${{ env.DISK_NAME || 'mint27-image' }}
           path: kept
           run-id: ${{ env.DISK_RUN }}
           github-token: ${{ github.token }}

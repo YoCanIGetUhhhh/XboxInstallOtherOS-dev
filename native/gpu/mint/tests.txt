@@ -1,2 +1,2 @@
 # engine|seconds|script|variables|boot
-turbo|3600|games.txt|EVERY=15|c
+turbo|700|freeze.txt|EVERY=10|c
