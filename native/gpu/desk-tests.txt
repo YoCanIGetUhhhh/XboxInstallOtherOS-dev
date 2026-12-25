@@ -1,6 +1,3 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=512 MEM=3072|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=1024 MEM=3072|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 TBS=512 MEM=3072|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=1100 OS=mint TRACE=1 TBS=1900|script=http://10.0.2.2:8000/cmp.sh web=first:vp9_1080p30.webm,second:vp9_1080p30.webm
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=1100 TRACE=1 TBS=1900|script=http://10.0.2.2:8000/cmp.sh web=first:vp9_1080p30.webm,second:vp9_1080p30.webm

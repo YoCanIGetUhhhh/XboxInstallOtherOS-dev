@@ -21,6 +21,8 @@ case " $V " in *" SC="*) mkdir -p sc; V="$V UWP_SHADER_CACHE=$W/sc"; echo "shade
 MEM=3072; TBS=512; for x in $V; do case $x in MEM=*) MEM=${x#MEM=};; TBS=*) TBS=${x#TBS=};; esac; done
 # PROF=1: a profile of the virtual CPUs (only with a quick engine that has native/enginetest/prof.py)
 rm -f prof.bin marks.txt kallsyms maps-*; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$W/prof.bin"; A="$A prof=1 nokaslr norandmaps";; esac
+# TRACE=1: which blocks run in each half second (only with a quick engine that has native/enginetest/trace.py; TBS=1900 for this)
+rm -f trace.bin; case " $V " in *" TRACE=1 "*) V="$V UWP_TRACE=$W/trace.bin"; A="$A prof=1";; esac
 # RST=1: Linux may restart
 NB=-no-reboot; case " $V " in *" RST="*) NB=;; esac
 MONI=none; case " $V " in *" KILL="*) K=${V#*KILL=}; K=${K%% *}; MONI=tcp:127.0.0.1:4446,server=on,wait=off; python -c "import socket,time; time.sleep($K); s=socket.create_connection(('127.0.0.1',4446)); time.sleep(1); s.recv(4096); s.sendall(b'sendkey alt-sysrq-k\n'); time.sleep(3)" & ;; esac
@@ -45,6 +47,7 @@ for f in sorted(glob.glob("shots/*.bmp")):
     print("XFF 0 SHOTEND " + n)
 PY
 [ -f prof.bin ] && { ls -l prof.bin marks.txt kallsyms maps-* | head -40; python "$(dirname "$0")/prof_report.py" prof.bin "app/qemu_$E.dll" .; }
+[ -f trace.bin ] && { ls -l trace.bin marks.txt; python -m pip install -q numpy; python "$(dirname "$0")/trace_sim.py" trace.bin marks.txt; }
 echo "--- runner:"; grep -a "panel\|window\|crash\|rror" runner.txt | head; grep -a "^heap" runner.txt
 echo "--- engine:"; grep -av "Supports readback\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 90 | cut -c1-600; grep -a gputime out.txt | tail -n 40
 echo "--- graphics calls:"; cut -c1-700 prof.txt | head -n 500
