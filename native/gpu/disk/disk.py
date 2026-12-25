@@ -22,7 +22,7 @@ with open("S:/filler.bin", "wb") as f:
     for i in range(500): f.write(b"\xaa" * (1 << 20))
 run("fsutil", "volume", "diskfree", "S:")
 env = dict(os.environ, UWP_GPU_TIMING="1")
-args = ["app/gpu_runner.exe", W + "/app/qemu_quick.dll", W + "/out.txt", "qemu-system-x86_64", "-L", W + "/app/pc-bios", "-M", "pc,usb=off", "-accel", "tcg,thread=multi,tb-size=512",
+args = ["app/gpu_runner.exe", W + "/app/" + ("qemu_quick.dll" if os.path.exists("app/qemu_quick.dll") else "qemu_turbo.dll"), W + "/out.txt", "qemu-system-x86_64", "-L", W + "/app/pc-bios", "-M", "pc,usb=off", "-accel", "tcg,thread=multi,tb-size=512",
         "-cpu", "max,-la57,-pku,-3dnow,-3dnowext", "-smp", "3", "-m", "3072", "-nodefaults", "-monitor", "tcp:127.0.0.1:4446,server=on,wait=off", "-serial", "file:" + W + "/serial.txt",
         "-display", "none", "-vga", "std", "-kernel", "vmlinuz", "-initrd", "initrd.img",
         "-drive", "file=" + W + "/disk.img,format=raw,if=none,id=hd0,snapshot=on", "-device", "virtio-blk-pci,drive=hd0",
