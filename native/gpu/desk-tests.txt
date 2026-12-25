@@ -1,6 +1,4 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=scene9 args=45,1000,100,300 lim=100 shot=10 ticks=10
-turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=scene9 args=45,1000,0,0 lim=100 shot=10 ticks=10
-turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=scene9 args=45,0,300,0 lim=100 shot=10 ticks=10
-turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=scene932 args=45,1000,100,300 lim=100 shot=10 ticks=10
-turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=calls lim=100 shot=10
+turbo|_new|1|UWP_PANEL=1 UWP_VIDEO_MB=640|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest,gltest32,d3d9test,d3d9test32,ddtest32 lim=150 shot=4
+turbo|_new|1|UWP_PANEL=1 UWP_VIDEO_MB=640|script=http://10.0.2.2:8000/win/wintest.sh progs=scene932 args=30,1000,100,300 lim=100 shot=10 ticks=10
+turbo|_new|1|UWP_PANEL=1 KILL=50|script=http://10.0.2.2:8000/win/wintest.sh progs=scene932 args=60,300,20,0 lim=60 shot=10
