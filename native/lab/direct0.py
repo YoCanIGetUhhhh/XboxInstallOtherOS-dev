@@ -26,7 +26,7 @@ def sub(path, pairs):
     print("direct: %s OK" % path)
 
 
-shutil.copy(HERE + "direct.c.inc", ROOT + "tcg/direct.c.inc")
+shutil.copy(HERE + "direct0.c.inc", ROOT + "tcg/direct.c.inc")
 
 sub("include/exec/translation-block.h", [(
 """    uint16_t jmp_insn_offset[2];  /* offset of direct jump insn */
