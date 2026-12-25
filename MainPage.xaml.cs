@@ -1771,6 +1771,10 @@ namespace XboxVmHost
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
                 SetEnvVar("UWP_GPU_THREAD", GpuThreadOn ? "1" : "0");
                 SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
+                // How much graphics memory games see. Without a number Wine tells them 1024 MB, and a game of about 2010 that
+                // fills it needs more than the Xbox gives the app. 600 MB: the app, the engine's tables and the graphics library.
+                long limitMb = AppLimitMb(), videoMb = (limitMb - VmRamMb - VmTbMb - 600) * 7 / 10 / 128 * 128;
+                SetEnvVar("UWP_VIDEO_MB", limitMb > 0 ? Math.Max(256, Math.Min(1024, videoMb)).ToString() : null);
                 SetEnvVar("UWP_GPU_VIDEO", VideoOn ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
                 SetEnvVar("UWP_DIRECT", DirectOn ? null : "0");
