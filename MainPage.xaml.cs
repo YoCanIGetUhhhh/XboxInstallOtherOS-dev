@@ -220,7 +220,7 @@ namespace XboxVmHost
             ScrollLogToEnd();
             try { Directory.CreateDirectory(SharedDir); } catch { }
             // 1.2.70 named the extra disks vmdisk-2.img / vmdisk-3.img; from 1.2.71 they are VM2.img / VM3.img.
-            for (int n = 2; n <= SlotCount; n++)
+            for (int n = 2; n <= 3; n++)
             {
                 try
                 {
@@ -231,7 +231,9 @@ namespace XboxVmHost
                 catch { }
             }
             try { VersionText.Text = "Version " + AppVersionText(); } catch { }
+            OwnSettings(VmSlot);
             RefreshStatus();
+            NameOldMachines();
             InitVm();
             this.Loaded += (s, e) =>
             {
@@ -264,12 +266,17 @@ namespace XboxVmHost
         {
             try
             {
-                Control c = BootDiskButton.IsEnabled ? (Control)BootDiskButton
-                          : BootIsoButton.IsEnabled ? (Control)BootIsoButton
-                          : (Control)SpeedSettingsButton;
+                Control c = BootDiskButton.IsEnabled ? BootDiskButton : MachineButton;
                 c.Focus(FocusState.Keyboard);
             }
             catch { }
+        }
+
+        // The messages again, in place of the list of machines
+        private void ShowLog()
+        {
+            MachinePart.Visibility = Visibility.Collapsed;
+            LogPart.Visibility = Visibility.Visible;
         }
 
         private void ResetLog()
@@ -289,7 +296,7 @@ namespace XboxVmHost
         private void SLog(string line)
         {
             Log(line);
-            if (!string.IsNullOrWhiteSpace(line) && !line.StartsWith("===")) { try { SettingsMsg.Text = line; } catch { } }
+            if (!string.IsNullOrWhiteSpace(line) && !line.StartsWith("===")) { try { SettingsMsg.Text = line; MachineMsg.Text = line; } catch { } }
         }
 
         // The log box always shows the newest line (scrolls after the new text has been laid out).
@@ -608,7 +615,7 @@ namespace XboxVmHost
         // ---- status panel ----
         // Virtual RAM, chosen with the RAM button and remembered in ram.cfg. 640 is the safe default.
         private static readonly int[] RamChoices = { 640, 1024, 2048, 3072, 3584, 3840, 4096 };
-        private static string RamCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "ram.cfg"); } }
+        private static string RamCfgPath { get { return OwnCfg("ram.cfg"); } }
         private static int VmRamMb
         {
             get
@@ -642,9 +649,9 @@ namespace XboxVmHost
         private static readonly string[] CpuChoices = { "qemu64", "Nehalem", "Haswell-noTSX", "max" };
         private static readonly int[] TbChoices = { 64, 128, 256, 512, 1024 };
         private static readonly int[] CpuCountChoices = { 1, 2, 3, 4, 5, 6 };
-        private static string CpuCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cpu.cfg"); } }
+        private static string CpuCfgPath { get { return OwnCfg("cpu.cfg"); } }
         private static string TbCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "tb.cfg"); } }
-        private static string SmpCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "smp.cfg"); } }
+        private static string SmpCfgPath { get { return OwnCfg("smp.cfg"); } }
 
         private static string VmCpuModel
         {
@@ -695,7 +702,7 @@ namespace XboxVmHost
 
         // Disk type: 0 = IDE (the old safe way), 1 = virtio (faster), 2 = virtio with unsafe cache (fast installs only).
         private static readonly string[] DiskModeNames = { "IDE (safe)", "Virtio (fast)", "Virtio, fast install (unsafe)" };
-        private static string DiskModeCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "diskmode.cfg"); } }
+        private static string DiskModeCfgPath { get { return OwnCfg("diskmode.cfg"); } }
         private static int VmDiskMode
         {
             get
@@ -712,7 +719,7 @@ namespace XboxVmHost
 
         // Screen size the virtual graphics card asks Linux to use. "Auto" lets Linux choose.
         private static readonly string[] ScreenChoices = { "Auto", "1280x720", "1024x768", "800x600", "GPU", "GPU (new ANGLE)", "GPU direct (new ANGLE)" };
-        private static string ScreenCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "screen.cfg"); } }
+        private static string ScreenCfgPath { get { return OwnCfg("screen.cfg"); } }
         private static string VmScreen
         {
             get
@@ -733,7 +740,7 @@ namespace XboxVmHost
 
         // GPU modes: the resolution the virtual graphics card offers Linux as its preferred one (EDID). "Auto" = Linux picks.
         private static readonly string[] GpuResChoices = { "Auto", "1920x1080", "1600x900", "1280x720" };
-        private static string GpuResCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpures.cfg"); } }
+        private static string GpuResCfgPath { get { return OwnCfg("gpures.cfg"); } }
         private static string VmGpuRes
         {
             get
@@ -858,10 +865,9 @@ namespace XboxVmHost
             RefreshStatus();
         }
 
-        // Disk slots: each slot is a separate virtual PC disk, so several Linux installs can live side by side.
-        // Slot 1 keeps the original file names (vmdisk.img, media.img, vmstate.*), so nothing has to be moved.
-        private static string SlotCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "slot.cfg"); } }
-        private const int SlotCount = 3;
+        // The number of the chosen machine: its disk, saved state and settings. See Machines.cs.
+        // Machine 1 keeps the original file names (vmdisk.img, media.img, vmstate.*), so nothing has to be moved.
+        private static string SlotCfgPath { get { return Local("slot.cfg"); } }
         private static int VmSlot
         {
             get
@@ -869,63 +875,18 @@ namespace XboxVmHost
                 try
                 {
                     int v;
-                    if (File.Exists(SlotCfgPath) && int.TryParse(File.ReadAllText(SlotCfgPath).Trim(), out v) && v >= 1 && v <= SlotCount) return v;
+                    if (File.Exists(SlotCfgPath) && int.TryParse(File.ReadAllText(SlotCfgPath).Trim(), out v) && v >= 1 && v <= MachinesMax) return v;
                 }
                 catch { }
                 return 1;
             }
         }
         private static string SlotSuffix { get { int s = VmSlot; return s == 1 ? "" : "-" + s; } }
+        private static string VmName { get { return "VM" + VmSlot; } }      // also the serial number of the disk in Linux
+        private static string DiskPath { get { return DiskPathOf(VmSlot); } }
 
-        private void SlotButton_Click(object sender, RoutedEventArgs e)
-        {
-            try { File.WriteAllText(SlotCfgPath, (VmSlot % SlotCount + 1).ToString()); } catch { }
-            SettingsMsg.Text = VmName + ": " + (DiskExists(DiskPath) ? "virtual disk " + SizeText(DiskPath) + ". Start Linux from disk uses it." : "no disk yet. Choose the size, then press \"Create disk " + VmName + "\".");
-            RefreshStatus();
-        }
-
-        private static string VmName { get { return "VM" + VmSlot; } }
-        // VM1 keeps the original file name (vmdisk.img), so an existing install needs nothing moved. VM2 = VM2.img etc.
-        private static string DiskPath
-        {
-            get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, VmSlot == 1 ? "vmdisk.img" : VmName + ".img"); }
-        }
-
-        // Second "storage" disk (shows up in Linux as /dev/sdb). Made when the main disk already exists.
-        private static string MediaPath
-        {
-            get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "media" + SlotSuffix + ".img"); }
-        }
-
-
-        // New disk size, chosen with the size button and remembered in disk.cfg. 10 GB is the default.
-        private static readonly int[] DiskChoices = { 10, 15, 20, 25, 30, 35, 40, 50 };
-        private static string DiskCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "disk.cfg"); } }
-        private static int NewDiskGb
-        {
-            get
-            {
-                try
-                {
-                    int v;
-                    if (File.Exists(DiskCfgPath) && int.TryParse(File.ReadAllText(DiskCfgPath).Trim(), out v) && Array.IndexOf(DiskChoices, v) >= 0)
-                        return v;
-                }
-                catch { }
-                return 10;
-            }
-        }
-
-        private void DiskSizeButton_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                int i = Array.IndexOf(DiskChoices, NewDiskGb);
-                File.WriteAllText(DiskCfgPath, DiskChoices[(i + 1) % DiskChoices.Length].ToString());
-            }
-            catch { }
-            RefreshStatus();
-        }
+        // Second "storage" disk (shows up in Linux as /dev/sdb), from older versions
+        private static string MediaPath { get { return Local("media" + SlotSuffix + ".img"); } }
 
         private static string SizeText(string path)
         {
@@ -1030,31 +991,22 @@ namespace XboxVmHost
             return b < 0 ? "unknown" : _storageTotal > 0 ? (b / (1024.0 * 1024.0 * 1024.0)).ToString("0.0") + " of " + GbText(_storageTotal) : GbText(b);
         }
 
-        private static FileInfo NewestIso()
-        {
-            try
-            {
-                FileInfo[] isos = new DirectoryInfo(ApplicationData.Current.LocalFolder.Path).GetFiles("*.iso");
-                if (isos.Length == 0) return null;
-                Array.Sort(isos, (x, y) => y.LastWriteTimeUtc.CompareTo(x.LastWriteTimeUtc));
-                return isos[0];
-            }
-            catch { return null; }
-        }
-
         private void RefreshStatus()
         {
             try
             {
-                FileInfo iso = NewestIso();
-                StatusIso.Text = iso == null ? "none yet (use \"Pick ISO file\")"
+                Machine chosen = ChosenMachine();
+                string title = chosen == null ? "none yet" : chosen.Title;
+                FileInfo iso = ChosenIso(chosen);
+                StatusIso.Text = iso == null ? "none"
                     : iso.Name + "  (" + (iso.Length / (1024 * 1024)) + " MB)";
                 bool haveDisk = DiskExists(DiskPath);
                 bool haveMedia = File.Exists(MediaPath);
-                StatusDisk.Text = !haveDisk ? "not created yet"
-                    : SizeText(DiskPath) + " main disk" + (haveMedia ? " + " + SizeText(MediaPath) + " storage disk" : "");
-                StatusDisk.Text = VmName + ": " + StatusDisk.Text + "   (free space for the app: " + FreeText() + ")";
-                SlotButton.Content = "Disk: " + VmName + (haveDisk ? " (" + SizeText(DiskPath) + ")" : " (not created)") + " (press to change)";
+                StatusDisk.Text = !haveDisk ? "none yet"
+                    : SizeText(DiskPath) + (haveMedia ? " + " + SizeText(MediaPath) + " storage disk" : "");
+                StatusDisk.Text += "   (free space for the app: " + FreeText() + ")";
+                MachineButton.Content = chosen == null ? "Machine: none yet  (press to make one)" : "Machine: " + title + "  (press to choose)";
+                BootDiskButton.Content = chosen == null ? "Start" : "Start " + title;
                 StatusRam.Text = VmRamMb + " MB   (Xbox app limit " + AppLimitMb() + " MB)";
                 StatusNet.Text = (NetOn ? "ON (NAT, 10.0.2.15)" : "off") + (NetOn && PcOn ? ", PC access on port 2222" : "")
                     + (SharedOn ? ", shared folder on" : "");
@@ -1067,7 +1019,8 @@ namespace XboxVmHost
                 GpuResButton.Content = "GPU resolution: " + VmGpuRes + " (press to change)";
                 SpeedNote.Text = _qemuUsed
                     ? "QEMU has already run since the app opened. Close the app and open it again to use new settings."
-                    : "Defaults are the recommended settings. Change ONE setting at a time.";
+                    : "Defaults are the recommended settings. Change ONE setting at a time."
+                      + (chosen == null ? "" : " Memory, CPUs, disk type and screen are only for the machine " + title + ", the rest is for all machines.");
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
@@ -1093,15 +1046,9 @@ namespace XboxVmHost
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
                 SharedButton.Content = SharedOn ? "Shared folder: ON (press to turn off)" : "Shared folder: off (press to turn on)";
                 BootDiskButton.IsEnabled = haveDisk && !_qemuUsed;
-                BootIsoButton.IsEnabled = iso != null && !_qemuUsed;
                 bool haveState = StateValid();
                 ResumeButton.IsEnabled = haveState && !_qemuUsed;
                 ResumeButton.Content = haveState ? "Resume saved state (saved " + StateWhen() + ")" : "Resume saved state (none saved)";
-                DiskSizeButton.Content = "Disk size: " + NewDiskGb + " GB";
-                CreateDiskButton.Content = !haveDisk ? "Create disk " + VmName + " (" + NewDiskGb + " GB)" : VmName + " is created";
-                CreateDiskButton.IsEnabled = !haveDisk;
-                DeleteDiskButton.Content = File.Exists(DiskPath) ? "Delete disk " + VmName : "Delete disk " + VmName + " (no disk)";
-                DeleteDiskButton.IsEnabled = File.Exists(DiskPath) && !_qemuUsed;
             }
             catch { }
         }
@@ -1110,39 +1057,7 @@ namespace XboxVmHost
         private void DisableQemuButtons()
         {
             BootDiskButton.IsEnabled = false;
-            BootIsoButton.IsEnabled = false;
             ResumeButton.IsEnabled = false;
-        }
-
-        private void CreateDiskButton_Click(object sender, RoutedEventArgs e)
-        {
-            ResetLog();
-            int gb = NewDiskGb;
-            try
-            {
-                string path = DiskPath;
-                SLog("=== CREATE DISK " + VmName + " (" + gb + " GB) ===");
-                SLog("Free space for the app: " + FreeText());
-                if (DiskExists(path))
-                {
-                    SLog(VmName + " already has a disk, so nothing was changed.");
-                    return;
-                }
-                if (File.Exists(path)) File.Delete(path);   // empty file left over from a failed try
-                bool sparse = CreateRawDisk(path, (long)gb * 1024L * 1024L * 1024L);
-                long used = UsedBytes(path);
-                if (sparse)
-                    SLog("Created " + VmName + ": a " + gb + " GB grow-as-needed virtual disk. It uses " + (used >= 0 ? GbText(used) : "almost nothing") + " now and only grows as Linux fills it. Next: Back, then \"Boot from ISO\".");
-                else
-                    SLog("Created " + VmName + ": a " + gb + " GB virtual disk (full size: this storage does not allow grow-as-needed files). Next: Back, then \"Boot from ISO\".");
-            }
-            catch (Exception ex)
-            {
-                SLog("Could not create the disk: " + ex.GetType().Name + ": " + ex.Message);
-                SLog("Free space for the app: " + FreeText());
-                try { if (File.Exists(DiskPath) && !DiskExists(DiskPath)) File.Delete(DiskPath); } catch { }
-            }
-            RefreshStatus();
         }
 
         // "Export log" adds what is in the log box to ONE file. Every press appends a new dated section, so older logs stay in the file.
@@ -1600,8 +1515,9 @@ namespace XboxVmHost
         {
             if (!DiskExists(DiskPath))
             {
+                ShowLog();
                 ResetLog();
-                Log("There is no virtual disk yet. Press \"Create virtual disk\" first, then install Linux onto it with \"Boot from ISO\".");
+                Log("There is no machine yet. Press \"Machine\", then \"+ New machine\".");
                 return;
             }
             if (OldQcow2Refused()) return;
@@ -1614,19 +1530,17 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
-            StartVm("START FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
+            StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
         }
 
-        // Starts from the newest ISO. If the virtual disk exists it is attached too, so the installer can use it.
-        private async void BootIsoButton_Click(object sender, RoutedEventArgs e)
+        private static string MachineTitle() { Machine m = ChosenMachine(); return m == null ? VmName : m.Title; }
+
+        // Starts the chosen machine from an ISO file. Its disk is attached too, so the installer can use it.
+        private async void BootIso(Machine m, FileInfo iso)
         {
-            FileInfo iso = NewestIso();
-            if (iso == null)
-            {
-                ResetLog();
-                Log("No .iso file found. Use \"Pick ISO file\" first.");
-                return;
-            }
+            List<Machine> all = Machines();
+            Machine now = all.Find(x => x.Slot == m.Slot);
+            if (now != null && now.Iso != iso.Name) { now.Iso = iso.Name; SaveMachines(all); }
             if (OldQcow2Refused()) return;
             if (!await ConfirmDiscardState()) return;
             var extra = new List<string>();
@@ -1638,7 +1552,7 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
-            StartVm("BOOT FROM ISO (" + iso.Name + ", virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB" + (haveDisk ? ", with disk " + VmName : "") + ")",
+            StartVm("BOOT " + MachineTitle() + " FROM ISO (" + iso.Name + ", virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB" + (haveDisk ? ", with disk " + VmName : "") + ")",
                 VmRamMb.ToString(), extra.ToArray());
         }
 
@@ -1657,7 +1571,7 @@ namespace XboxVmHost
             }
             string id = "hd" + index;
             string cache = mode == 2 ? "unsafe" : "writeback";
-            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache });
+            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache + ",discard=unmap" });
             // A separate disk thread (iothread), so disk work never holds up QEMU's main loop (screen, GPU, input).
             if (!extra.Contains("iothread,id=io0")) extra.AddRange(new string[] { "-object", "iothread,id=io0" });
             // A serial number gives the disk a stable /dev/disk/by-id/virtio-VM1 (etc.) name in Linux; some installers (MiniOS) require one.
@@ -1673,35 +1587,11 @@ namespace XboxVmHost
         private bool OldQcow2Refused()
         {
             if (!DiskExists(DiskPath) || Qcow2Size(DiskPath) <= 0) return false;
+            ShowLog();
             ResetLog();
-            Log(VmName + " was made by version 1.2.73 (qcow2 type), and that type crashes QEMU on the Xbox, so Linux was not started.");
-            Log("Fix: Settings > \"Delete disk " + VmName + "\", then \"Create disk " + VmName + "\" again.");
+            Log(MachineTitle() + " was made by version 1.2.73 (qcow2 type), and that type crashes QEMU on the Xbox, so Linux was not started.");
+            Log("Fix: press \"Machine\", then \"Delete\", and make a new machine.");
             return true;
-        }
-
-        private async void DeleteDiskButton_Click(object sender, RoutedEventArgs e)
-        {
-            string path = DiskPath;
-            if (!File.Exists(path)) { SettingsMsg.Text = VmName + " has no disk to delete."; return; }
-            if (_qemuUsed) { SettingsMsg.Text = "Linux has run since the app opened. Close the app and open it again, then delete the disk."; return; }
-            var dlg = new ContentDialog
-            {
-                Title = "Delete disk " + VmName + "?",
-                Content = "Everything installed on " + VmName + " (" + SizeText(path) + ") is deleted for good. Other disks are not touched.",
-                PrimaryButtonText = "Delete " + VmName,
-                CloseButtonText = "Cancel"
-            };
-            ContentDialogResult r = ContentDialogResult.None;
-            try { r = await dlg.ShowAsync(); } catch { return; }
-            if (r != ContentDialogResult.Primary) return;
-            try
-            {
-                File.Delete(path);
-                DeleteState();   // a saved state belongs to this disk, so it goes too
-                SettingsMsg.Text = VmName + " deleted. Free space for the app: " + FreeText() + ".";
-            }
-            catch (Exception ex) { SettingsMsg.Text = "Could not delete " + VmName + ": " + ex.Message; }
-            RefreshStatus();
         }
 
         private void AddMedia(List<string> extra)
@@ -1752,6 +1642,7 @@ namespace XboxVmHost
 
         private void StartVm(string title, string memoryMb, string[] extra)
         {
+            ShowLog();
             ResetLog();
             Log("=== " + title + " ===");
             if (_qemuUsed)
@@ -2318,6 +2209,7 @@ namespace XboxVmHost
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
                 _lastPeakSample = DateTime.UtcNow;
+                WatchSpace();
                 try
                 {
                     long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576);
@@ -2786,8 +2678,8 @@ namespace XboxVmHost
             e.Handled = true;
         }
 
-        // ---- Button: pick ISO ----
-        private async void PickIsoButton_Click(object sender, RoutedEventArgs e)
+        // ---- copies an ISO file from a USB drive into the app's folder: its name, or null ----
+        private async Task<string> PickIso()
         {
             try
             {
@@ -2800,13 +2692,13 @@ namespace XboxVmHost
                 StorageFile file = await picker.PickSingleFileAsync();
                 if (file == null)
                 {
-                    SLog("ISO pick cancelled.");
-                    return;
+                    SLog("Nothing was picked.");
+                    return null;
                 }
 
                 var props = await file.GetBasicPropertiesAsync();
                 SLog("Picked: " + file.Name + "  (" + (props.Size / (1024 * 1024)) + " MB)");
-                SLog("Copying into the app's storage folder...");
+                SLog("Copying " + file.Name + " into the app's storage folder, this takes a while...");
 
                 Stopwatch sw = Stopwatch.StartNew();
                 StorageFolder local = ApplicationData.Current.LocalFolder;
@@ -2814,12 +2706,13 @@ namespace XboxVmHost
                 sw.Stop();
 
                 SLog("Copied OK in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
-                SLog("Now at: " + copy.Path);
                 RefreshStatus();
+                return copy.Name;
             }
             catch (Exception ex)
             {
-                SLog("ISO pick/copy FAILED: " + ex.GetType().Name + ": " + ex.Message);
+                SLog("The ISO file could not be copied: " + ex.GetType().Name + ": " + ex.Message);
+                return null;
             }
         }
 
