@@ -1,5 +1,4 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900 OS=mint|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900 OS=mint|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint|script=http://10.0.2.2:8000/cmp.sh
