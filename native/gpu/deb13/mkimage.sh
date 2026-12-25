@@ -17,7 +17,8 @@ printf '[Desktop Entry]\nType=Application\nName=xff\nExec=/opt/xff/xff.sh\n' > /
 echo "user ALL=(ALL) NOPASSWD: ALL" > /r/etc/sudoers.d/user
 chroot /r chown -R user:user /home/user
 # Wine's folder is made here, that takes long inside QEMU
-chroot /r su user -c "cd; export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'; timeout 300 wine wineboot -i; wineserver -w; ls -la .wine/drive_c/windows | head -20; du -sh .wine" 2>&1 | tail -25
+mount -t proc proc /r/proc; mount --bind /dev /r/dev; mount -t tmpfs tmpfs /r/tmp
+chroot /r su user -c "cd; export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=;winemenubuilder.exe=d'; timeout 300 wine wineboot -i; wineserver -w; ls -la .wine/drive_c/windows | head -20; du -sh .wine" 2>&1 | tail -25; sleep 2; umount /r/tmp /r/dev /r/proc
 chroot /r dpkg-query -W -f '${Package} ${Version}\n' firefox-esr libgl1-mesa-dri xserver-xorg-core xfwm4 linux-image-amd64 libgtk-3-0t64 wine | tee /w/out/versions.txt
 cp /r/boot/vmlinuz-* /w/out/vmlinuz; cp /r/boot/initrd.img-* /w/out/initrd.img
 rm -rf /r/var/cache/apt/archives/*.deb /r/var/lib/apt/lists/*; du -sh /r
