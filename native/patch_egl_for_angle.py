@@ -187,6 +187,24 @@ void uwp_present_rest(void)
     }
 }
 
+/* The number of a framebuffer belongs to one context and is used by many programs there.  Should somebody have deleted ours,
+   the screen would stay black or stand still for good: it is made again. */
+void uwp_fb_keep(egl_fb *fb)
+{
+    static int said;
+
+    if (!fb->framebuffer || !fb->texture) {
+        return;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fb->framebuffer);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, fb->texture, 0);
+        if (said++ < 5) {
+            error_report("egl: a framebuffer of the screen was lost and is made again (%dx%d)", fb->width, fb->height);
+        }
+    }
+}
+
 bool uwp_present(egl_fb *src)
 {
     EGLContext ctx = eglGetCurrentContext();
@@ -295,7 +313,7 @@ save(p, t)
 # ---------- header ----------
 p = "include/ui/egl-helpers.h"
 t = load(p)
-t = must_replace(t, "bool egl_init(", "EGLSurface qemu_uwp_surface(EGLContext ctx);\nbool uwp_present(egl_fb *src);\nvoid uwp_present_rest(void);\nbool gpu_thread_on(void);\nbool egl_init(", "header")
+t = must_replace(t, "bool egl_init(", "EGLSurface qemu_uwp_surface(EGLContext ctx);\nbool uwp_present(egl_fb *src);\nvoid uwp_fb_keep(egl_fb *fb);\nvoid uwp_present_rest(void);\nbool gpu_thread_on(void);\nbool egl_init(", "header")
 save(p, t)
 
 # ---------- ui/egl-context.c and ui/egl-headless.c ----------
@@ -311,6 +329,19 @@ for p in ("ui/egl-context.c", "ui/egl-headless.c"):
 # GPU direct: show the picture in the app window instead of copying it to memory.
 p = "ui/egl-headless.c"
 t = load(p)
+t = must_replace(t, """    egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
+
+    if (!edpy->guest_fb.texture || !edpy->ds) {
+        return;
+    }
+""", """    egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);
+
+    if (!edpy->guest_fb.texture || !edpy->ds) {
+        return;
+    }
+    uwp_fb_keep(&edpy->guest_fb);
+    uwp_fb_keep(&edpy->blit_fb);
+""", "framebuffers of the screen")
 t = must_replace(t, """static void egl_refresh(DisplayChangeListener *dcl)
 {
     graphic_hw_update(dcl->con);
