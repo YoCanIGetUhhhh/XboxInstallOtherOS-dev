@@ -1,4 +1,3 @@
-#include <stdlib.h>
 /* The screen buffer (a DXGI swap chain) that the app shows in its SwapChainPanel. Two users:
 
    GPU direct (uwp_d3d_*): made with the Direct3D 11 device that the graphics library (ANGLE) already uses. QEMU draws
@@ -11,14 +10,18 @@
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11.h>
-#include <dxgi1_3.h>
+#include <d3d11_1.h>
+#include <dxgi1_4.h>
 #include <stdio.h>
 
 static const IID UWP_IID_IDXGIDevice    = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 static const IID UWP_IID_IDXGIDevice1   = {0x77db970f, 0x6276, 0x48ba, {0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c}};
 static const IID UWP_IID_IDXGIFactory2  = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
 static const IID UWP_IID_ID3D11Texture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
+static const IID UWP_IID_IDXGIResource1 = {0x30961379, 0x4609, 0x4a41, {0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}};
+static const IID UWP_IID_IDXGIKeyedMutex = {0x9d8e1289, 0xd7b3, 0x465f, {0x81, 0x26, 0x25, 0x0e, 0x34, 0x9a, 0xf8, 0x5d}};
+static const IID UWP_IID_ID3D11Device1  = {0xa04bfb29, 0x08ef, 0x43d6, {0xa4, 0x9c, 0xa9, 0xbd, 0xbd, 0xcb, 0xe6, 0x86}};
+static const IID UWP_IID_IDXGIAdapter3  = {0x645967a4, 0x1392, 0x4310, {0xa7, 0x98, 0x80, 0x53, 0xce, 0x3e, 0x93, 0xfd}};
 static const IID UWP_IID_IDXGISwapChain2 = {0xa8be2ac4, 0x199f, 0x4946, {0xb3, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7}};
 static const IID UWP_IID_ISwapChainPanelNative = {0xf92f19d2, 0x3ade, 0x45a6, {0xa2, 0x0c, 0xf6, 0xf1, 0xea, 0x90, 0x55, 0x4b}};
 
@@ -50,6 +53,140 @@ const char *uwp_d3d_error(void) { return g_err; }
 int uwp_d3d_width(void) { return g_pw; }
 int uwp_d3d_height(void) { return g_ph; }
 
+/* Lines for the log: what would be possible if Direct3D games were handed over to the graphics card without the detour
+   through OpenGL?  That needs a second Direct3D 11 device and pictures that both devices can use. */
+static int uwp_d3d_share(ID3D11Device *a, ID3D11Device *b, ID3D11DeviceContext *bc, int nt, char *say, int cap)
+{
+    static const FLOAT c[4] = { 1.0f, 0.5f, 0.25f, 1.0f };
+    D3D11_TEXTURE2D_DESC d;
+    D3D11_QUERY_DESC qd = { D3D11_QUERY_EVENT, 0 };
+    D3D11_MAPPED_SUBRESOURCE m;
+    ID3D11DeviceContext *ac = NULL;
+    ID3D11Texture2D *tb = NULL, *ta = NULL, *st = NULL;
+    ID3D11RenderTargetView *rv = NULL;
+    ID3D11Query *q = NULL;
+    ID3D11Device1 *a1 = NULL;
+    IDXGIResource1 *res = NULL;
+    IDXGIKeyedMutex *kb = NULL, *ka = NULL;
+    HANDLE h = NULL;
+    BOOL done = FALSE;
+    const char *at = "texture";
+    unsigned colour = 0;
+    HRESULT hr;
+    int i;
+
+    ZeroMemory(&d, sizeof d);
+    d.Width = d.Height = 64;
+    d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    d.MiscFlags = nt ? 0x800 /* NTHANDLE */ | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX : D3D11_RESOURCE_MISC_SHARED;
+    hr = ID3D11Device_CreateTexture2D(b, &d, NULL, &tb);
+    if (FAILED(hr)) goto out;
+    at = "handle";
+    hr = ID3D11Texture2D_QueryInterface(tb, &UWP_IID_IDXGIResource1, (void **)&res);
+    if (FAILED(hr)) goto out;
+    hr = nt ? IDXGIResource1_CreateSharedHandle(res, NULL, 0x80000000 | 1, NULL, &h) : IDXGIResource1_GetSharedHandle(res, &h);
+    if (FAILED(hr)) goto out;
+    at = "open";
+    if (nt) {
+        hr = ID3D11Device_QueryInterface(a, &UWP_IID_ID3D11Device1, (void **)&a1);
+        if (FAILED(hr)) goto out;
+        hr = ID3D11Device1_OpenSharedResource1(a1, h, &UWP_IID_ID3D11Texture2D, (void **)&ta);
+    } else {
+        hr = ID3D11Device_OpenSharedResource(a, h, &UWP_IID_ID3D11Texture2D, (void **)&ta);
+    }
+    if (FAILED(hr)) goto out;
+    at = "draw";
+    if (nt) {
+        ID3D11Texture2D_QueryInterface(tb, &UWP_IID_IDXGIKeyedMutex, (void **)&kb);
+        ID3D11Texture2D_QueryInterface(ta, &UWP_IID_IDXGIKeyedMutex, (void **)&ka);
+        if (!ka || !kb) { hr = E_NOINTERFACE; goto out; }
+        hr = IDXGIKeyedMutex_AcquireSync(kb, 0, 200);
+        if (hr != S_OK) goto out;
+    }
+    hr = ID3D11Device_CreateRenderTargetView(b, (ID3D11Resource *)tb, NULL, &rv);
+    if (FAILED(hr)) goto out;
+    ID3D11DeviceContext_ClearRenderTargetView(bc, rv, c);
+    if (nt) IDXGIKeyedMutex_ReleaseSync(kb, 1);
+    hr = ID3D11Device_CreateQuery(b, &qd, &q);
+    if (FAILED(hr)) goto out;
+    ID3D11DeviceContext_End(bc, (ID3D11Asynchronous *)q);
+    for (i = 0; i < 200 && ID3D11DeviceContext_GetData(bc, (ID3D11Asynchronous *)q, &done, sizeof done, 0) != S_OK; i++) Sleep(1);
+    at = "read";
+    if (nt) { hr = IDXGIKeyedMutex_AcquireSync(ka, 1, 200); if (hr != S_OK) goto out; }
+    d.BindFlags = d.MiscFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hr = ID3D11Device_CreateTexture2D(a, &d, NULL, &st);
+    if (FAILED(hr)) goto out;
+    ID3D11Device_GetImmediateContext(a, &ac);
+    ID3D11DeviceContext_CopyResource(ac, (ID3D11Resource *)st, (ID3D11Resource *)ta);
+    hr = ID3D11DeviceContext_Map(ac, (ID3D11Resource *)st, 0, D3D11_MAP_READ, 0, &m);
+    if (SUCCEEDED(hr)) { colour = *(unsigned *)m.pData; ID3D11DeviceContext_Unmap(ac, (ID3D11Resource *)st, 0); }
+    if (nt) IDXGIKeyedMutex_ReleaseSync(ka, 0);
+    at = "end";
+out:
+    i = SUCCEEDED(hr) && (colour & 0xfffcfcfc) == 0xfffc803c;
+    snprintf(say, cap, "%s (%s 0x%lx %08x)", i ? "yes" : "no", at, (unsigned long)hr, colour);
+    if (ac) ID3D11DeviceContext_Release(ac);
+    if (st) ID3D11Texture2D_Release(st);
+    if (q) ID3D11Query_Release(q);
+    if (rv) ID3D11RenderTargetView_Release(rv);
+    if (ka) IDXGIKeyedMutex_Release(ka);
+    if (kb) IDXGIKeyedMutex_Release(kb);
+    if (ta) ID3D11Texture2D_Release(ta);
+    if (a1) ID3D11Device1_Release(a1);
+    if (nt && h) CloseHandle(h);
+    if (res) IDXGIResource1_Release(res);
+    if (tb) ID3D11Texture2D_Release(tb);
+    return i;
+}
+
+static void uwp_d3d_look(ID3D11Device *a, IDXGIAdapter *adapter)
+{
+    static const D3D_FEATURE_LEVEL lv[] = { (D3D_FEATURE_LEVEL)0xb100, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1 };
+    static const struct { DXGI_FORMAT f; const char *n; } fmt[] = {
+        { DXGI_FORMAT_B8G8R8A8_UNORM, "BGRA8" }, { DXGI_FORMAT_B5G6R5_UNORM, "B5G6R5" }, { DXGI_FORMAT_B5G5R5A1_UNORM, "B5G5R5A1" },
+        { (DXGI_FORMAT)115, "B4G4R4A4" }, { DXGI_FORMAT_BC1_UNORM, "BC1" }, { DXGI_FORMAT_R16G16B16A16_FLOAT, "RGBA16F" },
+        { DXGI_FORMAT_D24_UNORM_S8_UINT, "D24S8" }, { DXGI_FORMAT_R24_UNORM_X8_TYPELESS, "R24X8" }, { DXGI_FORMAT_D32_FLOAT, "D32F" } };
+    ID3D11Device *b = NULL;
+    ID3D11DeviceContext *bc = NULL;
+    IDXGIAdapter3 *ad = NULL;
+    D3D_FEATURE_LEVEL got = (D3D_FEATURE_LEVEL)0;
+    HRESULT hr;
+    ULONGLONG t = GetTickCount64();
+    char s[400] = "", one[80] = "-", two[80] = "-";
+    int n = 0, i;
+
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, lv, 3, D3D11_SDK_VERSION, &b, &got, &bc);
+    if (SUCCEEDED(hr)) {
+        uwp_d3d_share(a, b, bc, 0, one, sizeof one);
+        uwp_d3d_share(a, b, bc, 1, two, sizeof two);
+        for (i = 0; i < (int)(sizeof fmt / sizeof fmt[0]); i++) {
+            UINT u = 0, q = 0;
+            ID3D11Device_CheckFormatSupport(b, fmt[i].f, &u);
+            ID3D11Device_CheckMultisampleQualityLevels(b, fmt[i].f, 4, &q);
+            n += snprintf(s + n, sizeof s - n, " %s %x/%u", fmt[i].n, u, q);
+        }
+    }
+    fprintf(stderr, "graphics: a second Direct3D device: 0x%lx, level %x; a picture for both devices: %s, with a lock: %s; %u ms\n",
+            (unsigned long)hr, got, one, two, (unsigned)(GetTickCount64() - t));
+    if (n) fprintf(stderr, "graphics: its formats:%s\n", s);
+    if (adapter && SUCCEEDED(IDXGIAdapter_QueryInterface(adapter, &UWP_IID_IDXGIAdapter3, (void **)&ad)) && ad) {
+        DXGI_QUERY_VIDEO_MEMORY_INFO v[2];
+        ZeroMemory(v, sizeof v);
+        IDXGIAdapter3_QueryVideoMemoryInfo(ad, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &v[0]);
+        IDXGIAdapter3_QueryVideoMemoryInfo(ad, 0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &v[1]);
+        fprintf(stderr, "graphics: memory that this app may use: %llu + %llu MB, in use: %llu + %llu MB\n", v[0].Budget >> 20, v[1].Budget >> 20,
+                v[0].CurrentUsage >> 20, v[1].CurrentUsage >> 20);
+        IDXGIAdapter3_Release(ad);
+    }
+    fflush(stderr);
+    if (bc) { ID3D11DeviceContext_ClearState(bc); ID3D11DeviceContext_Flush(bc); ID3D11DeviceContext_Release(bc); }
+    if (b) ID3D11Device_Release(b);
+}
+
 /* Returns the back buffer texture (ID3D11Texture2D*) or NULL. Called on QEMU's main loop thread. */
 void *uwp_d3d_create(void *d3d11_device)
 {
@@ -67,6 +204,7 @@ void *uwp_d3d_create(void *d3d11_device)
     hr = IDXGIDevice_GetAdapter(dxdev, &adapter);
     IDXGIDevice_Release(dxdev);
     if (FAILED(hr)) { snprintf(g_err, sizeof g_err, "GetAdapter 0x%08lx", (unsigned long)hr); return NULL; }
+    uwp_d3d_look(dev, adapter);
     hr = IDXGIAdapter_GetParent(adapter, &UWP_IID_IDXGIFactory2, (void **)&factory);
     IDXGIAdapter_Release(adapter);
     if (FAILED(hr)) { snprintf(g_err, sizeof g_err, "IDXGIFactory2 0x%08lx", (unsigned long)hr); return NULL; }
@@ -228,15 +366,6 @@ int uwp_d3d_present(void)
 {
     HRESULT hr;
     if (!g_sc) return 0;
-    {   /* only in the quick engine: a screen that is not ready for so many ms after each picture */
-        static int busy = -1;
-        static ULONGLONG last;
-        ULONGLONG t = GetTickCount64();
-
-        if (busy < 0) busy = getenv("UWP_BUSY") ? atoi(getenv("UWP_BUSY")) : 0;
-        if (busy && t - last < (ULONGLONG)busy) return 0;
-        last = t;
-    }
     hr = IDXGISwapChain1_Present(g_sc, 0, DXGI_PRESENT_DO_NOT_WAIT);
     return hr == DXGI_ERROR_WAS_STILL_DRAWING ? 0 : 1;
 }

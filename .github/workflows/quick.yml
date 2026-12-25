@@ -195,6 +195,8 @@ jobs:
           python native/patch_qemu_gputhread.py
           # The "turbo" engine: our own work on QEMU's code generator (see native/tcg/apply.py)
           if [ "${{ matrix.name }}" = "turbo" ]; then python native/tcg/apply.py qemu-src; fi
+          # Only in this test build: a profile of the virtual CPUs (UWP_PROF=<file>)
+          python native/enginetest/prof.py qemu-src
 
       - name: Configure QEMU
         run: |
