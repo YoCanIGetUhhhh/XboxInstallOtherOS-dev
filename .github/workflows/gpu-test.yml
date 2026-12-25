@@ -86,7 +86,7 @@ jobs:
           which zstd; U=http://archive.ubuntu.com/ubuntu
           python ../native/gpu/get_kernel_gpu.py $U noble-updates
           python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
-          python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko usr/bin/dxttest=../native/gpu/dxttest
+          python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko ../native/gpu/dxttest=usr/bin/dxttest
           ls -l
       - name: Run the tests
         if: env.TESTS != ''
