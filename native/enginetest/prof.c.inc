@@ -20,14 +20,11 @@ typedef struct ProfRec {
     char name[TASK_NAME];
 } ProfRec;
 
-enum { PROF_CODE = 1, PROF_ENGINE, PROF_OTHER, PROF_BLOCK, PROF_WRITE, PROF_MODULE, PROF_START, PROF_STEPS };
+enum { PROF_CODE = 1, PROF_ENGINE, PROF_OTHER, PROF_BLOCK, PROF_WRITE, PROF_MODULE, PROF_START, PROF_STEPS, PROF_GONE };
 #define PROF_BUF    (1u << 20)
-#define PROF_HIST   (1u << 21)
 
 static ProfRec *prof_buf;
 static uint32_t prof_n, prof_done;
-static uint64_t *prof_hist;             /* what became of the last block at this physical address */
-static uint32_t *prof_last;             /* its flags */
 static FILE *prof_file;
 static int64_t prof_t0;
 static uintptr_t prof_text, prof_text_end;
@@ -53,9 +50,26 @@ static ProfRec *prof_new(void)
     return r;
 }
 
-static uint32_t prof_hash(uint64_t phys)
+/* A hash of the code of the guest: the same for the same code in another place.  Only 1 of 8 blocks is looked at, always the same. */
+static uint32_t prof_key(TranslationBlock *tb)
 {
-    return (phys * 0x9e3779b97f4a7c15ull) >> 43;
+    uint64_t phys = tb_page_addr0(tb), h = tb->flags * 0x9e3779b97f4a7c15ull ^ tb->size;
+    const uint8_t *g;
+    unsigned n;
+
+    if (phys == -1) {
+        return 1;
+    }
+    g = qemu_map_ram_ptr(NULL, phys);
+    n = MIN(tb->size, -(phys | TARGET_PAGE_MASK));
+    for (unsigned i = 0; i < n; i += 8) {
+        uint64_t w = 0;
+
+        memcpy(&w, g + i, MIN(8, n - i));
+        h = (h ^ w) * 0xff51afd7ed558ccdull;
+        h ^= h >> 32;
+    }
+    return h;
 }
 
 static void prof_name(CPUState *cs, char *name)
@@ -71,35 +85,24 @@ static void prof_name(CPUState *cs, char *name)
 /* A block has been made (0) or was found in the file with saved code (1). */
 static void prof_block(CPUState *cs, TranslationBlock *tb, int from)
 {
-    uint64_t phys = tb_page_addr0(tb);
-    uint32_t h = prof_hash(phys), fl = tb->flags * 31 + (uint32_t)tb->cs_base + tb->cflags * 7;
-    uint64_t was = prof_hist[h];
-    uint32_t why = 0, age = 0, last = prof_last[h];
+    static uint64_t bytes;
+    unsigned size = tb->tc.size + tb->search_offset + tb->icount * 13 / 4 + 8;
+    uint64_t sum = qatomic_fetch_add(&bytes, size);
+    uint32_t key = prof_key(tb);
 
-    if ((was >> 16) == phys && was) {
-        uint32_t now = prof_ms() >> 4;
-
-        /* 2: something was written to the block, 3: thrown away to make room, 4: replaced by a better one */
-        why = (was >> 12) & 15;
-        age = (now - (was & 4095)) & 4095;      /* in steps of 16 ms, up to a minute */
-        if (why == 1) {
-            why = last == fl ? 6 : 7;           /* it is still there: with the same flags, with others */
-        }
-    }
-    prof_hist[h] = phys << 16 | 1 << 12 | ((prof_ms() >> 4) & 4095);
-    prof_last[h] = fl;
-    if ((++cs->prof_blocks & 7) == 0) {
+    tb->prof_key = key;
+    if ((key & 7) == 0) {
         ProfRec *r = prof_new();
 
         r->cpu = cs->cpu_index;
         r->in = from;
         r->cpl = tb->flags & HF_CPL_MASK;
         r->addr = tb->pc;
-        r->guest = phys;
-        r->caller[0] = why;
-        r->caller[1] = age;
-        r->caller[2] = tb->size;
-        r->extra = tb->flags;
+        r->guest = tb_page_addr0(tb);
+        r->caller[0] = key;
+        r->caller[1] = sum >> 10;               /* so many KB have been made before */
+        r->caller[2] = size | tb->size << 16;
+        r->extra = tb->flags ^ tb->cflags << 16 ^ tb->cs_base;
         prof_name(cs, r->name);
         qatomic_store_release(&r->kind, PROF_BLOCK);
     }
@@ -107,11 +110,14 @@ static void prof_block(CPUState *cs, TranslationBlock *tb, int from)
 
 static void prof_gone(TranslationBlock *tb, int why)
 {
-    uint64_t phys = tb_page_addr0(tb);
-    uint32_t h = prof_hash(phys);
+    if ((tb->prof_key & 7) == 0) {
+        ProfRec *r = prof_new();
 
-    if ((prof_hist[h] >> 16) == phys) {
-        prof_hist[h] = phys << 16 | why << 12 | ((prof_ms() >> 4) & 4095);
+        r->in = why;
+        r->guest = tb_page_addr0(tb);
+        r->caller[0] = tb->prof_key;
+        r->extra = tb->flags ^ tb->cflags << 16 ^ tb->cs_base;
+        qatomic_store_release(&r->kind, PROF_GONE);
     }
 }
 
@@ -343,8 +349,6 @@ static void prof_start(void)
         }
     }
     prof_buf = g_new0(ProfRec, PROF_BUF);
-    prof_hist = g_new0(uint64_t, PROF_HIST);
-    prof_last = g_new0(uint32_t, PROF_HIST);
     prof_t0 = get_clock();
     r = prof_new();
     r->addr = g_get_real_time();

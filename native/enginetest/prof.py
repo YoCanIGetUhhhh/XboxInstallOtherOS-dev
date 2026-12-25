@@ -23,6 +23,10 @@ sub("include/hw/core/cpu.h", [("""    uint32_t time_blocks;
     uint32_t prof_blocks;
     uint8_t prof_from;
 """)])
+sub("include/exec/translation-block.h", [("""    uint32_t jmp_dest[2];
+};""", """    uint32_t jmp_dest[2];
+    uint32_t prof_key;
+};""")])
 sub("accel/tcg/cpu-exec.c", [("""                cpu->time_blocks++;
 """, """                cpu->time_blocks++;
                 if (unlikely(uwp_prof_block)) {
