@@ -1,0 +1,6 @@
+110 double 60 38
+150 shot a
+165 click 120 703
+180 type wget -qO- 10.0.2.2:8000/info.sh | sh
+183 key 28
+215 shot b

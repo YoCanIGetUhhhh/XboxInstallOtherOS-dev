@@ -1,0 +1,8 @@
+110 click 87 703
+160 shot a
+162 down 29
+162.2 key 38
+162.4 up 29
+163 type http://10.0.2.2:8000/page.html
+165 key 28
+200 shot b

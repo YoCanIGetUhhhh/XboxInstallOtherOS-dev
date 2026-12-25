@@ -1,2 +1,3 @@
 # engine|seconds|script|variables|boot
-turbo|900|||d
+quick|240|look.txt||d
+quick|230|fox.txt||d

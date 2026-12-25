@@ -1,0 +1,4 @@
+# started inside of Mint: wget -qO- 10.0.2.2:8000/info.sh | sh
+( uname -a; cat /proc/cmdline; grep -i "pretty\|codename" /etc/os-release; free -m; nproc; df -h /; lsblk; ls -d /usr/lib/live-installer /usr/share/live-installer /usr/bin/*installer* 2>/dev/null; cat ~/Desktop/*.desktop 2>/dev/null
+  glxinfo -B 2>&1 | head -40; es2_info 2>/dev/null | head -5; xrandr | head -5; ps aux --sort=-%cpu | head -15; amixer -c0 2>&1 | head -20; wpctl status 2>&1 | head -30; sudo -n dmesg 2>/dev/null | grep -i "error\|fail\|virtio\|drm" | tail -40 ) > /tmp/i.txt 2>&1
+wget -qO- --post-file=/tmp/i.txt http://10.0.2.2:8000/info; for f in $(find / -xdev \( -name "*live-installer*" -o -name "*mint-installer*" -o -name "mintinstaller*" \) -not -path "/proc/*" 2>/dev/null | head -40); do echo "$f"; done > /tmp/j.txt; wget -qO- --post-file=/tmp/j.txt http://10.0.2.2:8000/files

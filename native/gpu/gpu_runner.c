@@ -347,6 +347,20 @@ static DWORD WINAPI heap_thread(void *u)
     }
 }
 
+/* An English keyboard: the numbers of the keys of a PC */
+static void type_text(void (*keyf)(int, int), const char *q)
+{
+    static const char low[] = "\0\0331234567890-=\b\tqwertyuiop[]\n\0asdfghjkl;'`\0\\zxcvbnm,./\0*\0 ", up[] = "\0\033!@#$%^&*()_+\b\tQWERTYUIOP{}\n\0ASDFGHJKL:\"~\0|ZXCVBNM<>?\0*\0 ";
+    for (; *q; q++) {
+        int k, sh = 0;
+        for (k = 1; k < (int)sizeof low - 1; k++) if (low[k] == *q) break;
+        if (k == sizeof low - 1) { sh = 1; for (k = 1; k < (int)sizeof up - 1; k++) if (up[k] == *q) break; if (k == sizeof up - 1) continue; }
+        if (sh) { keyf(42, 1); Sleep(30); }
+        keyf(k, 1); Sleep(35); keyf(k, 0); Sleep(35);
+        if (sh) { keyf(42, 0); Sleep(30); }
+    }
+}
+
 static DWORD WINAPI app_thread(void *u)
 {
     int (*get)(BYTE *, int, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_get_frame");
@@ -357,8 +371,8 @@ static DWORD WINAPI app_thread(void *u)
     static BYTE buf[2560 * 1600 * 4];
     void (*keyf)(int, int) = (void *)GetProcAddress(engine, "qemu_dll_key");
     /* UWP_SCRIPT=<file>: lines "seconds abs x y buttons" (0..32767), "seconds click x y" (pixels of 1280 x 720), "seconds key number", "seconds shot name" */
-    static struct { double t; char what[12]; int a, b, c; char n[40]; } sc[400]; int nsc = 0, isc = 0;
-    if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); nsc++; } } if (f) fclose(f); }
+    static struct { double t; char what[12]; int a, b, c; char n[40], line[200]; } sc[400]; int nsc = 0, isc = 0;
+    if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); { char *q = strstr(l, sc[nsc].what) + strlen(sc[nsc].what) + 1; snprintf(sc[nsc].line, 200, "%s", q); sc[nsc].line[strcspn(sc[nsc].line, "\r\n")] = 0; } nsc++; } } if (f) fclose(f); }
     int every = getenv("UWP_SHOT_EVERY") ? atoi(getenv("UWP_SHOT_EVERY")) : 20, panel = getenv("UWP_PANEL") != NULL, mouse = getenv("UWP_MOUSE") != NULL;
     int w = 0, h = 0, seq = -1, n = 0, attached = 0, frames = 0, asked = 0, last_frames = 0, last_direct = 0;
     DWORD t0 = GetTickCount(), next = every * 1000, tick = 0, rep = 10000;
@@ -374,6 +388,9 @@ static DWORD WINAPI app_thread(void *u)
             if (!strcmp(sc[isc].what, "abs") && absm) absm(sc[isc].a, sc[isc].b, 0, sc[isc].c);
             else if ((!strcmp(sc[isc].what, "click") || !strcmp(sc[isc].what, "double")) && absm) { int x = sc[isc].a * 32767 / 1280, y = sc[isc].b * 32767 / 720; absm(x, y, 0, 0); Sleep(300); for (int k = 0; k < (sc[isc].what[0] == 'd' ? 2 : 1); k++) { absm(x, y, 0, 1); Sleep(90); absm(x, y, 0, 0); Sleep(110); } }
             else if (!strcmp(sc[isc].what, "key") && keyf) { keyf(sc[isc].a, 1); Sleep(60); keyf(sc[isc].a, 0); }
+            else if (!strcmp(sc[isc].what, "down") && keyf) keyf(sc[isc].a, 1);
+            else if (!strcmp(sc[isc].what, "up") && keyf) keyf(sc[isc].a, 0);
+            else if (!strcmp(sc[isc].what, "type") && keyf) type_text(keyf, sc[isc].line);
             else if (!strcmp(sc[isc].what, "shot")) next = 0;
             printf("script %.1f %s %s\n", t / 1000.0, sc[isc].what, sc[isc].n); fflush(stdout); isc++;
         }

@@ -48,6 +48,7 @@ jobs:
           [ -f quick/qemu.dll ] && cp quick/qemu.dll test/app/qemu_quick.dll
           df -h . /c | cat; cd test; curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; python -m pip install -q pillow; cp ../native/gpu/mint/*.txt .
+          cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/mint/
       - name: Linux Mint
         run: |
           cd test; grep -v "^#" ../native/gpu/mint/tests.txt | tr -d '\r' | while IFS='|' read -r e t s v b; do [ -n "$e" ] && bash ../native/gpu/mint/minttest.sh "$e" "$t" "$s" "$v" "$b" 2>&1 < /dev/null; done
