@@ -1,5 +1,5 @@
 # In the guest, read by xff.sh: space that is freed goes back to the host; the host's storage is full for a while
-S="sudo -n"; D=/dev/vdb; E=/dev/vdc; $S modprobe virtio_blk 2>/dev/null; lsblk -D 2>&1 | sed 's/^/XFF lsblk /'
+S="sudo -n"; say "disk script"; D=/dev/vdb; E=/dev/vdc; $S modprobe virtio_blk 2>/dev/null; lsblk -D 2>&1 | sed 's/^/XFF lsblk /'
 sum() { $S sh -c "echo 3 > /proc/sys/vm/drop_caches"; sha256sum "$1" | cut -c1-16; }
 say "mkfs"; $S mkfs.ext4 -q $D 2>&1 | tail -3 | sed 's/^/XFF mkfs /'; $S mkdir -p /mnt/t; $S mount $D /mnt/t && $S chmod 777 /mnt/t; $S sync; sleep 4; say "made"
 dd if=/dev/urandom of=/tmp/r bs=1M count=100 2>/dev/null; cp /tmp/r /mnt/t/keep; $S sync; A=$(sum /mnt/t/keep)

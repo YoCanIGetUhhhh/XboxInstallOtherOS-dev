@@ -26,9 +26,9 @@ args = ["app/gpu_runner.exe", W + "/app/qemu_quick.dll", W + "/out.txt", "qemu-s
         "-cpu", "max,-la57,-pku,-3dnow,-3dnowext", "-smp", "3", "-m", "3072", "-nodefaults", "-monitor", "tcp:127.0.0.1:4446,server=on,wait=off", "-serial", "file:" + W + "/serial.txt",
         "-display", "none", "-vga", "std", "-kernel", "vmlinuz", "-initrd", "initrd.img",
         "-drive", "file=" + W + "/disk.img,format=raw,if=none,id=hd0,snapshot=on", "-device", "virtio-blk-pci,drive=hd0",
+        "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0,romfile=",
         "-drive", "file=S:/vdb.img,format=raw,if=none,id=hd1,cache=writeback,aio=threads,discard=unmap", "-device", "virtio-blk-pci,drive=hd1",
         "-drive", "file=S:/vdc.img,format=raw,if=none,id=hd2,cache=writeback,aio=threads,discard=unmap", "-device", "virtio-blk-pci,drive=hd2",
-        "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0,romfile=",
         "-append", "root=/dev/vda rw console=ttyS0 console=tty0 loglevel=4 systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service panic=-1 script=http://10.0.2.2:8000/disk.sh", "-no-reboot"]
 p = subprocess.Popen(args, env=env, stdout=open("runner.txt", "w"), stderr=subprocess.STDOUT)
 
