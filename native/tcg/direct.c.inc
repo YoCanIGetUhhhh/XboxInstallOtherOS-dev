@@ -1898,6 +1898,7 @@ typedef struct DAddr {
 
 typedef struct DHost {
     TCGReg reg;
+    int index;                  /* a register to be added, or -1 */
     int ofs;
     TCGLabelQemuLdst *l;        /* the slow path, or NULL */
 } DHost;
@@ -2123,6 +2124,7 @@ static DHost d_access(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGTyp
     tcg_debug_assert(size == acc->size && (acc->wr || !wr));
     if (q) {
         h.reg = q->reg;
+        h.index = -1;
         h.ofs = acc->ofs - q->ofs0;
         h.l = NULL;
         return h;
@@ -2171,7 +2173,7 @@ static DHost d_access(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGTyp
     l->bail_pc = s->bail_pc;
     l->bail_cc = s->bail_cc;
     l->own_check = lo != 0 || hi != size - 1 || all_wr != wr;
-    tcg_out_flat_check(s, l, k, a.reg, g, t, a.disp, oi, all_wr, lo, hi);
+    h.index = tcg_out_flat_check(s, l, k, a.reg, g, t, a.disp, oi, all_wr, lo, hi, !more) ? a.reg : -1;
     if (more) {
         q = &c->group[c->nb_groups++];
         q->sym = acc->sym;
@@ -2187,6 +2189,18 @@ static DHost d_access(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGTyp
     h.ofs = a.disp;
     h.l = l;
     return h;
+}
+
+/* An instruction with this operand in memory, the other one is @r */
+static void d_mem(DCtx *c, int opc, int r, const DHost *h)
+{
+    tcg_out_modrm_sib_offset(c->s, opc, r, h->reg, h->index, 0, h->ofs);
+}
+
+/* Load or store @r. */
+static void d_value(DCtx *c, TCGReg r, const DHost *h, bool aligned, MemOp mop, TCGType type, bool is_ld)
+{
+    tcg_out_x86_access_at(c->s, r, h->ofs, h->reg, h->index, aligned, make_memop_idx(mop, c->d->mmu_idx), type, is_ld, 0);
 }
 
 /* The access is done. */
@@ -2217,7 +2231,7 @@ static void d_load(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGReg r)
 {
     DHost h = d_access(c, i, n, a, mop, TCG_TYPE_I64, true, false, r);
 
-    tcg_out_x86_access(c->s, r, h.ofs, h.reg, false, make_memop_idx(mop, c->d->mmu_idx), TCG_TYPE_I64, true, 0);
+    d_value(c, r, &h, false, mop, TCG_TYPE_I64, true);
     d_done(c, &h);
 }
 
@@ -2225,7 +2239,7 @@ static void d_store(DCtx *c, const DInsn *i, int n, DAddr a, MemOp mop, TCGReg r
 {
     DHost h = d_access(c, i, n, a, mop, TCG_TYPE_I64, false, true, r);
 
-    tcg_out_x86_access(c->s, r, h.ofs, h.reg, false, make_memop_idx(mop, c->d->mmu_idx), TCG_TYPE_I64, false, 0);
+    d_value(c, r, &h, false, mop, TCG_TYPE_I64, false);
     d_done(c, &h);
 }
 
@@ -2365,9 +2379,9 @@ static void d_alu(DCtx *c, const DInsn *i)
                 d_alu_op(c, i, r, src);
             } else {
                 h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, true, true, -1);
-                tcg_out_x86_access(s, r, h.ofs, h.reg, false, make_memop_idx(i->ot, c->d->mmu_idx), TCG_TYPE_I64, true, 0);
+                d_value(c, r, &h, false, i->ot, TCG_TYPE_I64, true);
                 d_alu_op(c, i, r, src);
-                tcg_out_x86_access(s, r, h.ofs, h.reg, false, make_memop_idx(i->ot, c->d->mmu_idx), TCG_TYPE_I64, false, 0);
+                d_value(c, r, &h, false, i->ot, TCG_TYPE_I64, false);
                 d_done(c, &h);
             }
             if (keep) {
@@ -2387,17 +2401,17 @@ static void d_alu(DCtx *c, const DInsn *i)
         d_lock(c, i);
         if (i->has_imm) {
             if (i->ot == MO_8) {
-                tcg_out_modrm_offset(s, OPC_ARITH_EbIb, i->op, h.reg, h.ofs);
+                d_mem(c, OPC_ARITH_EbIb, i->op, &h);
                 tcg_out8(s, i->imm);
             } else if (d_simm8(i)) {
-                tcg_out_modrm_offset(s, OPC_ARITH_EvIb + (ext & ~1), i->op, h.reg, h.ofs);
+                d_mem(c, OPC_ARITH_EvIb + (ext & ~1), i->op, &h);
                 tcg_out8(s, i->imm);
             } else {
-                tcg_out_modrm_offset(s, OPC_ARITH_EvIz + (ext & ~1), i->op, h.reg, h.ofs);
+                d_mem(c, OPC_ARITH_EvIz + (ext & ~1), i->op, &h);
                 d_imm(s, i->imm, i->ot);
             }
         } else {
-            tcg_out_modrm_offset(s, opc + ext + (i->ot == MO_8 ? P_REXB_R : 0), src, h.reg, h.ofs);
+            d_mem(c, opc + ext + (i->ot == MO_8 ? P_REXB_R : 0), src, &h);
         }
         d_done(c, &h);
         if (h.l && cmp && !h.l->group) {
@@ -2428,7 +2442,7 @@ static void d_alu(DCtx *c, const DInsn *i)
             }
         } else {
             h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, true, false, -1);
-            tcg_out_modrm_offset(s, (opc | 2) + ext + (i->ot == MO_8 ? P_REXB_R : 0), dst, h.reg, h.ofs);
+            d_mem(c, (opc | 2) + ext + (i->ot == MO_8 ? P_REXB_R : 0), dst, &h);
             d_done(c, &h);
             if (h.l && !h.l->group) {
                 tcg_insn_unit *p = s->code_ptr;
@@ -2553,10 +2567,10 @@ static void d_test(DCtx *c, const DInsn *i)
         } else {
             h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, true, false, -1);
             if (i->has_imm) {
-                tcg_out_modrm_offset(s, OPC_GRP3_Eb + ext, EXT3_TESTi, h.reg, h.ofs);
+                d_mem(c, OPC_GRP3_Eb + ext, EXT3_TESTi, &h);
                 d_imm(s, i->imm, i->ot);
             } else {
-                tcg_out_modrm_offset(s, OPC_TESTB + ext + (i->ot == MO_8 ? P_REXB_R : 0), src, h.reg, h.ofs);
+                d_mem(c, OPC_TESTB + ext + (i->ot == MO_8 ? P_REXB_R : 0), src, &h);
             }
             d_done(c, &h);
             if (h.l && !h.l->group) {
@@ -2609,7 +2623,7 @@ static void d_mov(DCtx *c, const DInsn *i)
             DAddr a = d_address(c, i);
             DHost h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, false, true, -1);
 
-            tcg_out_modrm_offset(s, OPC_MOVB_EvIz + ext, 0, h.reg, h.ofs);
+            d_mem(c, OPC_MOVB_EvIz + ext, 0, &h);
             d_imm(s, i->imm, i->ot);
             d_done(c, &h);
             if (h.l && !h.l->group) {
@@ -2774,7 +2788,7 @@ static void d_movx(DCtx *c, const DInsn *i)
             d_ready(c, i, 0);
             r = d_def(c, i->dreg);
             h = d_access(c, i, 0, a, i->ot2, type, true, false, r);
-            tcg_out_x86_access(s, r, h.ofs, h.reg, false, make_memop_idx(i->ot2, c->d->mmu_idx), type, true, 0);
+            d_value(c, r, &h, false, i->ot2, type, true);
             d_done(c, &h);
         }
         d_set(c, i->dreg);
@@ -2870,7 +2884,7 @@ static void d_lock_incdec(DCtx *c, const DInsn *i)
     d_movi(c, r, i->op ? -1 : 1);
     h = d_access(c, i, 0, d_address(c, i), i->ot, TCG_TYPE_I64, true, true, -1);
     d_lock(c, i);
-    tcg_out_modrm_offset(s, (0xc0 | P_EXT) + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, h.reg, h.ofs);
+    d_mem(c, (0xc0 | P_EXT) + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, &h);
     d_done(c, &h);
     tcg_out_modrm(s, 0xfe + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_RM : 0), i->op, r);
     c->hv = 0;                  /* CF of the host is the one of XADD */
@@ -2883,7 +2897,7 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
     TCGContext *s = c->s;
     int ext = d_size(i->ot), b8 = i->ot == MO_8 ? P_REXB_RM : 0, k = DK_RESULT, fa = i->dreg, fb = D_NONE;
     bool keep = i->fw && d_keep(c, i), split = i->mem && c->d->no_group;
-    DHost h = { .reg = 0 };
+    DHost h = { .reg = 0, .index = -1 };
     TCGReg r, v;
 
     if (i->lock && i->kind == D_INCDEC && (i->need & DF_C) && (i->need & i->fw)) {
@@ -2905,7 +2919,7 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
                 c->fail = true;         /* flags of before, which are only in memory now */
             }
             d_lock(c, i);
-            tcg_out_modrm_offset(s, opc + ext, sub, h.reg, h.ofs);
+            d_mem(c, opc + ext, sub, &h);
             if (imm >= 0) {
                 tcg_out8(s, imm);
             }
@@ -2916,7 +2930,7 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
             return;
         }
         /* The flags are needed later, so keep the value. */
-        tcg_out_x86_access(s, r, h.ofs, h.reg, false, make_memop_idx(i->ot, c->d->mmu_idx), TCG_TYPE_I64, true, 0);
+        d_value(c, r, &h, false, i->ot, TCG_TYPE_I64, true);
     } else {
         r = i->dreg >= D_AH ? d_use8(c, i->dreg) : d_use(c, i->dreg);
     }
@@ -2955,7 +2969,7 @@ static void d_one(DCtx *c, const DInsn *i, int opc, int sub, int imm)
     if (split) {
         fa = keep ? d_hold(c, r) : D_NONE;
     } else if (i->mem) {
-        tcg_out_x86_access(s, r, h.ofs, h.reg, false, make_memop_idx(i->ot, c->d->mmu_idx), TCG_TYPE_I64, false, 0);
+        d_value(c, r, &h, false, i->ot, TCG_TYPE_I64, false);
         d_done(c, &h);
         fa = d_hold(c, r);
     } else if (i->dreg >= D_AH) {
@@ -3205,7 +3219,7 @@ static void d_push(DCtx *c, const DInsn *i)
     } else if (i->has_imm) {
         DHost h = d_access(c, i, 0, d_stack(c, i, 0, D_RSP, -size), word, TCG_TYPE_I64, false, true, -1);
 
-        tcg_out_modrm_offset(s, OPC_MOVL_EvIz + d_rexw(word), 0, h.reg, h.ofs);
+        d_mem(c, OPC_MOVL_EvIz + d_rexw(word), 0, &h);
         tcg_out32(s, i->imm);
         d_done(c, &h);
         if (h.l && !h.l->group) {
@@ -3268,7 +3282,7 @@ static void d_xchg_mem(DCtx *c, const DInsn *i, int opc)
     DHost h = d_access(c, i, 0, d_address(c, i), i->ot, TCG_TYPE_I64, true, true, -1);
 
     d_lock(c, i);
-    tcg_out_modrm_offset(c->s, opc + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, h.reg, h.ofs);
+    d_mem(c, opc + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, &h);
     d_done(c, &h);
     d_set(c, i->sreg);
 }
@@ -3284,7 +3298,7 @@ static void d_cmpxchg(DCtx *c, const DInsn *i)
     tcg_out_mov(s, TCG_TYPE_I64, TCG_REG_RAX, d_pin[0]);
     h = d_access(c, i, 0, d_address(c, i), i->ot, TCG_TYPE_I64, true, true, -1);
     d_lock(c, i);
-    tcg_out_modrm_offset(s, (0xb0 | P_EXT) + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, h.reg, h.ofs);
+    d_mem(c, (0xb0 | P_EXT) + d_size(i->ot) + (i->ot == MO_8 ? P_REXB_R : 0), r, &h);
     d_done(c, &h);
     if (i->ot == MO_32) {
         /* The upper half only changes with the lower one. */
@@ -3326,7 +3340,7 @@ static void d_bt(DCtx *c, const DInsn *i)
             c->fail = true;             /* flags of before, which are only in memory now */
         }
         d_lock(c, i);
-        tcg_out_modrm_offset(s, OPC_GRPBT + ext, i->op, h.reg, h.ofs);
+        d_mem(c, OPC_GRPBT + ext, i->op, &h);
         tcg_out8(s, i->imm);
         d_done(c, &h);
         d_new_flags(c, i, DK_NONE, 0, 0, 0);
@@ -3395,7 +3409,7 @@ static void d_vector(DCtx *c, const DInsn *i)
         if (i->mem) {
             a = d_address(c, i);
             h = d_access(c, i, 0, a, mop, TCG_TYPE_V128, true, false, x);
-            tcg_out_x86_access(s, x, h.ofs, h.reg, true, make_memop_idx(mop, c->d->mmu_idx), TCG_TYPE_V128, true, 0);
+            d_value(c, x, &h, true, mop, TCG_TYPE_V128, true);
             d_done(c, &h);
         } else {
             tcg_out_vex_modrm_offset(s, ld[i->ot - MO_32], x, 0, TCG_AREG0, d_xmm(c, i->sreg));
@@ -3412,7 +3426,7 @@ static void d_vector(DCtx *c, const DInsn *i)
         }
         tcg_out_vex_modrm_offset(s, OPC_MOVDQU_VxWx, x, 0, TCG_AREG0, d_xmm(c, i->sreg));
         h = d_access(c, i, 0, a, mop, TCG_TYPE_V128, false, true, x);
-        tcg_out_x86_access(s, x, h.ofs, h.reg, true, make_memop_idx(mop, c->d->mmu_idx), TCG_TYPE_V128, false, 0);
+        d_value(c, x, &h, true, mop, TCG_TYPE_V128, false);
         d_done(c, &h);
         break;
     case D_XMOV:
