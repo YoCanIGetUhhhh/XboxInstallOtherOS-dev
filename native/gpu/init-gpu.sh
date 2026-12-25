@@ -11,6 +11,7 @@ arg() { $b sed -n "s/.*\b$1=\([^ ]*\).*/\1/p" /proc/cmdline; }
 echo "GPUTEST start $($b cut -d' ' -f1 /proc/uptime)"
 run() { n=$1; shift; "$@" > /tmp/o.txt 2>&1; r=$?; }
 run info glmark2-es2-drm --off-screen -s 64x64 -b build:duration=0.1; $b grep -i "GL_RENDERER\|GL_VERSION" /tmp/o.txt | $b sed 's/^ */GPUTEST /'
+run dxt dxttest; $b sed 's/^/GPUTEST /' /tmp/o.txt | $b head -30
 for i in 1 2; do
   run flip kmscube -c 200; echo "GPUTEST flip: $($b grep Rendered /tmp/o.txt | $b tail -1) (exit $r)"
 done

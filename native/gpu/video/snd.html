@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>snd</title><style>body{margin:0;background:#181818;color:#fff;font:15px sans-serif}video{width:1100px;height:619px;display:block;background:#000}</style>
+<video id=v playsinline></video><div id=t></div>
+<script>
+// a video with sound; meanwhile: how long does a small file from the network take, and how late are timers?  #file
+const v=document.getElementById('v'),t=document.getElementById('t'),f=(location.hash||'#vp9_tone_1080p30.webm').slice(1);
+let err='',loops=0,net=[],late=[];const q=()=>v.getVideoPlaybackQuality();let l=q(),lt=performance.now();
+v.addEventListener('error',()=>{err=' ERROR '+(v.error&&v.error.message)});v.addEventListener('ended',()=>{loops++;v.currentTime=0;v.play()});
+v.src=f;v.play().catch(e=>{err=' ERROR '+e});
+async function load(){for(;;){const a=performance.now();try{await(await fetch('small.txt?'+Math.random(),{cache:'no-store'})).text();net.push(performance.now()-a)}catch(e){err=' NET '+e}await new Promise(r=>setTimeout(r,10))}}
+function tick(){const a=performance.now();setTimeout(()=>{late.push(performance.now()-a-20);tick()},20)}
+const s=a=>{if(!a.length)return'-';a.sort((x,y)=>x-y);return a.length+'x '+(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1)+' (90%: '+a[a.length*9/10|0].toFixed(1)+', most '+a[a.length-1].toFixed(0)+') ms'};
+load();tick();
+setInterval(()=>{const a=q(),m=performance.now(),x=(m-lt)/1000,fps=(a.totalVideoFrames-l.totalVideoFrames)/x,dr=(a.droppedVideoFrames-l.droppedVideoFrames)/x;l=a;lt=m;
+ document.title='snd at '+v.currentTime.toFixed(1)+' s'+(v.muted?' muted':'')+': shown '+(fps-dr).toFixed(1)+'/s, dropped '+dr.toFixed(1)+'/s, loops '+loops+', small file '+s(net)+', timers late '+s(late)+err;t.textContent=document.title;net=[];late=[]},5000);
+</script>

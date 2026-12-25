@@ -68,6 +68,14 @@ jobs:
                       if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
           print(sorted(os.listdir("test/app")))
           PYEOF
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_turbo.dll; cp quick/pc-bios/* test/app/pc-bios/; fi
       - name: Build the test program and the small Linux
         run: |
           set -e
@@ -78,7 +86,7 @@ jobs:
           which zstd; U=http://archive.ubuntu.com/ubuntu
           python ../native/gpu/get_kernel_gpu.py $U noble-updates
           python ../native/pgo/make_deb_initrd.py small.cpio ../native/pgo/init-small.sh $U focal main busybox-static
-          python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko
+          python ../native/pgo/make_deb_initrd.py gpu.cpio ../native/gpu/init-gpu.sh $U noble,noble-updates main,universe glmark2-es2-drm,kmscube,busybox-static virtio_dma_buf.ko=virtio_dma_buf.ko virtio-gpu.ko=virtio-gpu.ko usr/bin/dxttest=../native/gpu/dxttest
           ls -l
       - name: Run the tests
         if: env.TESTS != ''
