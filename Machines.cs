@@ -504,11 +504,12 @@ namespace XboxVmHost
                 NewNameBox.Text = _nameSet;
             }
             NewSizeText.Text = _newSize + " GB";
-            NewAreaButton.Content = AreaName(_newDev) + ", " + AreaText(_newDev) + " free" + (DevOk ? "  (press to change)" : "");
+            NewAreaButton.Content = AreaName(_newDev) + ", " + AreaText(_newDev) + " free";
             FileInfo iso = _newIso.Length == 0 ? null : IsoFiles().Find(f => f.Name == _newIso);
             MoveIsoButton.Visibility = DevOk && iso != null && !InDev(iso.FullName) && !OneDrive() ? Visibility.Visible : Visibility.Collapsed;
+            MoveIsoCol.Width = MoveIsoButton.Visibility == Visibility.Visible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
             MoveIsoButton.IsEnabled = CopyIsoButton.IsEnabled = NewIsoButton.IsEnabled = CreateMachineButton.IsEnabled = !_copying;
-            NewIsoButton.Content = _newIso.Length > 0 ? _newIso + "  (press to change)" : IsoFiles().Count > 0 ? "none  (press to change)" : "none yet";
+            NewIsoButton.Content = _newIso.Length > 0 ? _newIso : IsoFiles().Count > 0 ? "none" : "none yet";
             NewSpaceText.Text = SizeHint();
         }
 

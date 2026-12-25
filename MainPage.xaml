@@ -169,7 +169,7 @@
                             </Grid>
                             <ScrollViewer x:Name="NewMachinePart" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                                 <StackPanel Margin="0,0,12,0">
-                                    <TextBlock Text="New machine" FontSize="20" FontWeight="SemiBold" Foreground="White" Margin="6,0,0,8"/>
+                                    <TextBlock Text="New machine" FontSize="20" FontWeight="SemiBold" Foreground="White" Margin="6,0,0,4"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="100"/>
@@ -184,9 +184,9 @@
                                             <RowDefinition Height="Auto"/>
                                         </Grid.RowDefinitions>
                                         <TextBlock Grid.Row="0" Text="Name" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="NewNameBox" MaxLength="40" FontSize="15" Margin="0,0,0,6" TextChanged="NewNameBox_TextChanged"/>
+                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="NewNameBox" MaxLength="40" FontSize="15" Margin="0,0,0,4" TextChanged="NewNameBox_TextChanged"/>
                                         <TextBlock Grid.Row="1" Text="Disk size" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                        <Grid Grid.Row="1" Grid.Column="1" Margin="0,0,0,6">
+                                        <Grid Grid.Row="1" Grid.Column="1" Margin="0,0,0,4">
                                             <Grid.ColumnDefinitions>
                                                 <ColumnDefinition Width="64"/>
                                                 <ColumnDefinition Width="*"/>
@@ -199,19 +199,20 @@
                                             <Button Grid.Column="2" x:Name="NewSizeMore" Content="+" AutomationProperties.Name="Bigger disk" Style="{StaticResource MenuButton}" HorizontalContentAlignment="Center" FontSize="20" FontWeight="Bold" Margin="0" Padding="0,1" Background="#2E7D5B" Click="NewSizeMore_Click"/>
                                         </Grid>
                                         <TextBlock Grid.Row="2" Text="Where" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                        <Button Grid.Row="2" Grid.Column="1" x:Name="NewAreaButton" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="NewAreaButton_Click"/>
+                                        <Button Grid.Row="2" Grid.Column="1" x:Name="NewAreaButton" Style="{StaticResource MenuButton}" Margin="0,0,0,4" Padding="14,3" Background="#474644" Click="NewAreaButton_Click"/>
                                         <TextBlock Grid.Row="3" Text="ISO file" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                        <Button Grid.Row="3" Grid.Column="1" x:Name="NewIsoButton" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="NewIsoButton_Click"/>
-                                        <Button Grid.Row="4" Grid.Column="1" x:Name="MoveIsoButton" Content="Move this ISO to the Dev storage" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="MoveIsoButton_Click"/>
-                                        <Button Grid.Row="5" Grid.Column="1" x:Name="CopyIsoButton" Content="Copy an ISO from a USB drive" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="CopyIsoButton_Click"/>
+                                        <Button Grid.Row="3" Grid.Column="1" x:Name="NewIsoButton" Style="{StaticResource MenuButton}" Margin="0,0,0,4" Padding="14,3" Background="#474644" Click="NewIsoButton_Click"/>
+                                        <Grid Grid.Row="4" Grid.ColumnSpan="2" Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition x:Name="MoveIsoCol" Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Button x:Name="MoveIsoButton" AutomationProperties.Name="Move this ISO to the Dev storage" Content="Move ISO to Dev storage" Style="{StaticResource MenuButton}" FontSize="14" Margin="0,0,4,0" Padding="6,4" HorizontalContentAlignment="Center" Background="#474644" Click="MoveIsoButton_Click"/>
+                                            <Button Grid.Column="1" x:Name="CopyIsoButton" AutomationProperties.Name="Copy an ISO from a USB drive" Content="Copy ISO from USB" Style="{StaticResource MenuButton}" FontSize="14" Margin="0" Padding="6,4" HorizontalContentAlignment="Center" Background="#474644" Click="CopyIsoButton_Click"/>
+                                        </Grid>
                                     </Grid>
-                                    <TextBlock x:Name="NewSpaceText" FontSize="14" Foreground="#E8A317" TextWrapping="Wrap" Margin="6,2,0,8"/>
-                                    <Button x:Name="CreateMachineButton" AutomationProperties.Name="Create and start the installer" Style="{StaticResource MainButton}" Padding="14,7,14,8" Margin="0" Click="CreateMachineButton_Click">
-                                        <StackPanel>
-                                            <TextBlock Text="Create and start the installer" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
-                                            <TextBlock Text="The disk only takes the space that is really used" FontSize="14" FontWeight="Normal" Foreground="#D0D0D0"/>
-                                        </StackPanel>
-                                    </Button>
+                                    <TextBlock x:Name="NewSpaceText" FontSize="14" Foreground="#E8A317" TextWrapping="Wrap" Margin="6,0,0,5"/>
+                                    <Button x:Name="CreateMachineButton" Content="Create and start the installer" Style="{StaticResource MainButton}" FontSize="18" Padding="14,4,14,6" Margin="0" Click="CreateMachineButton_Click"/>
                                 </StackPanel>
                             </ScrollViewer>
                             <TextBlock x:Name="MachineMsg" Grid.Row="1" FontSize="14" Foreground="#BFE8D5" TextWrapping="Wrap" Margin="6,6,6,0"/>

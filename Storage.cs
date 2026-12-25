@@ -332,6 +332,8 @@ namespace XboxVmHost
             try
             {
                 Point p = e.GetCurrentPoint(ChartCanvas).Position;
+                if (Math.Abs(p.X - _chartAt.X) + Math.Abs(p.Y - _chartAt.Y) < 0.5) return;     // the picture changed, not the pointer
+                _chartAt = p;
                 double dx = p.X - PieX, dy = p.Y - PieY;
                 if (dx * dx + dy * dy > 43 * 43) { PickSlice(-1); return; }
                 double at = Math.Atan2(dy, dx) + Math.PI / 2, a = 0;
@@ -345,7 +347,8 @@ namespace XboxVmHost
             catch { }
         }
 
-        private void StorageChart_PointerExited(object sender, PointerRoutedEventArgs e) { PickSlice(-1); }
+        private Point _chartAt;
+        private void StorageChart_PointerExited(object sender, PointerRoutedEventArgs e) { _chartAt = new Point(-1, -1); PickSlice(-1); }
 
         // With the controller or the keyboard: go to the chart, then left and right
         private void StorageChart_GotFocus(object sender, RoutedEventArgs e)
