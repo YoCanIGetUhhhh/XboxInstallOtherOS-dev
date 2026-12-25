@@ -31,4 +31,4 @@ rm -rf /r/var/cache/apt/archives/*.deb /r/var/lib/apt/lists/*; K=$(ls -t /r/boot
 umount /r/tmp /r/sys /r/dev/pts /r/dev /r/proc; umount /r; e2fsck -fy "$P" > /dev/null || true; resize2fs -M "$P" 2>&1 | tail -1
 B=$(dumpe2fs -h "$P" 2>/dev/null | awk '/^Block count/{print $3}'); S=$(dumpe2fs -h "$P" 2>/dev/null | awk '/^Block size/{print $3}'); echo "file system: $((B * S / 1048576)) MB"
 dd if="$P" of="$OUT/disk.img" bs=4M count=$(( (B * S + 4194303) / 4194304 )) conv=sparse status=none; losetup -d "$L"; rm -f "$W/disk.raw"; truncate -s $((B * S + 4 * 1073741824)) "$OUT/disk.img"; resize2fs "$OUT/disk.img" 2>&1 | tail -1; e2fsck -fn "$OUT/disk.img" | tail -1
-zstd -q -T0 -5 --rm "$OUT/disk.img" -o "$OUT/disk.img.zst"; ls -la "$OUT"
+zstd -q -T0 -5 --rm "$OUT/disk.img" -o "$OUT/disk.img.zst"; chmod -R a+rX "$OUT"; ls -la "$OUT"
