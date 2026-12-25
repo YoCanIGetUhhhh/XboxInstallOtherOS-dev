@@ -190,7 +190,7 @@
                                         <Button Grid.Row="3" Grid.Column="1" x:Name="CopyIsoButton" Content="Copy an ISO from a USB drive" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="CopyIsoButton_Click"/>
                                     </Grid>
                                     <TextBlock x:Name="NewSpaceText" FontSize="14" Foreground="#E8A317" Margin="6,2,0,8"/>
-                                    <Button x:Name="CreateMachineButton" Style="{StaticResource MainButton}" Padding="14,7,14,8" Margin="0" Click="CreateMachineButton_Click">
+                                    <Button x:Name="CreateMachineButton" AutomationProperties.Name="Create and start the installer" Style="{StaticResource MainButton}" Padding="14,7,14,8" Margin="0" Click="CreateMachineButton_Click">
                                         <StackPanel>
                                             <TextBlock Text="Create and start the installer" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
                                             <TextBlock Text="The disk only takes the space that is really used" FontSize="14" FontWeight="Normal" Foreground="#D0D0D0"/>

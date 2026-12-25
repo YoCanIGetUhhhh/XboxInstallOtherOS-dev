@@ -1,0 +1,60 @@
+name: The app itself on Windows
+on:
+  push:
+    branches: [appcheck]
+    paths: [uitest/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  ui:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build brings the engines
+        shell: bash
+        run: tr -d '\r' < uitest/run.txt | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Engines next to the app
+        shell: python
+        run: |
+          import glob, os, zipfile
+          def dlls(z):
+              have = {os.path.basename(f).lower() for f in glob.glob("*.dll")}
+              for m in z.namelist():
+                  if (m.lower().endswith(".dll") and "/" not in m and (m.lower().startswith(("qemu", "lib", "d3dcompiler")))) or m.startswith("pc-bios"): z.extract(m, ".")
+          for f in glob.glob("package/**/*.*", recursive=True):
+              if os.path.splitext(f)[1].lower() == ".msix" or (f.lower().endswith(".appx") and "XboxVmHost" in os.path.basename(f)):
+                  z = zipfile.ZipFile(f); print(f, len(z.namelist())); print([m for m in z.namelist() if m.lower().endswith(".dll")]); dlls(z)
+          print(sorted(glob.glob("*.dll")))
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build and install
+        shell: powershell
+        run: |
+          $uap = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Platforms\UAP"
+          $sdk = [string]@(Get-ChildItem $uap | Select-Object -ExpandProperty Name | Sort-Object { [version]$_ } -Descending)[0]
+          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Thomas" -KeyUsage DigitalSignature -FriendlyName "Test" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
+          $pw = ConvertTo-SecureString -String "xboxdev" -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath "$env:RUNNER_TEMP\test.pfx" -Password $pw | Out-Null
+          Export-Certificate -Cert $cert -FilePath "$env:RUNNER_TEMP\test.cer" | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+          Import-Certificate -FilePath "$env:RUNNER_TEMP\test.cer" -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          msbuild XboxVmHost.csproj /t:Restore /v:q /nologo /p:Configuration=Release /p:Platform=x64 /p:TargetPlatformVersion=$sdk
+          msbuild XboxVmHost.csproj /v:m /nologo /p:Configuration=Release /p:Platform=x64 /p:TargetPlatformVersion=$sdk /p:AppxBundle=Never /p:GenerateAppxPackageOnBuild=true /p:AppxPackageSigningEnabled=true /p:PackageCertificateKeyFile="$env:RUNNER_TEMP\test.pfx" /p:PackageCertificatePassword=xboxdev /p:AppxPackageDir="$env:GITHUB_WORKSPACE\out\"
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowAllTrustedApps /t REG_DWORD /d 1 /f
+          reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+          reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v EnableLUA
+          $deps = @(Get-ChildItem out -Recurse -File | Where-Object { $_.FullName -match '\\Dependencies\\x64\\' -and $_.Extension -in '.appx', '.msix' } | ForEach-Object { $_.FullName })
+          $pkg = @(Get-ChildItem out -Recurse -File | Where-Object { $_.Name -like 'XboxVmHost*' -and $_.Extension -in '.msix', '.appx' })[0].FullName
+          Write-Host "package $pkg, needs: $($deps -join ', ')"
+          Add-AppxPackage -Path $pkg -DependencyPath $deps -ForceApplicationShutdown
+          Get-AppxPackage *XboxVmHost* | Format-List Name, PackageFamilyName, Version, Status, InstallLocation
+      - name: Use it
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File uitest\ui.ps1

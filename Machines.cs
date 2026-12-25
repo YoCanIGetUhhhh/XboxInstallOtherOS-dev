@@ -311,7 +311,7 @@ namespace XboxVmHost
                 Grid.SetColumn(r, 1);
                 g.Children.Add(r);
             }
-            return new Button
+            var b = new Button
             {
                 Content = g,
                 Style = (Style)Resources["MenuButton"],
@@ -322,6 +322,8 @@ namespace XboxVmHost
                 Background = new SolidColorBrush(on ? Color.FromArgb(255, 47, 74, 62) : Color.FromArgb(255, 61, 59, 58)),
                 BorderBrush = new SolidColorBrush(on ? Color.FromArgb(255, 82, 179, 138) : Color.FromArgb(255, 61, 59, 58))
             };
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(b, title + ", " + sub + (right.Length > 0 ? ", " + right : ""));
+            return b;
         }
 
         private void CloseMachines()
