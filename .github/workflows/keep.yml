@@ -1,5 +1,5 @@
-# The ANGLE files of an earlier build once more, so that they do not expire (artifacts live for a limited time).
-name: Keep the ANGLE files
+# The files of a finished build once more, so that they stay for 90 days (builds before #85 kept them for 14 days only).
+name: Keep a finished build for 90 days
 on:
   push:
     branches: [gpu-test]
@@ -7,19 +7,29 @@ on:
 permissions:
   actions: read
   contents: read
+env:
+  RUN: "51835647899"      # build #84, 1.2.112.0
 jobs:
   keep:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        name: [XboxVmHost-package, qemudll, qemudll-pgo, qemudll-turbo]
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: angle-new
-          path: angle
-          run-id: 50443327667
+          name: ${{ matrix.name }}
+          path: files
+          run-id: ${{ env.RUN }}
           github-token: ${{ github.token }}
-      - run: find angle -type f -exec sha256sum {} +
+      - run: cd files && find . -type f -exec sha256sum {} + | sort -k2 > ../before.txt && cat ../before.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: angle-new
-          path: angle
+          name: ${{ matrix.name }}
+          path: files
           retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: again
+      - run: cd again && find . -type f -exec sha256sum {} + | sort -k2 | diff ../before.txt - && echo "THE COPY IS THE SAME"
