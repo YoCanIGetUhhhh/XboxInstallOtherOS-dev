@@ -302,8 +302,8 @@ namespace XboxVmHost
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), TextTrimming = TextTrimming.CharacterEllipsis });
-            sp.Children.Add(new TextBlock { Text = sub, FontSize = 14, Foreground = new SolidColorBrush(Color.FromArgb(255, 208, 208, 208)), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Colors.White), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = sub, FontSize = 13, Foreground = new SolidColorBrush(Color.FromArgb(255, 208, 208, 208)), TextTrimming = TextTrimming.CharacterEllipsis });
             g.Children.Add(sp);
             if (right.Length > 0)
             {
@@ -316,8 +316,8 @@ namespace XboxVmHost
                 Content = g,
                 Style = (Style)Resources["MenuButton"],
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(14, 7, 14, 8),
-                Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(14, 4, 14, 5),
+                Margin = new Thickness(0, 0, 0, 5),
                 BorderThickness = new Thickness(3),
                 Background = new SolidColorBrush(on ? Color.FromArgb(255, 47, 74, 62) : Color.FromArgb(255, 61, 59, 58)),
                 BorderBrush = new SolidColorBrush(on ? Color.FromArgb(255, 82, 179, 138) : Color.FromArgb(255, 61, 59, 58))
@@ -557,16 +557,37 @@ namespace XboxVmHost
         }
 
         // ---- the storage of the app is nearly full ----
+        private const string FullText = "Linux is paused: the storage of the app is full.\nDelete a file in the folder LocalState with the Device Portal, then Linux goes on by itself.";
         private DateTime _spaceLooked;
         private int _spaceSaid;
-        private void WatchSpace()
+        private bool _spacePaused, _spaceBusy;
+        private async void WatchSpace()
         {
-            if ((DateTime.UtcNow - _spaceLooked).TotalSeconds < 5) return;
+            if (_spaceBusy || (DateTime.UtcNow - _spaceLooked).TotalSeconds < 5) return;
             _spaceLooked = DateTime.UtcNow;
             long free = FreeBytes();
-            int level = free < 0 ? 0 : free < 300L * 1024 * 1024 ? 2 : free < 1024L * 1024 * 1024 ? 1 : 0;
-            if (level > _spaceSaid) ShowVmNote("The storage of the app is nearly full: " + (free / (1024 * 1024)) + " MB left. Linux stops when it is full, so delete an ISO file or a machine soon.");
-            _spaceSaid = level;
+            if (free < 0) return;
+            _spaceBusy = true;
+            try
+            {
+                // The engine pauses Linux when it cannot write to the disk any more.
+                if (!_spacePaused && free < 100L * 1024 * 1024)
+                {
+                    string st = await Task.Run(() => { try { return Hmp("info status", 2000); } catch { return null; } });
+                    if (st != null && st.Contains("io-error")) { _spacePaused = true; VmStatus.Text = FullText; }
+                }
+                else if (_spacePaused && free > 250L * 1024 * 1024)
+                {
+                    await Task.Run(() => { try { Hmp("cont", 2000); } catch { } });
+                    _spacePaused = false;
+                    if (VmStatus.Text == FullText) VmStatus.Text = "";
+                }
+                int level = free < 400L * 1024 * 1024 ? 2 : free < 1200L * 1024 * 1024 ? 1 : 0;
+                if (level > _spaceSaid && !_spacePaused) ShowVmNote("The storage of the app is nearly full: " + (free / (1024 * 1024)) + " MB left.\nLinux stops when it is full, so delete an ISO file or a machine soon.");
+                _spaceSaid = level;
+            }
+            catch { }
+            _spaceBusy = false;
         }
     }
 }

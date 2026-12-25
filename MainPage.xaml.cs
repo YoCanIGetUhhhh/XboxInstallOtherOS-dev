@@ -1571,7 +1571,7 @@ namespace XboxVmHost
             }
             string id = "hd" + index;
             string cache = mode == 2 ? "unsafe" : "writeback";
-            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache });
+            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache + ",discard=unmap" });
             // A separate disk thread (iothread), so disk work never holds up QEMU's main loop (screen, GPU, input).
             if (!extra.Contains("iothread,id=io0")) extra.AddRange(new string[] { "-object", "iothread,id=io0" });
             // A serial number gives the disk a stable /dev/disk/by-id/virtio-VM1 (etc.) name in Linux; some installers (MiniOS) require one.
