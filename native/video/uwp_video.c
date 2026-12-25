@@ -265,9 +265,17 @@ static void work(struct virgl_video_codec *c, struct job *j)
     c->work_us += now_us() - t;
 }
 
+#ifdef _WIN32
+__declspec(dllimport) void *__stdcall GetCurrentThread(void);
+__declspec(dllimport) int __stdcall SetThreadPriority(void *thread, int priority);
+#endif
+
 static int thread(void *arg)
 {
     struct virgl_video_codec *c = arg;
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), 1);       /* above normal: see build_decoders.sh */
+#endif
     mtx_lock(&c->lock);
     for (;;) {
         struct job *j;
