@@ -181,7 +181,8 @@ rt = int_sub(rt, "\nstatic void vrend_renderer_fill_caps_v1(int gl_ver, int gles
 #ifdef _WIN32
 int uwp_env(const char *name, char *out, int cap);      /* native/uwp_jit.c */
 #endif
-static bool uwp_gl3(void)
+bool uwp_gl3(void);
+bool uwp_gl3(void)
 {
    char b[8] = "";
    if (!vrend_state.use_gles)
@@ -272,6 +273,151 @@ st = sub1(st, r"""(inst->Texture\.Texture == TGSI_TEXTURE_2D_ARRAY\)\s*)strbuf_a
           r"""\1{ if (ctx->uwp_ms) strbuf_append(&bias_buf, ", 0"); else strbuf_appendf(&bias_buf, ", int(%s.w)", srcs[0]); }""", "samples 7")
 open(sp, "w", encoding="utf-8", newline="\n").write(st)
 report.append("OpenGL 3.0 for the guest: conditional drawing, sRGB switch, pictures with 4 samples")
+
+# ---- Compressed textures (DXT, also called S3TC): nearly all games since about 2000 use them ----
+# ANGLE on Direct3D 11 has them, under other names than the ones that virglrenderer looks for, so Linux was told that this
+# graphics card cannot do it.  Direct3D 11 wants a multiple of 4 pixels for the width and the height of such a picture (not
+# for the smaller copies of it).  Others get a little larger here; the data that belongs to it is the same, because it
+# always consists of blocks of 4 x 4 pixels.
+fp = "virgl-src/src/vrend/vrend_formats.c"
+ft = open(fp, encoding="utf-8", errors="replace").read()
+ft = sub1(ft, r"""epoxy_has_gl_extension\("GL_ANGLE_texture_compression_dxt"\)\) \{""",
+          r"""epoxy_has_gl_extension("GL_ANGLE_texture_compression_dxt") ||
+      (epoxy_has_gl_extension("GL_EXT_texture_compression_dxt1") &&
+       epoxy_has_gl_extension("GL_ANGLE_texture_compression_dxt3") &&
+       epoxy_has_gl_extension("GL_ANGLE_texture_compression_dxt5") && uwp_gl3())) {""", "DXT 1")
+ft = sub1(ft, r"""\n     add_compressed_formats\(dxtn_srgb_formats\);""",
+          r"""
+     if (epoxy_is_desktop_gl() || epoxy_has_gl_extension("GL_EXT_texture_compression_s3tc_srgb"))
+        add_compressed_formats(dxtn_srgb_formats);""", "DXT 2")
+ft = sub1(ft, r"(\nvoid vrend_build_format_list_common\(void\)\n\{\n)", r"""
+bool uwp_gl3(void);
+\1""", "DXT 3")
+open(fp, "w", encoding="utf-8", newline="\n").write(ft)
+
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(\nstatic int vrend_resource_alloc_texture\(struct vrend_resource \*gr,)", r"""
+/* Compressed textures of Direct3D have a multiple of 4 pixels */
+static unsigned uwp_block_size(enum virgl_formats format, unsigned n)
+{
+   enum util_format_layout l = util_format_description(format)->layout;
+
+   if (!vrend_state.use_gles || (l != UTIL_FORMAT_LAYOUT_S3TC && l != UTIL_FORMAT_LAYOUT_RGTC && l != UTIL_FORMAT_LAYOUT_BPTC))
+      return n;
+   return (n + 3) & ~3u;
+}
+
+/* The width or height @n of a part at @at of such a texture, whose size is @size0 */
+static unsigned uwp_block_part(enum virgl_formats format, unsigned size0, unsigned level, unsigned at, unsigned n)
+{
+   unsigned up = uwp_block_size(format, n), all;
+
+   if (up == n)
+      return n;
+   all = u_minify(uwp_block_size(format, size0), level);
+   return at + up > all ? all - at : up;
+}
+
+/* OpenGL ES cannot copy between compressed textures without GL_EXT_copy_image, which ANGLE on Direct3D 11 does not have.
+   So the copy in the memory of the guest is kept as it is in the texture, and read then. */
+static void uwp_guest_blocks(const struct vrend_resource *res, unsigned level, unsigned x, unsigned y, unsigned z,
+                             unsigned width, unsigned height, unsigned depth, char *data, bool write)
+{
+   const enum virgl_formats f = res->base.format;
+   const size_t bs = util_format_get_blocksize(f), row = util_format_get_stride(f, width);
+   size_t at = 0, stride, layer;
+
+   /* where the level is: virgl_resource_layout() in Mesa */
+   for (unsigned l = 0;; l++) {
+      stride = util_format_get_stride(f, u_minify(res->base.width0, l));
+      layer = stride * util_format_get_nblocksy(f, u_minify(res->base.height0, l));
+      if (l == level)
+         break;
+      at += layer * (res->base.target == PIPE_TEXTURE_CUBE ? 6 : res->base.target == PIPE_TEXTURE_3D ?
+                     u_minify(res->base.depth0, l) : res->base.array_size);
+   }
+   at += x / util_format_get_blockwidth(f) * bs + y / util_format_get_blockheight(f) * stride;
+   for (unsigned k = 0; k < depth; k++) {
+      for (unsigned j = 0; j < util_format_get_nblocksy(f, height); j++, data += row) {
+         size_t from = at + (z + k) * layer + j * stride;
+
+         if (write)
+            vrend_write_to_iovec(res->iov, res->num_iovs, from, data, row);
+         else
+            vrend_read_from_iovec(res->iov, res->num_iovs, from, data, row);
+      }
+   }
+}
+
+static bool uwp_copy_compressed(struct vrend_resource *src, struct vrend_resource *dst, unsigned dst_level,
+                                unsigned x, unsigned y, unsigned z, unsigned src_level, const struct pipe_box *box)
+{
+   const enum virgl_formats f = dst->base.format;
+   const GLenum glformat = tex_conv_table[f].internalformat;
+   size_t slice;
+   char *data;
+
+   if (!vrend_state.use_gles || !util_format_is_compressed(f) || !util_format_is_compressed(src->base.format) ||
+       util_format_get_blocksize(f) != util_format_get_blocksize(src->base.format) || !src->iov)
+      return false;
+   slice = util_format_get_nblocks(f, box->width, box->height) * util_format_get_blocksize(f);
+   data = calloc(box->depth, slice);
+   if (!data)
+      return false;
+   uwp_guest_blocks(src, src_level, box->x, box->y, box->z, box->width, box->height, box->depth, data, false);
+   if (dst->iov)
+      uwp_guest_blocks(dst, dst_level, x, y, z, box->width, box->height, box->depth, data, true);
+   glBindTexture(dst->target, dst->gl_id);
+   for (int k = 0; k < box->depth; k++) {
+      const unsigned w = uwp_block_part(f, dst->base.width0, dst_level, x, box->width);
+      const unsigned h = uwp_block_part(f, dst->base.height0, dst_level, y, box->height);
+
+      if (dst->target == GL_TEXTURE_3D || dst->target == GL_TEXTURE_2D_ARRAY || dst->target == GL_TEXTURE_CUBE_MAP_ARRAY)
+         glCompressedTexSubImage3D(dst->target, dst_level, x, y, z + k, w, h, 1, glformat, slice, data + k * slice);
+      else
+         glCompressedTexSubImage2D(dst->target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X + z + k : dst->target,
+                                   dst_level, x, y, w, h, glformat, slice, data + k * slice);
+   }
+   glBindTexture(dst->target, 0);
+   free(data);
+   return true;
+}
+\1""", "DXT 4")
+rt = sub1(rt, r"glTexStorage2D\(GL_TEXTURE_CUBE_MAP, pr->last_level \+ 1, internalformat, pr->width0, pr->height0\);",
+          r"glTexStorage2D(GL_TEXTURE_CUBE_MAP, pr->last_level + 1, internalformat, uwp_block_size(format, pr->width0), uwp_block_size(format, pr->height0));", "DXT 5")
+rt = sub1(rt, r"glTexStorage3D\(gr->target, pr->last_level \+ 1, internalformat, pr->width0, pr->height0, depth_param\);",
+          r"glTexStorage3D(gr->target, pr->last_level + 1, internalformat, uwp_block_size(format, pr->width0), uwp_block_size(format, pr->height0), depth_param);", "DXT 6")
+rt = sub1(rt, r"glTexStorage2D\(gr->target, pr->last_level \+ 1, internalformat, pr->width0,(\s+gr->target == GL_TEXTURE_1D_ARRAY \? pr->array_size : )pr->height0\);",
+          r"glTexStorage2D(gr->target, pr->last_level + 1, internalformat, uwp_block_size(format, pr->width0),\1uwp_block_size(format, pr->height0));", "DXT 7")
+part = r"uwp_block_part(res->base.format, res->base.width0, info->level, x, info->box->width), uwp_block_part(res->base.format, res->base.height0, info->level, y, info->box->height)"
+rt = sub1(rt, r"(glCompressedTexSubImage2D\(ctarget, info->level, x, y,\s*)info->box->width, info->box->height", r"\1" + part, "DXT 8")
+rt = sub1(rt, r"(glCompressedTexSubImage3D\(res->target, info->level, x, y, info->box->z,\s*)info->box->width, info->box->height, info->box->depth,\s*glformat, comp_size, data\);",
+          r"\1" + part + r", info->box->depth, glformat, comp_size * info->box->depth, data);", "DXT 9")
+rt = sub1(rt, r"(glCompressedTexSubImage2D\(ctarget, dst_level, dstx, dsty,\s*)src_box->width, src_box->height,",
+          r"\1uwp_block_part(dst_res->base.format, dst_res->base.width0, dst_level, dstx, src_box->width), "
+          r"uwp_block_part(dst_res->base.format, dst_res->base.height0, dst_level, dsty, src_box->height),", "DXT 11")
+rt = sub1(rt, r"(glCompressedTexSubImage2D\(res->target, info->level, x, res->target == GL_TEXTURE_1D_ARRAY \? info->box->z : y,\s*)info->box->width, info->box->height", r"\1" + part, "DXT 10")
+at = rt.index("\nvrend_copy_sub_image(")
+end = rt.index("\n}\n", at)
+rt = rt[:at] + sub1(rt[at:end], r"src_box->width,\s*src_box->height,",
+                    "uwp_block_part(src_res->base.format, src_res->base.width0, src_level, src_box->x, src_box->width), "
+                    "uwp_block_part(src_res->base.format, src_res->base.height0, src_level, src_box->y, src_box->height),", "DXT 12") + rt[end:]
+at = rt.index("\nvoid vrend_renderer_resource_copy_region(")
+end = rt.index("\n}\n", at)
+rt = rt[:at] + sub1(rt[at:end], r"\n   if \(!vrend_format_can_render\(src_res->base\.format\) \|\|", r"""
+   if (uwp_copy_compressed(src_res, dst_res, dst_level, dstx, dsty, dstz, src_level, src_box))
+      return;
+\g<0>""", "DXT 13") + rt[end:]
+rt = sub1(rt, r"         if \(res->target == GL_TEXTURE_CUBE_MAP\) \{\n            GLenum ctarget = GL_TEXTURE_CUBE_MAP_POSITIVE_X \+ info->box->z;\n            if \(compressed\) \{\n",
+          r"""         if (compressed && vrend_state.use_gles && res->iov && iov != res->iov)
+            uwp_guest_blocks(res, info->level, info->box->x, info->box->y, info->box->z, info->box->width, info->box->height,
+                             res->target == GL_TEXTURE_2D || res->target == GL_TEXTURE_CUBE_MAP ? 1 : info->box->depth, data, true);
+\g<0>""", "DXT 14")
+# this check was true for every copy of a whole picture, so nothing was copied
+rt = sub1(rt, r"if \(slice_offset \+ src_box->width \* src_box->height \+ cube_slice \* slice_size > total_size\) \{",
+          r"if ((uint64_t)(src_box->z + src_box->depth) * slice_size > total_size) {", "DXT 15")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("compressed textures (DXT) with the names of ANGLE")
 
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
