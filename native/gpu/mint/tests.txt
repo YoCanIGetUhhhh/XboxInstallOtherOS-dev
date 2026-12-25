@@ -1,2 +1,2 @@
 # engine|seconds|script|variables|boot
-turbo|960|stand.txt|EVERY=10|c
+quick|960|stand.txt|EVERY=10|c
