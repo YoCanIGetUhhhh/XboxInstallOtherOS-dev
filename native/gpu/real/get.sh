@@ -4,6 +4,8 @@ O=$1; shift; mkdir -p "$O" real-tmp; cd real-tmp
 get() { curl -fsSL --retry 3 -A "Mozilla/5.0" -o "$2" "$1" && ls -l "$2" || echo "NOT FOUND: $1"; }
 inno() { MSYS_NO_PATHCONV=1 timeout 300 ./$1 /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$(cygpath -w "$PWD/$2")"; echo "$1 installed: $? $(du -sm $2 | cut -f1) MB"; }
 for p in "$@"; do case $p in
+  old) for u in https://jonof.id.au/files/jfduke3d/ https://www.jonof.id.au/files/jfduke3d/ https://jonof.id.au/jfduke3d/releases.html https://jonof.id.au/jfduke3d; do echo "--- $u"; curl -fsSL -A "Mozilla/5.0" "$u" | grep -oi 'href="[^"]*\(zip\|exe\|7z\)"' | sort -u | head -30; done
+    for f in jfduke3d_20051009.zip jfduke3d-20051009.zip jfduke3d_win32_20051009.zip jfduke3d-20121226-win.zip; do get https://www.jonof.id.au/files/jfduke3d/$f $f; done; for f in jfduke*20*.zip; do [ -s "$f" ] && [ "$f" != duke.zip ] && 7z l "$f" | tail -20; done;;
   duke) get https://jonof.id.au/files/jfduke3d/jfduke3d-20260105-win.zip duke.zip; get https://www.jonof.id.au/files/jfduke3d/dn3dsw13.zip sw.zip
     7z x -y -oduke duke.zip > /dev/null; 7z x -y -osw sw.zip > /dev/null; find duke sw -type f | head -60
     S=$(find sw -iname "*.shr" | head -1); [ -n "$S" ] && 7z x -y -osw2 "$S" > /dev/null; G=$(find sw sw2 -iname "duke3d.grp" 2>/dev/null | head -1); echo "data: $G"

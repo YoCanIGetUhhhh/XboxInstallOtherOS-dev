@@ -11,11 +11,18 @@ for p in $(arg real | tr ',' ' '); do
   duke) fetch duke; ls | head -20 | sed 's/^/XFF file /'
     for k in 1 2; do
       wine duke3d.exe > /tmp/g.txt 2> /tmp/g.err & P=$!; say "duke started ($k)"
+      for i in $(seq 100); do W=$(xdotool search --onlyvisible --name JFDuke3D 2>/dev/null | tail -1); [ -n "$W" ] && break; sleep 0.2; done; sleep 2; xdotool key Return; say "start pressed"
       for s in 8 8 8 8; do sleep $s; shot duke$k-$s; done; xdotool search --name "" getwindowname %@ 2>/dev/null | sort -u | head -12 | sed 's/^/XFF window /'
       xdotool key F10; sleep 2; shot quit$k; xdotool key y; say "duke: quit pressed"
       ended $P 25 duke || { threads "duke3d|wineserver|Xorg|xfwm4"; shot hang$k; timeout 40 winedbg --command "bt all" $(timeout 20 winedbg --command "info proc" 2>/dev/null | grep -i duke3d.exe | awk '{print "0x"$1}') 2>&1 | head -150 | cut -c1-200 | sed 's/^/XFF bt /'; pkill -9 -f duke3d.exe; wineserver -k; }
       sleep 2; shot after$k; head -c 2500 /tmp/g.err | sed 's/^/XFF err /'; tail -5 duke3d.log 2>/dev/null | sed 's/^/XFF log /'
     done; cat duke3d.log 2>/dev/null | head -60 | sed 's/^/XFF log /'; head -40 duke3d.cfg | sed 's/^/XFF cfg /';;
+  heaven) fetch heaven; find . -maxdepth 2 | head -60 | sed 's/^/XFF file /'; cd bin
+    for v in $(arg video | tr ',' ' '); do
+      wine $(ls | grep -i "^heaven.*exe" | head -1) -project_name Heaven -data_path ../ -engine_config ../data/heaven_4.0.cfg -system_script heaven/unigine.cpp -sound_app null -video_app $v -video_multisample 0 -video_fullscreen 0 -video_mode -1 -video_width 1024 -video_height 640 -extern_define ,RELEASE,LANGUAGE_EN,QUALITY_LOW,TESSELLATION_DISABLED > /tmp/g.txt 2> /tmp/g.err & P=$!
+      for i in $(seq 1 14); do sleep 14; [ -d /proc/$P ] || break; shot heaven-$v-$i; done; ended $P 3 heaven || { threads "eaven" 20; pkill -9 -f eaven; wineserver -k; }
+      tail -c 3000 /tmp/g.txt | tr -d '\r' | sed 's/^/XFF out /'; head -c 3000 /tmp/g.err | sed 's/^/XFF err /'; find /home/user/Heaven /home/user/.wine/drive_c/users -iname "*.html" -newer /tmp/g.txt 2>/dev/null | head -3 | while read f; do echo "XFF file $f"; sed 's/<[^>]*>//g' "$f" | grep -v "^ *$" | tail -60 | sed 's/^/XFF log /'; done; sleep 2
+    done;;
   tropics|sanctuary) fetch $p; find . -maxdepth 2 | head -40 | sed 's/^/XFF file /'
     X=$(find . -iname "$p.exe" | head -1); cd "$(dirname "$X")"; say "$X"; D=../; [ -d data ] && D=./
     for v in $(arg video | tr ',' ' '); do
