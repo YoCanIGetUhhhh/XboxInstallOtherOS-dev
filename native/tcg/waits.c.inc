@@ -498,10 +498,61 @@ static bool waits_regs(Waits *w, uint64_t task, uint64_t *r)
     return false;
 }
 
+/*
+ * Where the Windows side of a thread was when it called the Linux side of Wine.  Wine keeps the registers at the upper end of
+ * the stack of the Linux side ("struct syscall_frame"); for a 32-bit program in a 64-bit process they are in the block of
+ * the thread.  0 if there is nothing like that: then the lowest value that points into the Windows stack is taken.
+ */
+static uint64_t waits_windows_sp(Waits *w, uint64_t from, uint64_t stop, uint64_t limit, uint64_t base, uint64_t teb64, int word, uint64_t *ip)
+{
+    uint64_t lowest = 0;
+    uint8_t buf[4096 + 256];
+
+    *ip = 0;
+    if (teb64) {
+        uint64_t area = 0;
+        uint32_t t[0xc8 / 4];
+
+        if (waits_user(w, teb64 + 0x1488, &area, 8) && area && !(area >> 32) && waits_user(w, area + 4, t, sizeof(t)) &&
+            t[0xc4 / 4] >= limit && t[0xc4 / 4] < base) {
+            *ip = t[0xb8 / 4];
+            return t[0xc4 / 4];
+        }
+    }
+    for (uint64_t at = from & ~7ull; at < stop && at < from + MiB; at += 4096) {
+        size_t len = MIN(sizeof(buf), stop - at);
+
+        if (!waits_user(w, at, buf, len)) {
+            break;
+        }
+        for (size_t i = 0; i < 4096 && i + word <= len; i += word) {
+            uint64_t x = word == 8 ? ldq_le_p(buf + i) : ldl_le_p(buf + i);
+
+            if (x > limit && x < base && (!lowest || x < lowest)) {
+                lowest = x;
+            }
+            if (word == 8 && i + 0x98 <= len && lduw_le_p(buf + i + 0x78) == 0x33 && lduw_le_p(buf + i + 0x90) == 0x2b) {
+                x = ldq_le_p(buf + i + 0x88);
+                *ip = ldq_le_p(buf + i + 0x70);
+            } else if (word == 4 && i + 0x20 <= len && lduw_le_p(buf + i + 0x10) == 0x23 && lduw_le_p(buf + i + 0x12) == 0x2b) {
+                x = ldl_le_p(buf + i + 0x0c);
+                *ip = ldl_le_p(buf + i + 0x08);
+            } else {
+                continue;
+            }
+            if (x > limit && x < base && waits_vma(w, *ip) && waits_vma(w, *ip)->flags & 4) {
+                return x;
+            }
+            *ip = 0;
+        }
+    }
+    return lowest;
+}
+
 static void waits_thread(Waits *w, uint64_t task, const char *exe)
 {
     char name[TASK_NAME + 1] = "", s[1500] = "", what[80] = "running", file[40] = "";
-    uint64_t r[21] = { 0 }, base = 0, limit = 0, sp = 0;
+    uint64_t r[21] = { 0 }, base = 0, limit = 0, sp = 0, teb64 = 0;
     int state = waits_kernel(w, task + w->state, 4), word = 8, nr;
     const char *call;
     const WaitsVma *v;
@@ -547,6 +598,7 @@ static void waits_thread(Waits *w, uint64_t task, const char *exe)
                 /* a 32-bit program in a 64-bit process */
                 base = t32[1];
                 limit = t32[2];
+                teb64 = teb;
                 word = 4;
             }
         }
@@ -563,25 +615,15 @@ static void waits_thread(Waits *w, uint64_t task, const char *exe)
         }
     }
     if (base > limit) {
-        uint64_t stop = v ? v->end : r[19] + 64 * KiB;
+        uint64_t ip;
 
-        sp = r[19] >= limit && r[19] < base ? r[19] : 0;
-        for (uint64_t at = r[19] & ~7ull; !sp && at + 4096 <= stop && at < r[19] + MiB; at += 4096) {
-            uint8_t buf[4096];
-
-            if (!waits_user(w, at, buf, sizeof(buf))) {
-                break;
-            }
-            for (int i = 0; i < sizeof(buf); i += word) {
-                uint64_t x = word == 8 ? ldq_le_p(buf + i) : ldl_le_p(buf + i);
-
-                if (x > limit && x < base && (!sp || x < sp)) {
-                    sp = x;
-                }
-            }
-        }
+        sp = r[19] >= limit && r[19] < base ? r[19] : waits_windows_sp(w, r[19], v ? v->end : r[19] + 64 * KiB, limit, base, teb64, word, &ip);
         if (sp) {
             pstrcat(s, sizeof(s), " | ");
+            if (sp != r[19] && ip) {
+                waits_place(w, ip, s + strlen(s), sizeof(s) - strlen(s), exe);
+                pstrcat(s, sizeof(s), " < ");
+            }
             waits_stack(w, sp, MIN(base, sp + 24 * KiB), word, 14, s, sizeof(s), exe);
         }
     }

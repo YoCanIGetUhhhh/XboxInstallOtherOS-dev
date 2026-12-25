@@ -1,4 +1,4 @@
-RUN=51719195641
+RUN=51732336926
 PART=2
 ISO=https://mirrors.edge.kernel.org/linuxmint/stable/27/linuxmint-27-xfce-64bit.iso
 # 05:58 list with smaller cards, pause when the storage is full
