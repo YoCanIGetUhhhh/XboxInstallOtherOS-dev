@@ -17,6 +17,8 @@ D=.; case " $V " in *" OS=mint "*) D=mint;; esac; case " $V " in *" XRES="*) K=$
 case " $V " in *" SCR="*) K=${V#*SCR=}; V="$V UWP_SCRIPT=$(cygpath -m "$(dirname "$0")")/scripts/${K%% *}";; esac
 # SC=1: compiled shaders are kept for the next test, like in the app
 case " $V " in *" SC="*) mkdir -p sc; V="$V UWP_SHADER_CACHE=$W/sc"; echo "shader cache: $(ls sc | wc -l) files";; esac
+# PROF=1: a profile of the virtual CPUs (only with a quick engine that has native/enginetest/prof.py)
+rm -f prof.bin marks.txt kallsyms maps-*; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$W/prof.bin"; A="$A prof=1 nokaslr norandmaps";; esac
 # RST=1: Linux may restart
 NB=-no-reboot; case " $V " in *" RST="*) NB=;; esac
 MONI=none; case " $V " in *" KILL="*) K=${V#*KILL=}; K=${K%% *}; MONI=tcp:127.0.0.1:4446,server=on,wait=off; python -c "import socket,time; time.sleep($K); s=socket.create_connection(('127.0.0.1',4446)); time.sleep(1); s.recv(4096); s.sendall(b'sendkey alt-sysrq-k\n'); time.sleep(3)" & ;; esac
@@ -40,6 +42,7 @@ for f in sorted(glob.glob("shots/*.bmp")):
     for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
     print("XFF 0 SHOTEND " + n)
 PY
+[ -f prof.bin ] && { ls -l prof.bin marks.txt kallsyms maps-* | head -40; python "$(dirname "$0")/prof_report.py" prof.bin "app/qemu_$E.dll" .; }
 echo "--- runner:"; grep -a "panel\|window\|crash\|rror" runner.txt | head; grep -a "^heap" runner.txt
 echo "--- engine:"; grep -av "Supports readback\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 90 | cut -c1-600; grep -a gputime out.txt | tail -n 40
 echo "--- graphics calls:"; cut -c1-700 prof.txt | head -n 500
