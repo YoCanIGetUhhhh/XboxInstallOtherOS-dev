@@ -1035,6 +1035,33 @@ rt = sub1(rt, r"(\n      if \(can_readpixels\)\n)(         ret = vrend_transfer_
       if (vrend_state.use_gles && vrend_format_is_ds(res->base.format) && res->base.nr_samples <= 1)
          return uwp_read_depth(ctx, res, iov, num_iovs, info);
 \1\2""", "depth 10")
+# ---- the size of the graphics memory ----
+# ANGLE does not tell it, and Wine then tells games that the card has 1024 MB.  Textures count for the memory limit of the
+# app, so a game of about 2010 that uses all of it would end the app.  The app says how much there is (UWP_VIDEO_MB).
+rt = sub1(rt, r"(\n   if \(!video_memory && has_feature\(feat_nvx_gpu_memory_info\)\)\n      glGetIntegerv\(GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX, &video_memory\);\n)", r"""\1
+#ifdef _WIN32
+   if (!video_memory) {
+      static bool said;
+      char mb[16];
+      const unsigned long n = GetEnvironmentVariableA("UWP_VIDEO_MB", mb, sizeof(mb));
+
+      if (n > 0 && n < sizeof(mb))
+         video_memory = atoi(mb);
+      if (video_memory > 0 && !said) {
+         said = true;
+         fprintf(stderr, "graphics: Linux is told that the card has %d MB\\n", video_memory);
+      }
+   }
+#endif
+""", "graphics memory")
+rt = sub1(rt, r"\nstatic uint32_t vrend_renderer_get_video_memory\(void\)\n\{", """
+#ifdef _WIN32
+__declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char *, char *, unsigned long);
+#endif
+\\g<0>""", "graphics memory 2")
+# ---- how many draws there are, for the log (see native/tcg/times.py) ----
+rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", "\n/* UWP: for the log */\nvolatile unsigned uwp_draws;\n\\g<0>", "draws 1")
+rt = sub1(rt, r"(?s)(\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n.*?\n   if \(ctx->in_error\)\n      return ENOTRECOVERABLE;\n)", r"\1\n   uwp_draws++;\n", "draws 2")
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
 

@@ -297,13 +297,18 @@ extern const void *volatile uwp_main_fn;
 extern unsigned cpu_times_pictures;
 extern volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 #ifdef _WIN32
+extern volatile unsigned uwp_draws;     /* in virglrenderer */
+#else
+static volatile unsigned uwp_draws;
+#endif
+#ifdef _WIN32
 extern char __ImageBase[];
 #else
 #define __ImageBase ((char *)0)
 #endif
 
 typedef struct CPUTimes {
-    unsigned n[CPU_TIME_NUM], steps, main, gpu, pictures, blocks;
+    unsigned n[CPU_TIME_NUM], steps, main, gpu, pictures, draws, blocks;
     int64_t clock;
 } CPUTimes;
 
@@ -325,11 +330,11 @@ static void cpu_times_line(const char *what, const CPUTimes *a, const CPUTimes *
 #define PART(x) (unsigned)((100ull * n[CPU_TIME_##x] + busy / 2) / busy)
     fprintf(stderr, "time, %s: %.1f of %u CPUs busy (programs %u%%, Linux %u%%, new code %u%%, page tables %u%%, "
             "devices %u%%, waiting %u%%, rest %u%%), main thread %u%%, graphics thread %u%%, %.0f new blocks/s, "
-            "%.1f pictures/s\n",
+            "%.1f pictures/s, %.0f draws/s\n",
             what, (double)busy / steps, (busy + n[CPU_TIME_IDLE] + steps / 2) / steps,
             PART(GUEST), PART(KERNEL), PART(TRANSLATE), PART(PAGES), PART(DEVICE), PART(LOCK), PART(OTHER),
             (unsigned)(100ull * (b->main - a->main) / steps), (unsigned)(100ull * (b->gpu - a->gpu) / steps),
-            (b->blocks - a->blocks) / secs, (b->pictures - a->pictures) / secs);
+            (b->blocks - a->blocks) / secs, (b->pictures - a->pictures) / secs, (b->draws - a->draws) / secs);
 #undef PART
     fflush(stderr);
 }
@@ -453,6 +458,7 @@ static void *cpu_times_thread(void *opaque)
             }
         }
         now.pictures = qatomic_read(&cpu_times_pictures);
+        now.draws = uwp_draws;
         now.clock = get_clock();
         if (now.clock - last.clock >= 60 * NANOSECONDS_PER_SECOND) {
             char what[24];

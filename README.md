@@ -65,19 +65,17 @@ In **Settings**, press **Screen size** until it shows one of these:
 
 Measured on a Series X dev kit with Debian 13 + XFCE (glmark2, 800x600 window): about **8** without GPU mode, about **245-252** with it. With 4 CPUs, `glmark2 -b terrain -b refract -b shadow` scores about **180-195** in both GPU (new ANGLE) and GPU direct.
 
-### Get OpenGL 3.3 inside Linux (do this once per Linux install)
-The Xbox graphics layer offers OpenGL ES 3.0, so Linux reports only **OpenGL 2.1** by default and some programs refuse to start. Linux can be told to report **OpenGL 3.3** instead. Most older games and apps work fine like this; a few may draw incorrectly.
+### OpenGL and Windows games
+In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set.
 
-1. Open a Terminal in Linux and paste this one line:
-   ```
-   echo -e "MESA_GL_VERSION_OVERRIDE=3.3\nMESA_GLSL_VERSION_OVERRIDE=330" | sudo tee -a /etc/environment
-   ```
-2. Restart Linux.
-3. Check with `glxinfo -B` (package `mesa-utils`): it should say `OpenGL version string: 3.3`.
-
-To undo it, run `sudo nano /etc/environment`, delete the two `MESA_..._OVERRIDE` lines, save and restart.
-
-This works on most distros (Debian, Ubuntu, Linux Mint, Fedora and others read `/etc/environment`).
+- **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
+  ```
+  sudo sed -i '/^MESA_GL/d' /etc/environment
+  ```
+- A program that refuses to start without OpenGL 3.3 can get it for itself: `MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 program`
+- Windows games with **DirectDraw or Direct3D up to version 9** (up to about 2010) work with Wine. Games that need Direct3D 10 or newer do not.
+- **DXVK must be off**, because the Xbox offers no Vulkan. In Lutris: right-click the game, **Configure**, tab **Runner options**, under **Graphics** switch **Enable DXVK** off, **Save**.
+- 3D games with mouse look: press Ctrl + Alt + Shift + M (see above).
 
 ## Shared folder (copy files from your PC into Linux)
 1. In Settings press **Shared folder** so it says **ON**.
@@ -103,6 +101,7 @@ This works on most distros (Debian, Ubuntu, Linux Mint, Fedora and others read `
 - If the app will not open after a GPU session, delete `qemu-out.txt`, `checks.log`, `crash.txt`, `running.flag` and `screen.cfg` in LocalState with the Device Portal file explorer (your virtual disk is not touched).
 - The Linux network card can change name when virtual devices change (for example `ens3` becomes `ens4`). If the network stops working after changing settings, look at `ip a` and fix the name in `/etc/network/interfaces`.
 - Memory limit is set by the Xbox. Four CPUs or very large RAM settings can crash the app.
+- A disk file only takes the space that Linux has written to. `sudo fstrim -av` inside Linux gives the space of deleted files back to the Xbox. When the storage of the app is full, Linux pauses until you delete something in LocalState.
 
 ## Build it yourself
 Fork the repository and run **Actions > Build Xbox UWP package > Run workflow**.
