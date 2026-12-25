@@ -367,11 +367,12 @@ static const DisplayChangeListenerOps g_dcl_ops = {
 
 /* ---------- keyboard and mouse ---------- */
 
-enum { EV_KEY = 1, EV_MOUSE = 2, EV_ABS = 3 };
+enum { EV_KEY = 1, EV_MOUSE = 2, EV_ABS = 3, EV_PAD = 4 };
 
 typedef struct UwpEvent {
     int type;
-    int a, b, c, d;   /* key: a = key number, b = down.  mouse: a = dx, b = dy, c = wheel, d = buttons */
+    int a, b, c, d;   /* key: a = key number, b = down.  mouse: a = dx, b = dy, c = wheel, d = buttons.
+                         gamepad: a = buttons, b and c = sticks (x low, y high half), d = triggers and D-pad */
 } UwpEvent;
 
 #define QUEUE_SIZE 2048
@@ -409,6 +410,8 @@ static void set_button(int mask, InputButton btn, int want)
     }
 }
 
+void uwp_pad_state(unsigned buttons, const int *axes);     /* in qemu_gamepad.c */
+
 /* Runs inside QEMU's own thread, so it is safe to talk to the input system here. */
 static void input_bh(void *opaque)
 {
@@ -442,6 +445,13 @@ static void input_bh(void *opaque)
                 qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, false);
             }
             qemu_input_event_sync();
+        } else if (ev.type == EV_PAD) {
+            const int axes[8] = {
+                (int16_t)ev.b, ev.b >> 16, (int16_t)ev.c, ev.c >> 16,
+                ev.d & 255, ev.d >> 8 & 255, (ev.d >> 16 & 3) - 1, (ev.d >> 18 & 3) - 1,
+            };
+
+            uwp_pad_state(ev.a, axes);
         } else if (ev.type == EV_MOUSE) {
             if (ev.a) {
                 qemu_input_queue_rel(NULL, INPUT_AXIS_X, ev.a);
@@ -546,5 +556,17 @@ EXPORT void qemu_dll_mouse(int dx, int dy, int wheel, int buttons)
 EXPORT void qemu_dll_abs(int x, int y, int wheel, int buttons)
 {
     UwpEvent ev = { EV_ABS, x, y, wheel, buttons };
+    queue_push(&ev);
+}
+
+/* The Xbox controller as a gamepad of the virtual PC (-device virtio-gamepad-pci).
+   buttons: 1 A, 2 B, 4 X, 8 Y, 16 LB, 32 RB, 64 View, 128 Menu, 256 Xbox button, 512 left stick, 1024 right stick.
+   Sticks -32768..32767 (down and right are positive), triggers 0..255, D-pad -1..1. */
+EXPORT void qemu_dll_pad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt, int hx, int hy)
+{
+    UwpEvent ev = {
+        EV_PAD, buttons, (int)((lx & 0xffffu) | (unsigned)ly << 16), (int)((rx & 0xffffu) | (unsigned)ry << 16),
+        (lt & 255) | (rt & 255) << 8 | ((hx + 1) & 3) << 16 | ((hy + 1) & 3) << 18
+    };
     queue_push(&ev);
 }
