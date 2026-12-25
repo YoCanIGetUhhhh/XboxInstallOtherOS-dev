@@ -27,7 +27,7 @@ patch(p, """    case QEMU_AIO_WRITE:
         }
         break;
 """, """    case QEMU_AIO_WRITE:
-        if (!raw_room(aiocb->bs, aiocb->aio_nbytes)) {
+        if (!raw_room(aiocb->bs, aiocb->aio_offset, aiocb->aio_nbytes)) {
             ret = -ENOSPC;
             break;
         }
@@ -65,10 +65,13 @@ patch(p, """static int aio_worker(void *arg)
  * UWP: is there room for this write?  Writes to a sparse file are accepted by the cache of Windows even if the storage is
  * full.  s->room is what may be written before somebody looks at the free space again.
  */
-static bool raw_room(BlockDriverState *bs, int64_t bytes)
+static bool raw_room(BlockDriverState *bs, int64_t offset, int64_t bytes)
 {
     BDRVRawState *s = bs->opaque;
     bool ok = true;
+
+    /* a sparse file grows in pieces of 64 KB */
+    bytes = QEMU_ALIGN_UP(offset + bytes, 64 * KiB) - QEMU_ALIGN_DOWN(offset, 64 * KiB);
 
     if (!s->sparse || qatomic_fetch_sub(&s->room, bytes) >= bytes) {
         return true;
