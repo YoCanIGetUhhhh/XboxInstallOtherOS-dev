@@ -207,14 +207,14 @@
                             <ColumnDefinition Width="6"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="6"/>
-                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="1.45*"/>
                             <ColumnDefinition Width="6"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
-                        <Button Grid.Column="0" x:Name="RenameButton" Content="Rename" Style="{StaticResource MenuButton}" Margin="0" Click="RenameButton_Click"/>
-                        <Button Grid.Column="2" x:Name="DeleteMachineButton" Content="Delete" Style="{StaticResource MenuButton}" Margin="0" Click="DeleteMachineButton_Click"/>
-                        <Button Grid.Column="4" x:Name="IsoBootButton" Content="Boot from ISO" Style="{StaticResource MenuButton}" Margin="0" Click="IsoBootButton_Click"/>
-                        <Button Grid.Column="6" x:Name="MachineBackButton" Content="Back" Style="{StaticResource MainButton}" Margin="0" Click="MachineBackButton_Click"/>
+                        <Button Grid.Column="0" x:Name="RenameButton" Padding="12,1" Content="Rename" Style="{StaticResource MenuButton}" Margin="0" Click="RenameButton_Click"/>
+                        <Button Grid.Column="2" x:Name="DeleteMachineButton" Padding="12,1" Content="Delete" Style="{StaticResource MenuButton}" Margin="0" Click="DeleteMachineButton_Click"/>
+                        <Button Grid.Column="4" x:Name="IsoBootButton" Padding="12,1" Content="Boot from ISO" Style="{StaticResource MenuButton}" Margin="0" Click="IsoBootButton_Click"/>
+                        <Button Grid.Column="6" x:Name="MachineBackButton" Padding="12,1" Content="Back" Style="{StaticResource MainButton}" Margin="0" Click="MachineBackButton_Click"/>
                     </Grid>
                 </Grid>
             </Grid>

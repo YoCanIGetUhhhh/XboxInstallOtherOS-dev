@@ -7,6 +7,9 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint f, UIntPtr e);
+  static void K(byte vk, byte sc, bool up) { keybd_event(vk, sc, up ? 2u : 0u, UIntPtr.Zero); System.Threading.Thread.Sleep(60); }
+  public static void Hot(byte vk) { K(0x11, 0x1D, false); K(0x12, 0x38, false); K(0x10, 0x2A, false); K(vk, 0x10, false); K(vk, 0x10, true); K(0x10, 0x2A, true); K(0x12, 0x38, true); K(0x11, 0x1D, true); }
   public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(80); mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
 }
 "@
@@ -45,13 +48,15 @@ New-Item -ItemType Directory -Force $ls | Out-Null
 # like on the Xbox before the list: Debian on VM1, MiniOS on VM2, its ISO file, own settings
 Sparse 'vmdisk.img' 10 "PRETTY_NAME=`"Debian GNU/Linux 13 (trixie)`"`nNAME=`"Debian GNU/Linux`"`n" 3123456789
 Sparse 'VM2.img' 20 "linux /minios/boot/vmlinuz" 777777777
-Sparse 'minios-bookworm-flux-minimum-amd64-5.1.1.iso' 1 '' 0
+Sparse 'minios-bookworm-flux-minimum-amd64-5.1.1.iso' 1 '' 0; (Get-Item "$ls\minios-bookworm-flux-minimum-amd64-5.1.1.iso").LastWriteTime = '2026-10-20'
+if ($env:ISO) { curl.exe -sSL -o "$ls\linuxmint-27-xfce-64bit.iso" $env:ISO; Say "ISO: $((Get-Item "$ls\linuxmint-27-xfce-64bit.iso").Length)" }
 [IO.File]::WriteAllText("$ls\ram.cfg", '2048'); [IO.File]::WriteAllText("$ls\net.on", '')
 Say "start"; Start-Process "shell:AppsFolder\$fam!App"
 for ($i = 0; $i -lt 60; $i++) { if (Win) { break }; Start-Sleep -Milliseconds 500 }
 if (-not (Win)) { Say 'the app has no window'; Get-WinEvent -LogName 'Microsoft-Windows-TWinUI/Operational' -MaxEvents 12 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message }; Get-WinEvent -LogName Application -MaxEvents 8 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message.Substring(0, [Math]::Min(300, $_.Message.Length)) }; Shot 'nowindow'; exit 0 }
 Start-Sleep 3; Say (Names); Shot 'main1'
 Start-Sleep 22; Files; Shot 'main2'
+if ($env:PART -eq '2') { . "$PSScriptRoot\part2.ps1"; exit 0 }
 Press 'Machine: *'; Say (Names); Shot 'list'
 Press 'MiniOS*'; Shot 'chosen2'; Files
 Press 'Rename'; Start-Sleep 1; Shot 'rename'; [System.Windows.Forms.SendKeys]::SendWait('^a'); [System.Windows.Forms.SendKeys]::SendWait('Mini Test'); Start-Sleep 1; Press 'Save'; Shot 'renamed'; Files
