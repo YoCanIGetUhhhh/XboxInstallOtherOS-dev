@@ -1,0 +1,48 @@
+name: What a draw costs
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/micro/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  micro:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which tests
+        run: cat native/gpu/micro/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+          ls test/app
+      - name: Measure
+        run: |
+          cd test
+          gcc -O2 -static -o draws.exe ../native/gpu/micro/draws.c
+          ls -l app/lib*
+          ./draws.exe "$(cygpath -w "$PWD/app")"; ./draws.exe "$(cygpath -w "$PWD/app")" noerror
