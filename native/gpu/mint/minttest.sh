@@ -3,6 +3,7 @@
 # Usage, in a folder with app/, gpu_runner.exe, mint.iso:  minttest.sh <engine> <seconds> <script> "<VAR=value ...>" <boot: d or c>
 E=$1; T=$2; S=$3; V=$4; B=${5:-d}
 CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+for x in $V; do case $x in EVERY=*) EVERY=${x#EVERY=};; esac; done
 cp -f gpu_runner.exe app/; rm -rf out.txt runner.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
 [ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s 40G vm2.img; }
 CD="-cdrom $W/mint.iso -boot order=d,menu=on"; [ "$B" = c ] && CD="-boot order=c"

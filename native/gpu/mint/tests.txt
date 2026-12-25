@@ -1,3 +1,2 @@
 # engine|seconds|script|variables|boot
-turbo|7200|install.txt||d
-turbo|420|first.txt||c
+turbo|3600|games.txt|EVERY=15|c

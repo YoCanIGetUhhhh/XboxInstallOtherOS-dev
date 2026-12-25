@@ -1,3 +1,5 @@
-RUN=51739636072
+RUN=51747055368
 ENGINE_RUN=
-ISO=https://mirrors.edge.kernel.org/linuxmint/stable/27/linuxmint-27-xfce-64bit.iso
+ISO=
+DISK_RUN=51743450410
+KEEP=mint27-games

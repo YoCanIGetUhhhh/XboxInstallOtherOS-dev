@@ -29,6 +29,14 @@ jobs:
           path: quick
           run-id: ${{ env.ENGINE_RUN }}
           github-token: ${{ github.token }}
+      # DISK_RUN: go on with the installed Mint that this run has kept
+      - uses: actions/download-artifact@v4
+        if: env.DISK_RUN != ''
+        with:
+          name: mint27-image
+          path: kept
+          run-id: ${{ env.DISK_RUN }}
+          github-token: ${{ github.token }}
       - name: Unpack, get the ISO
         run: |
           python - <<'PYEOF'
@@ -46,20 +54,24 @@ jobs:
               else: dlls(z)
           PYEOF
           [ -f quick/qemu.dll ] && cp quick/qemu.dll test/app/qemu_quick.dll
-          df -h . /c | cat; cd test; curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso
+          df -h . /c | cat; cd test
+          if [ -n "$DISK_RUN" ]; then python -m pip install -q zstandard; python ../native/gpu/mint/unpack.py ../kept/mint27.img.zst vm2.img; rm -rf ../kept; ls -las vm2.img
+          else curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso; fi
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; python -m pip install -q pillow; cp ../native/gpu/mint/*.txt .
-          cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/mint/
+          cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/video/*.mp4 ../native/gpu/mint/; cp -r ../native/gpu/video/win ../native/gpu/mint/
       - name: Linux Mint
         run: |
           cd test; grep -v "^#" ../native/gpu/mint/tests.txt | tr -d '\r' | while IFS='|' read -r e t s v b; do [ -n "$e" ] && bash ../native/gpu/mint/minttest.sh "$e" "$t" "$s" "$v" "$b" 2>&1 < /dev/null; done
       # the installed system, for tests of programs in it
       - name: Keep the disk
+        if: env.KEEP != ''
         run: |
           cd test; python -m pip install -q zstandard; rm -rf shots mint.iso; ls -las vm2.img; df -h . | cat
           python -c "import zstandard as z; c=z.ZstdCompressor(level=3, threads=-1); c.copy_stream(open('vm2.img','rb'), open('mint27.img.zst','wb'), read_size=1<<22, write_size=1<<22)"; ls -l mint27.img.zst
       - uses: actions/upload-artifact@v4
+        if: env.KEEP != ''
         with:
-          name: mint27-image
+          name: ${{ env.KEEP }}
           path: test/mint27.img.zst
           compression-level: 0
           retention-days: 7
