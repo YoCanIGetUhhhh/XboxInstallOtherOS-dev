@@ -1012,12 +1012,13 @@ namespace XboxVmHost
         private static extern bool GetDiskFreeSpaceEx(string dir, out ulong freeForCaller, out ulong total, out ulong totalFree);
 
         // Free space the app itself can use (the developer storage), not the 750+ GB the Xbox shows for games.
+        private static long _storageTotal;
         private static long FreeBytes()
         {
             try
             {
                 ulong a, t, f;
-                if (GetDiskFreeSpaceEx(ApplicationData.Current.LocalFolder.Path, out a, out t, out f)) return (long)a;
+                if (GetDiskFreeSpaceEx(ApplicationData.Current.LocalFolder.Path, out a, out t, out f)) { _storageTotal = (long)t; return (long)a; }
             }
             catch { }
             return -1;
@@ -1026,7 +1027,7 @@ namespace XboxVmHost
         private static string FreeText()
         {
             long b = FreeBytes();
-            return b < 0 ? "unknown" : GbText(b);
+            return b < 0 ? "unknown" : _storageTotal > 0 ? (b / (1024.0 * 1024.0 * 1024.0)).ToString("0.0") + " of " + GbText(_storageTotal) : GbText(b);
         }
 
         private static FileInfo NewestIso()
@@ -2313,7 +2314,7 @@ namespace XboxVmHost
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
             if (_padActive) { try { PollPad(); } catch { } }
-            if (_tablet) FlushAbs();
+            if (_tablet) FlushAbs(); else FlushRel();
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
                 _lastPeakSample = DateTime.UtcNow;
@@ -2438,6 +2439,14 @@ namespace XboxVmHost
             {
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) RestartDesktop();
+                return;
+            }
+            // Mouse for games on and off: Ctrl + Alt + Shift + M
+            if (down && e.VirtualKey == VirtualKey.M && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) ToggleGameMouse();
                 return;
             }
             // Sound test: Ctrl + Alt + Shift + B
@@ -2581,9 +2590,51 @@ namespace XboxVmHost
             if (VmStatus.Text == text) VmStatus.Text = "";
         }
 
+        // ---- mouse for games ----
+        // Normally Linux gets the place of the pointer. That ends at the edge of the screen, so in a 3D game one cannot
+        // turn around any further. Here Linux gets how far the mouse moved instead (to the PS/2 mouse that every PC has),
+        // the arrow of the Xbox is hidden and Linux draws its own if the program shows one.
+        private int _relX, _relY;
+        private DateTime _relSent;
+        private void ToggleGameMouse()
+        {
+            if (!MouseOn) return;
+            try
+            {
+                FlushRel();
+                PadReleaseAll();
+                _mouseButtons = 0; _padMouseBits = 0;
+                if (_tablet) qemu_dll_abs(_absX, _absY, 0, 0); else qemu_dll_mouse(0, 0, 0, 0);
+                _tablet = !_tablet;
+                _havePos = false; _havePosX = false; _absDirty = false; _relX = 0; _relY = 0;
+                if (_tablet) { ShowCursor(); SetDrawPointer(false, true); }
+                else { HideCursor(); SetDrawPointer(true, true); }
+                string t = _tablet ? "Normal mouse" : "Mouse for games";
+                ShowVmNote(_tablet ? "Normal mouse again" : "Mouse for games. Back to the normal one: Ctrl + Alt + Shift + M");
+                try { File.AppendAllText(LogPath, t + " " + DateTime.Now.ToString("HH:mm:ss") + " (raw mouse moves so far: " + _dbgMouse + ")\n"); } catch { }
+            }
+            catch { }
+        }
+
+        // Movements are collected for a few milliseconds: a mouse can report 1000 of them a second.
+        private void AddRel(int dx, int dy)
+        {
+            _relX += dx; _relY += dy;
+            if ((DateTime.UtcNow - _relSent).TotalMilliseconds >= 7) FlushRel();
+        }
+
+        private void FlushRel()
+        {
+            if (_relX == 0 && _relY == 0) return;
+            int x = _relX, y = _relY;
+            _relX = 0; _relY = 0; _relSent = DateTime.UtcNow;
+            qemu_dll_mouse(x, y, 0, _mouseButtons);
+        }
+
         // ---- real mouse ----
         private void SendMouse(int dx, int dy, int wheel)
         {
+            FlushRel();
             qemu_dll_mouse(dx, dy, wheel, _mouseButtons);
         }
 
@@ -2610,7 +2661,19 @@ namespace XboxVmHost
                 double k = 1.0;
                 try { k = Windows.Graphics.Display.DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel; } catch { }
                 int dx = (int)Math.Round((p.X - _lastPos.X) * k), dy = (int)Math.Round((p.Y - _lastPos.Y) * k);
-                if (dx != 0 || dy != 0) SendMouse(dx, dy, 0);
+                if (dx != 0 || dy != 0) AddRel(dx, dy);
+                // only positions here: back to the middle when the pointer is at an edge
+                try
+                {
+                    Windows.Foundation.Rect r = sender.Bounds;
+                    if (p.X < 3 || p.Y < 3 || p.X > r.Width - 4 || p.Y > r.Height - 4)
+                    {
+                        sender.PointerPosition = new Windows.Foundation.Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+                        _havePos = false;
+                        return;
+                    }
+                }
+                catch { }
             }
             _lastPos = p; _havePos = true;
         }
@@ -2619,10 +2682,10 @@ namespace XboxVmHost
         {
             if (!_vmActive) return;
             _gotRawMouse = true;
+            _dbgMouse++;
             if (_tablet) return;
             int dx = args.MouseDelta.X, dy = args.MouseDelta.Y;
-            _dbgMouse++;
-            if (dx != 0 || dy != 0) SendMouse(dx, dy, 0);
+            if (dx != 0 || dy != 0) AddRel(dx, dy);
         }
 
         private void VmPointerChanged(CoreWindow sender, PointerEventArgs e)
