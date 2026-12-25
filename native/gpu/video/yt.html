@@ -5,7 +5,7 @@
 const v=document.getElementById('v'),t=document.getElementById('t'),[f,how]=(location.hash||'#h264_1080p30.mp4').slice(1).split(',');
 const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':'video/webm; codecs="vp9"';
 let err='',seeks=0;const q=()=>v.getVideoPlaybackQuality();let l=q(),lt=performance.now(),all=[];
-v.addEventListener('error',()=>{err=' ERROR '+(v.error&&v.error.message)});
+v.addEventListener('error',()=>{err=' ERROR '+(v.error?v.error.code+' ['+v.error.message+'] net '+v.networkState+' ready '+v.readyState:'?')});
 v.addEventListener('ended',()=>{seeks++;v.currentTime=0;v.play()});
 async function go(){
   if(how=='plain'){v.src=f;v.play();return}

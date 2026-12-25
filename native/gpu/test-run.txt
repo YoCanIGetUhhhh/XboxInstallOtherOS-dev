@@ -1,6 +1,6 @@
 RUN=51764888486
 IMAGE_RUN=51722740006
 ENGINE_RUN=
-JOBS=desktop,gpu,start
+JOBS=desktop
 TESTS=turbo:_new:1
 START=turbo
