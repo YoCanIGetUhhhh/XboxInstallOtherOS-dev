@@ -174,6 +174,19 @@ static int uwp_win_failed;
    not shared, so the screenshot copy must use this same context (1.2.58 used another one: blank image). */
 EGLContext uwp_present_ctx = EGL_NO_CONTEXT;
 
+/* The screen was not ready for the last picture.  Another one comes soon when something moves, but the last picture of all
+   (the desktop behind a game that has just ended) must not get lost, so it is shown a little later. */
+volatile int uwp_present_late;
+unsigned uwp_present_early, uwp_present_again;      /* pictures that came too early, and those that were shown a little later */
+
+void uwp_present_rest(void)
+{
+    if (uwp_present_late && uwp_d3d_present()) {
+        uwp_present_late = 0;
+        uwp_present_again++;
+    }
+}
+
 bool uwp_present(egl_fb *src)
 {
     EGLContext ctx = eglGetCurrentContext();
@@ -238,7 +251,8 @@ bool uwp_present(egl_fb *src)
     glClear(GL_COLOR_BUFFER_BIT);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glFlush();
-    uwp_d3d_present(); /* skipped (not shown) when the screen is not ready yet */
+    uwp_present_late = !uwp_d3d_present();      /* not shown when the screen is not ready yet, see uwp_present_rest() */
+    uwp_present_early += uwp_present_late;
     eglMakeCurrent(qemu_egl_display, qemu_uwp_surface(ctx), qemu_uwp_surface(ctx), ctx);
     uwp_present_ctx = ctx;
     uwp_direct_w = src->width;
@@ -281,7 +295,7 @@ save(p, t)
 # ---------- header ----------
 p = "include/ui/egl-helpers.h"
 t = load(p)
-t = must_replace(t, "bool egl_init(", "EGLSurface qemu_uwp_surface(EGLContext ctx);\nbool uwp_present(egl_fb *src);\nbool egl_init(", "header")
+t = must_replace(t, "bool egl_init(", "EGLSurface qemu_uwp_surface(EGLContext ctx);\nbool uwp_present(egl_fb *src);\nvoid uwp_present_rest(void);\nbool gpu_thread_on(void);\nbool egl_init(", "header")
 save(p, t)
 
 # ---------- ui/egl-context.c and ui/egl-headless.c ----------
@@ -306,6 +320,9 @@ extern EGLContext uwp_present_ctx;
 static void egl_refresh(DisplayChangeListener *dcl)
 {
     graphic_hw_update(dcl->con);
+    if (!gpu_thread_on()) {
+        uwp_present_rest();
+    }
     /* GPU direct: the app asked for a screenshot. Copy the last picture to memory once, the old way. */
     if (uwp_snap_req) {
         egl_dpy *edpy = container_of(dcl, egl_dpy, dcl);

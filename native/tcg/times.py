@@ -298,9 +298,17 @@ extern unsigned cpu_times_pictures;
 extern volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 #ifdef _WIN32
 /* in virglrenderer, see native/patch_virgl_for_angle.py */
-extern volatile unsigned uwp_draws, uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
+extern volatile unsigned uwp_draws, uwp_gl_cmd;
+extern struct uwp_gl_count {
+    unsigned n, us, max;
+} uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+extern unsigned uwp_present_early, uwp_present_again;    /* see native/patch_egl_for_angle.py */
 #else
-static volatile unsigned uwp_draws, uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
+static volatile unsigned uwp_draws, uwp_gl_cmd;
+static struct uwp_gl_count {
+    unsigned n, us, max;
+} uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+static unsigned uwp_present_early, uwp_present_again;
 #endif
 #ifdef _WIN32
 extern char __ImageBase[];
@@ -372,7 +380,7 @@ static void cpu_gl_add(CPUWhere *w, unsigned c)
         { 0, "between" }, { 2, "new object" }, { 6, "framebuffer" }, { 7, "vertex buffers" }, { 8, "clear" }, { 9, "draw" },
         { 10, "data" }, { 11, "textures" }, { 13, "constants" }, { 17, "blit" }, { 18, "copy" }, { 22, "answer" },
         { 28, "uniforms" }, { 44, "upload" }, { 46, "upload" }, { 48, "clear" }, { 53, "link" }, { 59, "video" },
-        { 60, "video" }, { 62, "video" }, { 100, "new program" },
+        { 60, "video" }, { 62, "video" }, { 100, "new program" }, { 101, "first draw" },
     };
 
     for (int i = 0; i < ARRAY_SIZE(names); i++) {
@@ -425,20 +433,32 @@ static void cpu_where_line(const char *what, CPUWhere *w)
     memset(w, 0, CPU_WHERES * sizeof(*w));
 }
 
-/* A program of the graphics card is compiled when it is made and when it draws for the first time: pictures wait for that */
+/* The programs of the graphics card: pictures wait while one is made, and while it draws for the first time */
 static void cpu_programs_line(void)
 {
-    static unsigned n, us;
-    unsigned n1 = uwp_gl_programs, us1 = uwp_gl_programs_us;
+    static struct uwp_gl_count made, first, slow;
+    static unsigned early, again;
+    struct uwp_gl_count m = uwp_gl_made, f = uwp_gl_first, l = uwp_gl_slow;
+    unsigned e = uwp_present_early, r = uwp_present_again;
 
-    if (n1 != n) {
-        fprintf(stderr, "graphics: %u new programs in %u ms, the longest %u ms\n", n1 - n, (us1 - us) / 1000,
-                uwp_gl_program_max / 1000);
+    if (m.n != made.n || f.n != first.n || l.n != slow.n) {
+        fprintf(stderr, "graphics: %u new programs in %u ms, the longest %u ms; %u drew for the first time in %u ms, "
+                "the longest %u ms; %u other draws took more than 3 ms, together %u ms, the longest %u ms\n",
+                m.n - made.n, (m.us - made.us) / 1000, m.max / 1000, f.n - first.n, (f.us - first.us) / 1000,
+                f.max / 1000, l.n - slow.n, (l.us - slow.us) / 1000, l.max / 1000);
         fflush(stderr);
     }
-    n = n1;
-    us = us1;
-    uwp_gl_program_max = 0;
+    if (e != early) {
+        fprintf(stderr, "screen: %u pictures came before it was ready for the next one, %u of them were shown a little later\n",
+                e - early, r - again);
+        fflush(stderr);
+    }
+    early = e;
+    again = r;
+    made = m;
+    first = f;
+    slow = l;
+    uwp_gl_made.max = uwp_gl_first.max = uwp_gl_slow.max = 0;
 }
 
 static void *cpu_times_thread(void *opaque)

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* The screen buffer (a DXGI swap chain) that the app shows in its SwapChainPanel. Two users:
 
    GPU direct (uwp_d3d_*): made with the Direct3D 11 device that the graphics library (ANGLE) already uses. QEMU draws
@@ -227,6 +228,15 @@ int uwp_d3d_present(void)
 {
     HRESULT hr;
     if (!g_sc) return 0;
+    {   /* only in the quick engine: a screen that is not ready for so many ms after each picture */
+        static int busy = -1;
+        static ULONGLONG last;
+        ULONGLONG t = GetTickCount64();
+
+        if (busy < 0) busy = getenv("UWP_BUSY") ? atoi(getenv("UWP_BUSY")) : 0;
+        if (busy && t - last < (ULONGLONG)busy) return 0;
+        last = t;
+    }
     hr = IDXGISwapChain1_Present(g_sc, 0, DXGI_PRESENT_DO_NOT_WAIT);
     return hr == DXGI_ERROR_WAS_STILL_DRAWING ? 0 : 1;
 }

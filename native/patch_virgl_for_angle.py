@@ -1071,27 +1071,63 @@ open(bp, "w", encoding="utf-8", newline="\n").write(bt)
 # ---- how many draws there are and what the work consists of, for the log (see native/tcg/times.py) ----
 rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", "\n/* UWP: for the log */\nvolatile unsigned uwp_draws;\n\\g<0>", "draws 1")
 rt = sub1(rt, r"(?s)(\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n.*?\n   if \(ctx->in_error\)\n      return ENOTRECOVERABLE;\n)", r"\1\n   uwp_draws++;\n", "draws 2")
-# A new program (two shaders together) is compiled by Direct3D and by the driver when it is made and when it draws for the
-# first time.  All of that is one command, which counts as the work "new program".
-rt = sub1(rt, r"(?s)(\nstatic struct vrend_linked_shader_program \*add_shader_program\(struct vrend_sub_context \*sub_ctx,.*?\n   if \(!sprog\)\n      return NULL;\n)",
-          r"\1\n   uwp_gl_cmd = UWP_GL_PROGRAM;\n", "programs 1")
+# A program (two shaders together) costs time when it is made (Direct3D compiles it, or it comes from the shader cache) and
+# when it draws for the first time (its form for these vertices and this target; some drivers only start then).
+rt = sub1(rt, r"\nstatic struct vrend_linked_shader_program \*add_shader_program\(struct vrend_sub_context \*sub_ctx,",
+          "\nstatic struct vrend_linked_shader_program *uwp_make_program(struct vrend_sub_context *sub_ctx,", "programs 1")
+rt = sub1(rt, r"(?s)(\nstatic struct vrend_linked_shader_program \*uwp_make_program\(.*?\n\}\n)", r"""\1
+static struct vrend_linked_shader_program *add_shader_program(struct vrend_sub_context *sub_ctx,
+                                                              struct vrend_shader *vs,
+                                                              struct vrend_shader *fs,
+                                                              struct vrend_shader *gs,
+                                                              struct vrend_shader *tcs,
+                                                              struct vrend_shader *tes,
+                                                              bool separable)
+{
+   const long long from = uwp_gl_clock();
+   struct vrend_linked_shader_program *sprog;
+   unsigned us;
+
+   uwp_gl_cmd = UWP_GL_PROGRAM;
+   sprog = uwp_make_program(sub_ctx, vs, fs, gs, tcs, tes, separable);
+   us = (unsigned)(uwp_gl_clock() - from);
+   uwp_gl_made.n++;
+   uwp_gl_made.us += us;
+   uwp_gl_made.max = MAX2(uwp_gl_made.max, us);
+   return sprog;
+}
+""", "programs 2")
+rt = sub1(rt, r"(\n   bool reads_drawid;\n)(\};)", r"\1   bool uwp_drawn;\n\2", "programs 3")
+rt = sub1(rt, r"(\n   vrend_use_program\(sub_ctx->prog\);\n)(\n   if \(has_feature\(feat_draw_parameters\) &&\n)", r"""\1
+   if (!sub_ctx->prog->uwp_drawn) {
+      sub_ctx->prog->uwp_drawn = true;
+      uwp_gl_cmd = UWP_GL_FIRST;
+   }
+\2""", "programs 4")
 hp = "virgl-src/src/vrend/vrend_renderer.h"
 ht = open(hp, encoding="utf-8", errors="replace").read()
 ht = sub1(ht, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", """
-/* UWP: what this library works on, for the log: the number of the command + 1, or a new program */
+/* UWP: what this library works on, for the log: the number of the command + 1, a new program, or its first draw */
 #define UWP_GL_PROGRAM  100
+#define UWP_GL_FIRST    101
 extern volatile unsigned uwp_gl_cmd;
-/* new programs: how many, how long they took, the longest (microseconds) */
-extern volatile unsigned uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
-\\g<0>""", "programs 2")
+/* How many programs were made and drew for the first time, how long that took, and the longest (microseconds); and the
+   same for other draws that took longer than 3 ms */
+struct uwp_gl_count {
+   unsigned n, us, max;
+};
+extern struct uwp_gl_count uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+long long uwp_gl_clock(void);
+\\g<0>""", "programs 5")
 open(hp, "w", encoding="utf-8", newline="\n").write(ht)
 dt = open(dp, encoding="utf-8", errors="replace").read()
 dt = sub1(dt, r"\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \*ctx,\n", r"""
-volatile unsigned uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
+volatile unsigned uwp_gl_cmd;
+struct uwp_gl_count uwp_gl_made, uwp_gl_first, uwp_gl_slow;
 
 #ifdef _WIN32
 #include <windows.h>
-static long long uwp_gl_clock(void)
+long long uwp_gl_clock(void)
 {
    static LARGE_INTEGER f;
    LARGE_INTEGER t;
@@ -1103,7 +1139,7 @@ static long long uwp_gl_clock(void)
 }
 #else
 #include <time.h>
-static long long uwp_gl_clock(void)
+long long uwp_gl_clock(void)
 {
    struct timespec t;
 
@@ -1111,24 +1147,26 @@ static long long uwp_gl_clock(void)
    return t.tv_sec * 1000000ll + t.tv_nsec / 1000;
 }
 #endif
-\g<0>""", "programs 3")
+\g<0>""", "programs 6")
 dt = sub1(dt, r"\n      ret = decode_table\[cmd\]\(gdctx->grctx, buf, len\);\n", r"""
-      /* only these make programs */
-      const bool uwp_may = cmd == VIRGL_CCMD_DRAW_VBO || cmd == VIRGL_CCMD_LINK_SHADER;
-      const long long uwp_from = uwp_may ? uwp_gl_clock() : 0;
+      const unsigned uwp_made = uwp_gl_made.us;
+      const long long uwp_from = cmd == VIRGL_CCMD_DRAW_VBO ? uwp_gl_clock() : 0;
 
       uwp_gl_cmd = cmd + 1;
       ret = decode_table[cmd](gdctx->grctx, buf, len);
-      if (uwp_gl_cmd == UWP_GL_PROGRAM && uwp_may) {
-         const unsigned us = (unsigned)(uwp_gl_clock() - uwp_from);
+      if (cmd == VIRGL_CCMD_DRAW_VBO) {
+         const unsigned us = (unsigned)(uwp_gl_clock() - uwp_from) - (uwp_gl_made.us - uwp_made);
+         struct uwp_gl_count *c = uwp_gl_cmd == UWP_GL_FIRST ? &uwp_gl_first : us > 3000 ? &uwp_gl_slow : NULL;
 
-         uwp_gl_programs++;
-         uwp_gl_programs_us += us;
-         if (us > uwp_gl_program_max)
-            uwp_gl_program_max = us;
+         if (c) {
+            c->n++;
+            c->us += us;
+            if (us > c->max)
+               c->max = us;
+         }
       }
       uwp_gl_cmd = 0;
-""", "programs 4")
+""", "programs 7")
 open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
