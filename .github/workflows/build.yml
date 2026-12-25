@@ -358,7 +358,7 @@ jobs:
         with:
           name: smoke-${{ matrix.name }}
           path: smoke-*.txt
-          retention-days: 14
+          retention-days: 90
           if-no-files-found: ignore
 
       - name: Check the DLL against the UWP-allowed list
@@ -484,7 +484,7 @@ jobs:
         with:
           name: ${{ matrix.name == 'normal' && 'qemudll' || format('qemudll-{0}', matrix.name) }}
           path: qemudll/
-          retention-days: 14
+          retention-days: 90
           if-no-files-found: warn
 
       - name: Function names of the engine (for the addresses in logs)
@@ -496,7 +496,7 @@ jobs:
         with:
           name: symbols-${{ matrix.name }}
           path: symbols-${{ matrix.name }}.txt.gz
-          retention-days: 60
+          retention-days: 90
           if-no-files-found: ignore
 
       - name: "PGO: keep the training tools for the speed comparison"
@@ -512,7 +512,7 @@ jobs:
             pgo-tools/small.cpio
             pgo-tools/ff.cpio
             pgo-tools/train-*.txt
-          retention-days: 14
+          retention-days: 90
           if-no-files-found: warn
 
   bench:
@@ -556,7 +556,7 @@ jobs:
         with:
           name: speed-comparison
           path: bench-results.txt
-          retention-days: 14
+          retention-days: 90
 
   build:
     needs: [qemu]
@@ -732,7 +732,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: XboxVmHost-package
-          retention-days: 14
+          retention-days: 90
           path: |
             out/**
             XboxVmHostTest.cer
