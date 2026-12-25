@@ -72,6 +72,7 @@
   <ItemGroup>
     <Compile Include="Controller.cs" />
     <Compile Include="Machines.cs" />
+    <Compile Include="StorageTest.cs" />
     <Compile Include="App.xaml.cs">
       <DependentUpon>App.xaml</DependentUpon>
     </Compile>
