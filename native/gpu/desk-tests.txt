@@ -1,5 +1,3 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-quick|_new|1|UWP_PANEL=1 SND=1|dur=80 every=60 prefs=test url=http://10.0.2.2:8000/snd.html
-quick|_new|1|UWP_PANEL=1 SND=1 UWP_GPU_THREAD=0|dur=80 every=60 prefs=test url=http://10.0.2.2:8000/snd.html
-quick|_new|1|UWP_PANEL=1 SND=2|dur=60 every=50 prefs=test url=http://10.0.2.2:8000/snd.html
-turbo|_new|1|UWP_PANEL=1|dur=80 every=60 prefs=test url=http://10.0.2.2:8000/snd.html
+quick|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest,gltest32,d3d9test,d3d9test32,ddtest32 lim=150 shot=4
+turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest32,d3d9test32,ddtest32 lim=150 shot=4
