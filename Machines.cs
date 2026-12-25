@@ -321,7 +321,7 @@ namespace XboxVmHost
 
         private void FocusSoon(Control c)
         {
-            var _u = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () => { try { c.Focus(FocusState.Keyboard); } catch { } });
+            var _u = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () => { try { UpdateLayout(); c.Focus(FocusState.Keyboard); } catch { } });
         }
 
         private static bool StateSavedFor(int slot)

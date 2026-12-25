@@ -266,7 +266,7 @@ namespace XboxVmHost
                     _sliceSum = 0;
                     foreach (Slice x in s) _sliceSum += x.Bytes;
                     if (_slice >= s.Count) _slice = -1;
-                    ChartTitle.Text = DevOk && !OneDrive() ? "All storage" : "Dev storage";
+                    ChartTitle.Text = !DevOk ? "App storage" : OneDrive() ? "Dev storage" : "All storage";
                     ChartUsed.Text = ((total - free) / StGb).ToString("0") + " of " + (total / StGb).ToString("0") + " GB used";
                     ChartFree.Text = (free / StGb).ToString("0") + " GB free";
                     StorageChart.Visibility = Visibility.Visible;

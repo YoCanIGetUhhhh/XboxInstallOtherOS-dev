@@ -51,7 +51,7 @@ Sparse 'VM2.img' 20 "linux /minios/boot/vmlinuz" 777777777
 Sparse 'minios-bookworm-flux-minimum-amd64-5.1.1.iso' 1 '' 0; (Get-Item "$ls\minios-bookworm-flux-minimum-amd64-5.1.1.iso").LastWriteTime = '2026-10-20'
 if ($env:ISO) { curl.exe -sSL -o "$ls\linuxmint-27-xfce-64bit.iso" $env:ISO; Say "ISO: $((Get-Item "$ls\linuxmint-27-xfce-64bit.iso").Length)" }
 foreach ($f in 'ram.cfg', 'ram-2.cfg') { [IO.File]::WriteAllText("$ls\$f", '3072') }; [IO.File]::WriteAllText("$ls\tb.cfg", '512'); [IO.File]::WriteAllText("$ls\net.on", '')
-if ($env:PART -eq '4') { New-Item -ItemType Directory -Force 'D:\DevelopmentFiles' | Out-Null; icacls 'D:\DevelopmentFiles' /grant '*S-1-15-2-1:(OI)(CI)F' | Out-Null }
+if ($env:PART -eq '4') { New-Item -ItemType Directory -Force 'D:\DevelopmentFiles' | Out-Null; icacls 'D:\DevelopmentFiles' /grant '*S-1-15-2-1:(OI)(CI)F' | Out-Null; $z = [IO.File]::Open("$ls\VM2.img", 'Open', 'ReadWrite'); $z.Position = 1GB; $bb = New-Object byte[] (64MB); $bb[5] = 7; for ($k = 0; $k -lt 160; $k++) { $z.Write($bb, 0, $bb.Length) }; $z.Close(); Say "VM2 filled" }
 Say "start"; Start-Process "shell:AppsFolder\$fam!App"
 for ($i = 0; $i -lt 60; $i++) { if (Win) { break }; Start-Sleep -Milliseconds 500 }
 if (-not (Win)) { Say 'the app has no window'; Get-WinEvent -LogName 'Microsoft-Windows-TWinUI/Operational' -MaxEvents 12 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message }; Get-WinEvent -LogName Application -MaxEvents 8 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message.Substring(0, [Math]::Min(300, $_.Message.Length)) }; Shot 'nowindow'; exit 0 }

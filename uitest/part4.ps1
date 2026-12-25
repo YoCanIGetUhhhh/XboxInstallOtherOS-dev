@@ -3,14 +3,13 @@ $dd = 'D:\DevelopmentFiles\InstallOtherOS'
 function DFiles { Say ("dev files: " + ((Get-ChildItem $dd -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')) }
 function Small { $script:hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1 }
 function Slice($n) { $w = Win; ($w.FindAll($S::Descendants, $true_) | Where-Object { $_.Current.ClassName -eq 'Button' } | Select-Object -Last 1).Current.Name }
-function Move($x, $y) { for ($k = 4; $k -ge 0; $k--) { [Win]::SetCursorPos($x - $k, $y) | Out-Null; [Win]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(1, -1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }; Start-Sleep 1 }
-fsutil file createnew "$ls\shared\x.bin" 3000000000 | Out-Null; Get-ChildItem "$ls\VM2.img" | ForEach-Object { $z = [IO.File]::Open($_.FullName, 'Open', 'ReadWrite'); $z.Position = 1GB; $bb = New-Object byte[] (64MB); for ($k = 0; $k -lt 120; $k++) { $z.Write($bb, 0, $bb.Length) }; $z.Close() }
+function Mouse($x, $y) { for ($k = 4; $k -ge 0; $k--) { [Win]::SetCursorPos($x - $k, $y) | Out-Null; [Win]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(1, -1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }; Start-Sleep 1 }
 Small; Press 'Settings'; Press 'Back'; Start-Sleep 2; Shot 'main'; Say (Names)
 $c = Find 'All storage*'
 if ($c) {
   $r = $c.Current.BoundingRectangle; Say "chart $r"
-  foreach ($q in @(@(66, 30, 'h1'), @(40, 30, 'h2'), @(54, 80, 'h3'))) { Move ([int]($r.X + $q[0])) ([int]($r.Y + $q[1])); Shot $q[2]; Say "at $($q[2]): $($c.Current.Name)" }
-  Move 600 520; Say "outside: $($c.Current.Name)"; Shot 'out'
+  foreach ($q in @(@(66, 30, 'h1'), @(40, 30, 'h2'), @(54, 80, 'h3'))) { Mouse ([int]($r.X + $q[0])) ([int]($r.Y + $q[1])); Shot $q[2]; Say "at $($q[2]): $($c.Current.Name)" }
+  Mouse 600 520; Say "outside: $($c.Current.Name)"; Shot 'out'
   (Find 'Settings').SetFocus(); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep 1; Shot 'focus'
   for ($i = 0; $i -lt 8; $i++) { [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}'); Start-Sleep -Milliseconds 700; Shot "k$i" }
   Shot 'keys'
