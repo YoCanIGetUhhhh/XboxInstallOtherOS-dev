@@ -71,6 +71,7 @@ FWD(int, qemu_dll_get_frame, (unsigned char *d, int cap, int *w, int *h, int *se
 FWDV(qemu_dll_key, (int k, int d), (k, d))
 FWDV(qemu_dll_mouse, (int dx, int dy, int wh, int b), (dx, dy, wh, b))
 FWDV(qemu_dll_abs, (int x, int y, int wh, int b), (x, y, wh, b))
+FWDV(qemu_dll_pad, (int b, int lx, int ly, int rx, int ry, int lt, int rt, int hx, int hy), (b, lx, ly, rx, ry, lt, rt, hx, hy))
 FWDV(qemu_dll_draw_pointer, (int on), (on))
 FWD(unsigned long, qemu_dll_memtest_error, (void), ())
 FWD(void *, qemu_dll_memtest_map, (const wchar16 *p, unsigned long long b), (p, b))

@@ -1081,18 +1081,16 @@ dt = sub1(dt, r"\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \
 volatile unsigned uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
 
 #ifdef _WIN32
-__declspec(dllimport) int __stdcall QueryPerformanceCounter(long long *);
-__declspec(dllimport) int __stdcall QueryPerformanceFrequency(long long *);
-
+#include <windows.h>
 static long long uwp_gl_clock(void)
 {
-   static long long f;
-   long long t;
+   static LARGE_INTEGER f;
+   LARGE_INTEGER t;
 
-   if (!f)
+   if (!f.QuadPart)
       QueryPerformanceFrequency(&f);
    QueryPerformanceCounter(&t);
-   return t / f * 1000000 + t % f * 1000000 / f;
+   return t.QuadPart / f.QuadPart * 1000000 + t.QuadPart % f.QuadPart * 1000000 / f.QuadPart;
 }
 #else
 #include <time.h>
