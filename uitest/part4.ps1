@@ -3,7 +3,7 @@ $dd = 'D:\DevelopmentFiles\InstallOtherOS'
 function DFiles { Say ("dev files: " + ((Get-ChildItem $dd -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Length)" }) -join ', ')) }
 function Small { $script:hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1 }
 function Slice($n) { $w = Win; ($w.FindAll($S::Descendants, $true_) | Where-Object { $_.Current.ClassName -eq 'Button' } | Select-Object -Last 1).Current.Name }
-function Mouse($x, $y) { for ($k = 4; $k -ge 0; $k--) { [Win]::SetCursorPos($x - $k, $y) | Out-Null; [Win]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); [Win]::mouse_event(1, -1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }; Start-Sleep 1 }
+function Mouse($x, $y) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; for ($k = 6; $k -ge 0; $k--) { [Win]::mouse_event(0x8001, [int](($x - $k) * 65535 / ($b.Width - 1)), [int]($y * 65535 / ($b.Height - 1)), 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120 }; Start-Sleep 1; $q = [System.Windows.Forms.Cursor]::Position; Say "pointer at $q" }
 Small; Press 'Settings'; Press 'Back'; Start-Sleep 2; Shot 'main'; Say (Names)
 $c = Find 'All storage*'
 if ($c) {
@@ -14,6 +14,7 @@ if ($c) {
   for ($i = 0; $i -lt 8; $i++) { [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}'); Start-Sleep -Milliseconds 700; Shot "k$i" }
   Shot 'keys'
 } else { Say 'NO CHART' }
+if ($env:SHORT) { exit 0 }
 Press 'Machine: *'; Shot 'list'
 Press '+ New machine*'; Shot 'new'; Say (Names)
 Press 'Move this ISO*'; for ($i = 0; $i -lt 60; $i++) { Start-Sleep 2; if (-not (Find 'Move this ISO*')) { break } }; Shot 'moved'; Files; DFiles
