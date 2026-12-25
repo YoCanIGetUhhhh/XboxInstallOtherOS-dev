@@ -6,7 +6,7 @@ import bisect, collections, glob, os, re, struct, sys
 
 REC = struct.Struct("<IBBBBQQIIII16s")
 IN = ["main loop", "programs", "Linux", "new code", "page tables", "devices", "waits", "idle"]
-CODE, ENGINE, OTHER, BLOCK, WRITE, MODULE, START, STEPS = range(1, 9)
+CODE, ENGINE, OTHER, BLOCK, WRITE, MODULE, START, STEPS, GONE = range(1, 10)
 
 
 def symbols(path):
@@ -98,6 +98,34 @@ def main():
         ph.insert(0, (0, "before"))
     ends = [p[0] for p in ph[1:]] + [1e18]
 
+    # why was a block made?  Followed from the start
+    why, alive, last, copies = {}, {}, {}, collections.Counter()
+    reasons = {2: "after a write to it", 3: "had been thrown away to make room", 4: "a better one"}
+    for r in recs:
+        if r[3] == GONE:
+            k = (r[6], r[7], r[10])
+            if alive.pop(k, None):
+                copies[r[7]] -= 1
+                last[r[7]] = (r[2], last.get(r[7], (0, 0, 0))[1], r[6])
+        elif r[3] == BLOCK:
+            key, k = r[7], (r[6], r[7], r[10])
+            y, dist = "new", None
+            if key in last:
+                g, kb, phys = last[key]
+                if k in alive:
+                    y = "it is there already"
+                elif copies[key] > 0:
+                    y = "the same code is there at another place"
+                else:
+                    y = reasons.get(g, "?") + ("" if phys == r[6] else ", now at another place")
+                    if g == 3:
+                        dist = ((r[8] - kb) & 0xffffffff) / 1024.0
+            if k not in alive:
+                copies[key] += 1
+            alive[k] = 1
+            last[key] = (0, r[8], r[6])
+            why[id(r)] = (y, dist)
+
     for (a, name), b in zip(ph, ends):
         if name.startswith("-"):
             continue
@@ -163,15 +191,24 @@ def main():
                 if m != "JIT":
                     c["%s+%#x (%s)" % (m, o & ~63, nm(r))] += 1
         show("hottest places in programs", c, 20)
-        # new blocks
-        why = ["first time", "?", "was written to", "had been forgotten", "a better one", "?", "same place, same kind", "same place, other flags"]
+        # new blocks: 1 of 8 is in the file
         bl = [r for r in rs if r[3] == BLOCK]
         sec = (min(b, recs[-1][0]) - a) / 1000.0
-        print("PROF -- new blocks: %.0f per second (%.0f%% from the file)" % (8 * len(bl) / sec, 100.0 * sum(r[2] == 1 for r in bl) / max(1, len(bl))))
-        c = collections.Counter()
+        print("PROF -- new blocks: %.0f per second, %.1f MB per second (%.0f%% from the file)" % (8 * len(bl) / sec, 8 * sum(r[9] & 0xffff for r in bl) / 1e6 / sec, 100.0 * sum(r[2] == 1 for r in bl) / max(1, len(bl))))
+        c, w, h = collections.Counter(), collections.Counter(), collections.Counter()
         for r in bl:
-            c["%s: %s, %s, %s" % (nm(r), "Linux" if r[4] == 0 else user(r[5], nm(r))[0], why[r[7] & 7] + (" %s ago" % ("0-0.1 s" if r[8] < 6 else "0.1-1 s" if r[8] < 62 else "1-10 s" if r[8] < 625 else "10-65 s") if r[7] in (2, 3, 6, 7) else ""), "file" if r[2] else "made")] += 1
-        for k, v in c.most_common(30):
+            y, dist = why[id(r)]
+            c["%s: %s, %s%s" % (nm(r), "Linux" if r[4] == 0 else user(r[5], nm(r))[0], y, ", from the file" if r[2] else "")] += 1
+            w[y] += 1
+            if dist is not None:
+                h[next(x for x in (256, 512, 640, 768, 896, 1024, 1280, 1536, 2048, 3072, 1 << 30) if dist < x)] += 1
+        for k, v in w.most_common():
+            print("PROF   %7.0f/s in all: %s" % (8 * v / sec, k))
+        n = 0
+        for k in sorted(h):
+            n += h[k]
+            print("PROF   %7.0f/s would still be there with %s MB" % (8 * n / sec, k if k < 1 << 30 else "endless"))
+        for k, v in c.most_common(40):
             print("PROF   %7.0f/s %s" % (8 * v / sec, k))
         wr = [r for r in rs if r[3] == WRITE]
         c = collections.Counter()

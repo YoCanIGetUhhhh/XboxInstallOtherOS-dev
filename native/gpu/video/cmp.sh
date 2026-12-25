@@ -3,6 +3,8 @@ FF=$(command -v firefox-esr || command -v firefox); H=http://10.0.2.2:8000; ms()
 # prof=1: for prof_report.py: what is done from now on, the functions of Linux, the libraries of the processes of Firefox
 P=$(arg prof); mark() { [ -z "$P" ] || curl -s -X POST -d x "$H/mark/$(echo "$*" | tr ' ' '_')" > /dev/null; }
 maps() { [ -z "$P" ] || for p in $(pgrep "$1"); do { cat /proc/$p/task/*/comm | sort -u | tr '\n' ',' | sed 's/^/# /'; echo; grep ' r.xp ' /proc/$p/maps; } | curl -s -X POST --data-binary @- "$H/file/maps-$p" > /dev/null; done; }
+# how much was read from the disk, and what became of the pages in memory
+vm() { awk -v w="$*" '/^(pgpgin|pgpgout|pgfault|pgmajfault|workingset_refault_file|workingset_refault_anon|pgsteal_kswapd|pgsteal_direct|pgscan_file|thp_fault_alloc|pgfree|numa_hit) /{s=s $1 " " $2 ", "} END{print "XFF VM " w ": " s}' /proc/vmstat; }
 mark start; [ -z "$P" ] || sudo -n grep -i ' [tw] ' /proc/kallsyms | curl -s -X POST --data-binary @- $H/file/kallsyms > /dev/null
 . /etc/os-release; say "SYSTEM $PRETTY_NAME, kernel $(uname -r), $(dpkg-query -W -f '${Package} ${Version}, ' firefox-esr firefox libgl1-mesa-dri xfwm4 2>/dev/null)"
 grep -H . /sys/devices/system/cpu/vulnerabilities/* | sed 's/.*vulnerabilities.//' | grep -v 'Not affected' | tr '\n' ';' | sed 's/^/XFF protections: /'; echo; cat /sys/kernel/debug/sched/preempt 2>/dev/null; sudo -n sh -c 'cat /sys/kernel/debug/sched/preempt' | sed 's/^/XFF preemption: /'; sed 's/^/XFF clock: /' /sys/devices/system/clocksource/clocksource0/current_clocksource
@@ -19,13 +21,13 @@ app() { a=$(ms); "$2" $3 > /dev/null 2>&1 & Q=$!; timeout 20 xdotool search --sy
 [ -z "$(arg kb)" ] || { curl -s -o /tmp/kbench $H/kbench; chmod +x /tmp/kbench; mark kbench; /tmp/kbench $(arg kb) | sed 's/^/XFF /'; mark -; }
 app Xfce4-terminal xfce4-terminal --disable-server; app Xfce4-terminal xfce4-terminal --disable-server; app Thunar thunar /usr/bin; app Thunar thunar /usr/bin
 mkdir -p /tmp/p; cp /opt/xff/user.js /tmp/p/; printf 'user_pref("toolkit.startup.max_resumed_crashes", -1);\nuser_pref("browser.sessionstore.resume_from_crash", false);\nuser_pref("full-screen-api.allow-trusted-requests-only", false);\n' >> /tmp/p/user.js
-web() { mark $1 start; a=$(ms); $FF --no-remote --profile /tmp/p "$H/bench.html?n=$1&t=$a#$2" > /tmp/ff.log 2>&1 & Q=$!; (while [ -z "$(xdotool search --onlyvisible --class firefox 2>/dev/null)" ]; do sleep 0.1; done; say "$1: window after $(($(ms) - a)) ms")
-  sleep 8; mark $1 film; busy 9 "$1, film in a window" 9; mark -; maps "firefox|Web_Co|Web Co|WebExt|Privileged|RDD|Socket Pro|Utility"; mark $1 rest; for i in $(seq 120); do sleep 1; xdotool search --name "bench done" > /dev/null 2>&1 && break; done; say "$1: $(free -m | awk '/Mem/{print "memory used " $3 " MB"}')"; [ -n "$(pidof xfwm4)" ] || say "NO WINDOW MANAGER"
+web() { vm before $1; mark $1 start; a=$(ms); $FF --no-remote --profile /tmp/p "$H/bench.html?n=$1&t=$a#$2" > /tmp/ff.log 2>&1 & Q=$!; (while [ -z "$(xdotool search --onlyvisible --class firefox 2>/dev/null)" ]; do sleep 0.1; done; say "$1: window after $(($(ms) - a)) ms")
+  sleep 8; mark $1 film; busy 9 "$1, film in a window" 9; mark -; maps "firefox|Web_Co|Web Co|WebExt|Privileged|RDD|Socket Pro|Utility"; mark $1 rest; for i in $(seq 120); do sleep 1; xdotool search --name "bench done" > /dev/null 2>&1 && break; done; say "$1: $(free -m | awk '/Mem/{print "memory used " $3 " MB"}')"; vm $1; [ -n "$(pidof xfwm4)" ] || say "NO WINDOW MANAGER"
   mark $1 close; a=$(ms); kill -TERM $Q; wait $Q 2>/dev/null; mark -; say "$1: closed after $(($(ms) - a)) ms"; sleep 3; }
 W=$(arg web); for x in $(echo ${W:-first:vp9_1080p30.webm,second:h264_1080p30.mp4,third:av1_1080p30.mp4,fourth:vp9_tone_1080p30.webm} | tr ',' ' '); do web ${x%%:*} ${x#*:}; done
 if [ "$(arg wine)" != 0 ] && command -v wine > /dev/null; then
   export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all; cd /tmp
-  for i in 1 2 3; do mark wine start $i; a=$(ms); timeout 120 wine cmd /c exit > /dev/null 2>&1; say "wine start $i: $(($(ms) - a)) ms"; mark -; [ $i = 2 ] && wineserver -k 2>/dev/null; done
+  for i in 1 2 3; do mark wine start $i; a=$(ms); timeout 120 wine cmd /c exit > /dev/null 2>&1; say "wine start $i: $(($(ms) - a)) ms"; vm wine $i; mark -; [ $i = 2 ] && wineserver -k 2>/dev/null; done
   for x in "scene932 12 1000 100 300" "scene9 12 1000 100 300" gltest32 d3d9test32 ddtest32; do set -- $x; curl -s -o $1.exe $H/win/$1.exe; mark $1; timeout 100 wine /tmp/$1.exe $2 $3 $4 $5 > g.txt 2>/dev/null; mark -; say "$1: $(grep -a "per picture\|TEST\|speed" g.txt | tail -2 | tr -d '\r' | tr '\n' ' ')"; [ $1 = ddtest32 ] && grep -a "pictures/s" g.txt | tr -d '\r' | sed 's/^/XFF   /'; done
   wineserver -k 2>/dev/null
 fi

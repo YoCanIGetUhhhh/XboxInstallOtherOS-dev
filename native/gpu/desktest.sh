@@ -27,7 +27,7 @@ case " $V " in *" LIMIT="*) LIMIT=${V#*LIMIT=}; LIMIT=${LIMIT%% *};; esac; T0=$S
   -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor $MONI -serial "file:$W/serial.txt" \
   $VGA -kernel $D/vmlinuz -initrd $D/initrd.img \
   -drive "file=$W/$D/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= -device virtio-tablet-pci $AUD \
-  -append "root=/dev/vda rw console=ttyS0 console=tty0 ${LOGL:-loglevel=4} systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service panic=-1 $A" $NB > runner.txt 2>&1
+  -append "root=/dev/vda rw console=ttyS0 console=tty0 ${LOGL:-loglevel=4} systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service systemd.condition_needs_update=0 systemd.mask=fwupd-refresh.service panic=-1 $A" $NB > runner.txt 2>&1
 echo "exit $?, $((SECONDS - T0)) s"; kill $WEB; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
 [ -f sound.wav ] && python "$(dirname "$0")/wav.py" sound.wav 5
 echo "--- video decoders:"; grep -a "video" out.txt | head -20
