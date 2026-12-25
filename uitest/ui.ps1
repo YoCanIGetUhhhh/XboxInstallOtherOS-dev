@@ -56,6 +56,7 @@ for ($i = 0; $i -lt 60; $i++) { if (Win) { break }; Start-Sleep -Milliseconds 50
 if (-not (Win)) { Say 'the app has no window'; Get-WinEvent -LogName 'Microsoft-Windows-TWinUI/Operational' -MaxEvents 12 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message }; Get-WinEvent -LogName Application -MaxEvents 8 -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Message.Substring(0, [Math]::Min(300, $_.Message.Length)) }; Shot 'nowindow'; exit 0 }
 Start-Sleep 3; Say (Names); Shot 'main1'
 Start-Sleep 22; Files; Shot 'main2'
+if ($env:PART -eq '3') { New-Item -ItemType Directory -Force 'D:\DevelopmentFiles' | Out-Null; icacls 'D:\DevelopmentFiles' /grant '*S-1-15-2-1:(OI)(CI)F' | Out-Null; . "$PSScriptRoot\part3.ps1"; exit 0 }
 if ($env:PART -eq '2') { . "$PSScriptRoot\part2.ps1"; exit 0 }
 Press 'Machine: *'; Say (Names); Shot 'list'
 Press 'MiniOS*'; Shot 'chosen2'; Files
