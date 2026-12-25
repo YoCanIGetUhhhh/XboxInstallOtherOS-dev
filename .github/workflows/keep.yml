@@ -1,0 +1,25 @@
+# The ANGLE files of an earlier build once more, so that they do not expire (artifacts live for a limited time).
+name: Keep the ANGLE files
+on:
+  push:
+    branches: [gpu-test]
+    paths: [".github/workflows/keep.yml"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: angle-new
+          path: angle
+          run-id: 50443327667
+          github-token: ${{ github.token }}
+      - run: find angle -type f -exec sha256sum {} +
+      - uses: actions/upload-artifact@v4
+        with:
+          name: angle-new
+          path: angle
+          retention-days: 90
