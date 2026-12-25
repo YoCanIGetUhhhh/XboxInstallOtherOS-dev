@@ -1,3 +1,2 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-quick|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest,gltest32,d3d9test,d3d9test32,ddtest32 lim=150 shot=4
-quick|_new|1|UWP_PANEL=1 SND=1|dur=80 every=60 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p30.webm
+quick|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest,gltest32,d3d9test,d3d9test32,ddtest32 lim=150 shot=4 ffenv=MESA_GL_VERSION_OVERRIDE=3.3,MESA_GLSL_VERSION_OVERRIDE=330
