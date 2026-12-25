@@ -67,7 +67,7 @@ static void *shader(const char *src, int pixel)
 {
     ID3DBlob *b = 0, *e = 0; void *r = 0;
     HRESULT hr = assemble ? assemble(src, strlen(src), 0, 0, 0, &b, &e) : assemble2(src, strlen(src), 0, 0, 0, 0, &b, &e);
-    if (FAILED(hr) || !b) { printf("no    assembler: %.150s\n", e ? (char *)ID3D10Blob_GetBufferPointer(e) : "?"); return 0; }
+    if (FAILED(hr) || !b) { const char *w = e ? (char *)ID3D10Blob_GetBufferPointer(e) : "?"; if (strstr(w, "error")) w = strstr(w, "error"); printf("no    assembler: %.250s\n", w); return 0; }
     hr = pixel ? IDirect3DDevice9_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DPixelShader9 **)&r) : IDirect3DDevice9_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DVertexShader9 **)&r);
     if (FAILED(hr)) { bad++; printf("WRONG shader not accepted 0x%lx: %.20s\n", hr, src); return 0; }
     return r;
@@ -81,10 +81,10 @@ static const char VS30T[] = "vs_3_0\ndef c20, 0.5, 0.5, 0, 0\ndcl_position v0\nd
 static const char PS11[] = "ps_1_1\ndef c1, 1, 1, 1, 1\ntex t0\nmul r0, t0, v0\nmul r0, r0, c0\n";
 static const char PS11B[] = "ps_1_1\ntex t0\ntex t1\nlrp r0, c0, t0, t1\n";
 static const char PS14[] = "ps_1_4\ntexld r0, t0\ntexcrd r1.xyz, t1\nphase\ntexld r1, r1\nmul r0, r1, v0\nmul r0, r0, c0\n";
-static const char PS20[] = "ps_2_0\ndef c1, 0.01, 0.5, -0.5, 0\ndcl t0.xy\ndcl v0\ndcl_2d s0\nadd r1.xy, t0, c1.x\ntexld r2, t0, s0\ntexld r1, r1, s0\nlrp r0, c1.y, r1, r2\nadd r3.x, t0.x, c1.z\nmov r4.xyz, r0.zyxx\nmov r4.w, r0.w\ncmp r0, r3.x, r4, r0\nmul r0, r0, v0\nmul r0, r0, c0\nmov oC0, r0\n";
+static const char PS20[] = "ps_2_0\ndef c1, 0.01, 0.5, -0.5, 0\ndcl t0.xy\ndcl v0\ndcl_2d s0\nadd r1.xy, t0, c1.x\ntexld r2, t0, s0\ntexld r1, r1, s0\nlrp r0, c1.y, r1, r2\nadd r3.x, t0.x, c1.z\nmov r4, r0\nmov r4.x, r0.z\nmov r4.z, r0.x\ncmp r0, r3.x, r4, r0\nmul r0, r0, v0\nmul r0, r0, c0\nmov oC0, r0\n";
 static const char PS30[] = "ps_3_0\ndef c1, 0.25, 0.5, 0, 0.01\ndefi i0, 4, 0, 0, 0\ndcl_texcoord v0.xy\ndcl_color v1\ndcl_2d s0\nmov r0, c1.z\nmov r1, c1.z\nmov r1.xy, v0\nrep i0\ntexldl r2, r1, s0\nmad r0, r2, c1.x, r0\nadd r1.xy, r1, c1.w\nendrep\nif_gt v0.x, c1.y\nmov r3, r0\nmov r0.x, r3.z\nmov r0.z, r3.x\nendif\nmul r0, r0, v1\nmul oC0, r0, c0\n";
 /* the place on the screen, the front side, and a pixel that is thrown away */
-static const char PS30P[] = "ps_3_0\ndef c1, 0.0015625, 0.0020833333, 0, 1\ndcl vPos\ndcl_texcoord v0.xy\nmov r0, c1.zzzw\nmul r0.xy, vPos, c1\nadd r1, v0.x, -c1.y\nmov r0.z, c1.z\ntexkill r1\nmov oC0, r0\n";
+static const char PS30P[] = "ps_3_0\ndef c1, 0.0015625, 0.0020833333, 0, 1\ndcl vPos.xy\ndcl_texcoord v0.xy\nmov r0, c1.zzzw\nmul r0.xy, vPos, c1\nadd r1, v0.x, -c1.y\nmov r0.z, c1.z\ntexkill r1\nmov oC0, r0\n";
 static void pair(const char *n1, const char *vsrc, const char *psrc, DWORD left, DWORD right, int tol)
 {
     IDirect3DVertexShader9 *vs = shader(vsrc, 0); IDirect3DPixelShader9 *ps = shader(psrc, 1); char n[100];
@@ -118,7 +118,7 @@ static void more(void)
         IDirect3DDevice9_SetTexture(dev, 0, (void *)t[0]); quad(0, 0, 100, 100, .5f, 0xffffffff); IDirect3DDevice9_SetTexture(dev, 0, (void *)t[1]); quad(100, 0, 100, 100, .5f, 0xffffffff); IDirect3DDevice9_SetTexture(dev, 0, 0); check("two targets, first", 50, 50, 0xff0000, 1); check("two targets, second", 150, 50, 0x00ff00, 1); }
     IDirect3DQuery9 *oq; if (SUCCEEDED(IDirect3DDevice9_CreateQuery(dev, D3DQUERYTYPE_OCCLUSION, &oq))) { DWORD n = 0; HRESULT hr; double a = now(); IDirect3DQuery9_Issue(oq, D3DISSUE_BEGIN); quad(0, 0, 50, 20, .5f, 0xffffffff); IDirect3DQuery9_Issue(oq, D3DISSUE_END); while ((hr = IDirect3DQuery9_GetData(oq, &n, 4, D3DGETDATA_FLUSH)) == S_FALSE && now() - a < 3) Sleep(1); if (hr == S_OK && n > 0) { ok++; printf("OK    visible pixels: %lu (1000)\n", n); } else { bad++; printf("WRONG visible pixels: %lu, 0x%lx\n", n, hr); } }
     /* 100 copies in one call */
-    IDirect3DVertexShader9 *vi = shader("vs_3_0\ndcl_position v0\ndcl_texcoord v1\ndcl_position o0\ndcl_color o1\nadd r0, v0, v1\nmov r0.zw, c6\nmov o0, r0\nmov o1, c7\n", 0); IDirect3DPixelShader9 *pi = shader("ps_3_0\ndcl_color v0\nmov oC0, v0\n", 1);
+    IDirect3DVertexShader9 *vi = shader("vs_3_0\ndcl_position v0\ndcl_texcoord v1\ndcl_position o0\ndcl_color o1\nmov r1, v1\nadd r0, v0, r1\nmov r0.zw, c6\nmov o0, r0\nmov o1, c7\n", 0); IDirect3DPixelShader9 *pi = shader("ps_3_0\ndcl_color v0\nmov oC0, v0\n", 1);
     static const D3DVERTEXELEMENT9 el[] = { { 0, 0, D3DDECLTYPE_FLOAT3, 0, D3DDECLUSAGE_POSITION, 0 }, { 1, 0, D3DDECLTYPE_FLOAT4, 0, D3DDECLUSAGE_TEXCOORD, 0 }, D3DDECL_END() }; IDirect3DVertexDeclaration9 *vd; IDirect3DVertexBuffer9 *b0, *b1; IDirect3DIndexBuffer9 *ib; float *f; WORD *ix; float c6[8] = { 0, 0, .5f, 1, 0, 1, 1, 1 };
     if (vi && pi) { IDirect3DDevice9_CreateVertexDeclaration(dev, el, &vd); IDirect3DDevice9_CreateVertexBuffer(dev, 48, 0, 0, D3DPOOL_MANAGED, &b0, 0); IDirect3DDevice9_CreateVertexBuffer(dev, 1600, 0, 0, D3DPOOL_MANAGED, &b1, 0); IDirect3DDevice9_CreateIndexBuffer(dev, 12, 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &ib, 0);
         IDirect3DVertexBuffer9_Lock(b0, 0, 0, (void **)&f, 0); static const float c0[12] = { 0, 0, 0, .1f, 0, 0, 0, -.1f, 0, .1f, -.1f, 0 }; memcpy(f, c0, 48); IDirect3DVertexBuffer9_Unlock(b0); IDirect3DVertexBuffer9_Lock(b1, 0, 0, (void **)&f, 0); for (int i = 0; i < 100; i++) { f[i * 4] = -1 + (i % 10) * .2f; f[i * 4 + 1] = 1 - (i / 10) * .2f; f[i * 4 + 2] = f[i * 4 + 3] = 0; } IDirect3DVertexBuffer9_Unlock(b1);

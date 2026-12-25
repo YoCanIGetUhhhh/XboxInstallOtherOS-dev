@@ -22,7 +22,7 @@ static void keep(IDirect3DSurface9 *bb, const char *name)
 static void *shader(const char *src, int pixel)
 {
     ID3DBlob *b = 0, *e = 0; void *r = 0; HRESULT hr = assemble ? assemble(src, strlen(src), 0, 0, 0, &b, &e) : assemble2(src, strlen(src), 0, 0, 0, 0, &b, &e);
-    if (FAILED(hr) || !b) { printf("assembler: %.200s\n", e ? (char *)ID3D10Blob_GetBufferPointer(e) : "?"); exit(1); }
+    if (FAILED(hr) || !b) { const char *w = e ? (char *)ID3D10Blob_GetBufferPointer(e) : "?"; if (strstr(w, "error")) w = strstr(w, "error"); printf("assembler: %.300s\n", w); exit(1); }
     hr = pixel ? IDirect3DDevice9_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DPixelShader9 **)&r) : IDirect3DDevice9_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DVertexShader9 **)&r);
     if (FAILED(hr)) { printf("shader 0x%lx\n", hr); exit(1); } return r;
 }
@@ -38,7 +38,7 @@ int main(int n, char **a)
     HRESULT hr = IDirect3D9_CreateDevice(d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_HARDWARE_VERTEXPROCESSING, &p, &dev); if (FAILED(hr)) { printf("no device 0x%lx\n", hr); return 1; }
     HMODULE x = LoadLibraryA("d3dx9_43.dll"); assemble = x ? (ASM)GetProcAddress(x, "D3DXAssembleShader") : 0; if (!assemble && (x = LoadLibraryA("d3dcompiler_47.dll"))) assemble2 = (ASM2)GetProcAddress(x, "D3DAssemble"); if (!assemble && !assemble2) { printf("no assembler\n"); return 1; }
     for (int i = 0; i < NS; i++) {
-        sprintf(s, "vs_2_0\ndef c60, 0.5, 1, 0, %d\ndcl_position v0\ndcl_normal v1\ndcl_color v2\ndcl_texcoord v3\nm4x4 oPos, v0, c0\nm3x3 r0.xyz, v1, c4\nnrm r1.xyz, r0\ndp3 r2.x, r1, c8\nmax r2.x, r2.x, c60.z\nmad r3, r2.x, c9, c10\nmul oD0, v2, r3\nmov oT0.xy, v3\nmul oT1.xy, v3, c11\nm4x4 oT2, v0, c12\n", i + 1); vs[i] = shader(s, 0);
+        sprintf(s, "vs_2_0\ndef c60, 0.5, 1, 0, %d\ndcl_position v0\ndcl_normal v1\ndcl_color v2\ndcl_texcoord v3\nm4x4 oPos, v0, c0\nm3x3 r0.xyz, v1, c4\nnrm r1.xyz, r0\ndp3 r2.x, r1, c8\nmax r2.x, r2.x, c60.z\nmov r4, c9\nmad r3, r2.x, r4, c10\nmul oD0, v2, r3\nmov oT0.xy, v3\nmul oT1.xy, v3, c11\nm4x4 oT2, v0, c12\n", i + 1); vs[i] = shader(s, 0);
         sprintf(s, "ps_2_0\ndef c30, 0.5, 1, 0, 0.%d\ndcl t0.xy\ndcl t1.xy\ndcl v0\ndcl_2d s0\ndcl_2d s1\ntexld r0, t0, s0\ntexld r1, t1, s1\nmul r0, r0, v0\nmad r0, r0, c0, c1\nmad r0.xyz, r1, c2, r0\nmov r0.w, c30.y\nmov oC0, r0\n", i + 1); ps[i] = shader(s, 1);
     }
     for (int m = 0; m < NM; m++) { L *v; WORD *q; IDirect3DDevice9_CreateVertexBuffer(dev, 64 * sizeof(L), D3DUSAGE_WRITEONLY, FVF_L, D3DPOOL_MANAGED, &vb[m], 0); IDirect3DVertexBuffer9_Lock(vb[m], 0, 0, (void **)&v, 0);
