@@ -14,5 +14,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          wmic cpu get name 2>/dev/null | head -3; systeminfo 2>/dev/null | grep -i "os version\|total physical"
-          for f in *.c; do gcc -O2 -static -o ${f%.c}.exe $f -lpsapi && echo "=== $f" && ./${f%.c}.exe; done
+          set +e; powershell -Command "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_OperatingSystem).Version"
+          for f in *.c; do gcc -O2 -static -o ${f%.c}.exe $f -lpsapi && echo "=== $f" && ./${f%.c}.exe; echo "exit $?"; done
