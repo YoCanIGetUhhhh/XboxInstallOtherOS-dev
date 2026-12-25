@@ -15,7 +15,7 @@
 #include "qemu/timer.h"
 #include "qemu/rcu.h"
 #include "qemu/atomic.h"
-#include "system/system.h"
+#include "system/runstate.h"
 #include "hw/audio/uwp-sound.h"
 #include <math.h>
 #ifdef _WIN32
@@ -552,7 +552,7 @@ UwpSound *uwp_sound_new(UwpSoundFetch *fetch, void *opaque)
     s->pcm = g_malloc(FRAMES_MAX * 4);
     s->raw = g_malloc(FRAMES_MAX * 2 * 16);
     the_sound = s;
-    qemu_add_exit_notifier(&end);
+    qemu_register_shutdown_notifier(&end);
     qemu_thread_create(&s->thread, "sound", sound_thread, s, QEMU_THREAD_DETACHED);
     return s;
 }

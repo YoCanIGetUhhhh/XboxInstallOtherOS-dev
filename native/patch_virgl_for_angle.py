@@ -419,6 +419,237 @@ rt = sub1(rt, r"if \(slice_offset \+ src_box->width \* src_box->height \+ cube_s
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("compressed textures (DXT) with the names of ANGLE")
 
+# ---- A command that does not work no longer stops the pictures of a program for good -------------------------------
+#
+# virglrenderer ignored everything that a program draws after its first error: a black window.  One shader that ANGLE
+# does not take, or one command of a driver with a bug (Mesa 25.2 clears textures through a surface that does not
+# exist) was enough.  Now only that command is skipped, like a graphics card would do it.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(?s)\n   ctx->in_error = true;\n   ctx->last_error = error;\n   virgl_error\((\"%s: context error reported.*?)\);\n\}", r"""
+   ctx->last_error = error;
+   if (uwp_error_shown(++ctx->uwp_errors))
+      virgl_error(\1);
+}""", "errors 1")
+rt = sub1(rt, r"\nvoid vrend_report_context_error_internal\(", r"""
+/* The first errors of a program are shown, then only a few */
+static bool uwp_error_shown(unsigned n)
+{
+   return n <= 20 || (n & (n - 1)) == 0;
+}
+
+\g<0>""".replace("\n\n\\g", "\n\\g"), "errors 2")
+rt = sub1(rt, r"\n   bool in_error;\n", r"""\g<0>   unsigned uwp_errors;
+""", "errors 3")
+rt = sub1(rt, r"\nstruct vrend_shader \{\n", r"""\g<0>   uint32_t uwp_serial;         /* a number for this shader alone, see uwp_link_failed() */
+   bool uwp_failed;             /* does not compile: not tried again for every picture */
+""", "errors 4")
+rt = sub1(rt, r"(?s)(static bool vrend_compile_shader\(.*?\n\{\n.*?const char \*shader_parts\[SHADER_MAX_STRINGS\];\n)", r"""\1
+   if (shader->uwp_failed)
+      return false;
+""", "errors 5")
+rt = sub1(rt, r"(      char infolog\[65536\];\n      int len;\n)(      glGetShaderInfoLog\(shader->id, 65536, &len, infolog\);\n      vrend_report_context_error\(sub_ctx->parent, VIRGL_ERROR_CTX_ILLEGAL_SHADER, 0\);\n)", r"""\1      shader->uwp_failed = true;
+\2""", "errors 6")
+rt = sub1(rt, r"\nstatic struct vrend_linked_shader_program \*add_shader_program\(", r"""
+/* Shaders that do not work together: linking takes long, and would be tried again for every piece of every picture */
+static struct { uint32_t vs, fs, gs; bool dual; } uwp_unlinked[256];
+static unsigned uwp_n_unlinked;
+
+static uint32_t uwp_shader_serial(struct vrend_shader *shader)
+{
+   static uint32_t last;
+
+   if (shader && !shader->uwp_serial)
+      shader->uwp_serial = ++last;
+   return shader ? shader->uwp_serial : 0;
+}
+
+static bool uwp_link_failed(struct vrend_shader *vs, struct vrend_shader *fs, struct vrend_shader *gs, bool dual, bool set)
+{
+   const uint32_t v = uwp_shader_serial(vs), f = uwp_shader_serial(fs), g = uwp_shader_serial(gs);
+   const unsigned n = MIN2(uwp_n_unlinked, ARRAY_SIZE(uwp_unlinked));
+
+   for (unsigned i = 0; i < n; i++)
+      if (uwp_unlinked[i].vs == v && uwp_unlinked[i].fs == f && uwp_unlinked[i].gs == g && uwp_unlinked[i].dual == dual)
+         return true;
+   if (set) {
+      const unsigned i = uwp_n_unlinked++ % ARRAY_SIZE(uwp_unlinked);
+
+      uwp_unlinked[i].vs = v;
+      uwp_unlinked[i].fs = f;
+      uwp_unlinked[i].gs = g;
+      uwp_unlinked[i].dual = dual;
+   }
+   return false;
+}
+\g<0>""", "errors 7")
+rt = sub1(rt, r"(         prog = add_shader_program\(sub_ctx,\n)", r"""         if (uwp_link_failed(vs, fs, gs, dual_src, false))
+            return PROGRAMM_ERROR;
+\1""", "errors 8")
+rt = sub1(rt, r"(                                   separable\);\n         if \(!prog\))\n            return PROGRAMM_ERROR;", r"""\1 {
+            uwp_link_failed(vs, fs, gs, dual_src, true);
+            return PROGRAMM_ERROR;
+         }""", "errors 9")
+
+# ANGLE has no clearing of textures (GL_EXT_clear_texture), so the driver of the guest did it through a surface, which
+# Mesa 25.2 does wrong.  Written here like a picture, that is right for every version.
+rt = sub1(rt, r"\nint vrend_clear_texture\(struct vrend_context\* ctx,", r"""
+static int uwp_clear_texture(struct vrend_context *ctx, struct vrend_resource *res, uint32_t level,
+                             const struct pipe_box *box, const void *data);
+static void uwp_clear_part(struct vrend_context *ctx, struct vrend_surface *surf, unsigned buffers,
+                           const union pipe_color_union *color, unsigned dstx, unsigned dsty, unsigned width,
+                           unsigned height);
+\g<0>""", "clearing 1")
+rt = sub1(rt, r"(?s)(\nint vrend_clear_texture\(struct vrend_context\* ctx,.*?\n\{\n   GLenum format, type;\n)", r"""\1
+   if (!has_feature(feat_clear_texture))
+      return uwp_clear_texture(ctx, res, level, box, data);
+""", "clearing 2")
+rt = sub1(rt, r"(?s)(\n   if \(render_condition_enabled == false\)\n      vrend_pause_render_condition\(ctx, true\);\n)(\n   glScissor\(dstx, dsty, width, height\);.*?\n   glBindFramebuffer\(GL_FRAMEBUFFER, ctx->sub->fb_id\);\n)(\n   if \(render_condition_enabled == false\)\n      vrend_pause_render_condition\(ctx, false\);\n\}\n)",
+          r"""\1
+   uwp_clear_part(ctx, surf, buffers, color, dstx, dsty, width, height);
+\3
+static void uwp_clear_part(struct vrend_context *ctx, struct vrend_surface *surf, unsigned buffers,
+                           const union pipe_color_union *color, unsigned dstx, unsigned dsty, unsigned width,
+                           unsigned height)
+{
+   struct vrend_sub_context *sub_ctx = ctx->sub;
+   GLbitfield bits = 0;
+\2}
+""", "clearing 3")
+rt = sub1(rt, r"(?s)(\nvoid vrend_clear_surface\(struct vrend_context \*ctx, uint32_t surf_handle,.*?\n   struct vrend_surface \*surf;\n)   GLbitfield bits = 0;\n", r"\1", "clearing 4")
+rt = sub1(rt, r"\nint vrend_renderer_copy_transfer3d\(struct vrend_context \*ctx,", r"""
+/* The depth and stencil of one pixel, as the guest keeps it */
+static bool uwp_unpack_ds(enum virgl_formats f, const void *data, double *depth, unsigned *stencil)
+{
+   uint32_t v = *(const uint32_t *)data;
+
+   switch (f) {
+   case VIRGL_FORMAT_Z16_UNORM:
+      *depth = (v & 0xffff) / 65535.0;
+      return true;
+   case VIRGL_FORMAT_Z32_UNORM:
+      *depth = v / 4294967295.0;
+      return true;
+   case VIRGL_FORMAT_Z24X8_UNORM:
+   case VIRGL_FORMAT_Z24_UNORM_S8_UINT:
+      *depth = (v & 0xffffff) / 16777215.0;
+      *stencil = v >> 24;
+      return true;
+   case VIRGL_FORMAT_X8Z24_UNORM:
+   case VIRGL_FORMAT_S8_UINT_Z24_UNORM:
+      *depth = (v >> 8) / 16777215.0;
+      *stencil = v & 0xff;
+      return true;
+   case VIRGL_FORMAT_Z32_FLOAT:
+   case VIRGL_FORMAT_Z32_FLOAT_S8X24_UINT:
+      *depth = *(const float *)data;
+      *stencil = ((const uint32_t *)data)[1] & 0xff;
+      return true;
+   case VIRGL_FORMAT_S8_UINT:
+      *stencil = v & 0xff;
+      return true;
+   default:
+      return false;
+   }
+}
+
+static int uwp_clear_texture(struct vrend_context *ctx, struct vrend_resource *res, uint32_t level,
+                             const struct pipe_box *box, const void *data)
+{
+   const enum virgl_formats f = res->base.format;
+   const struct util_format_description *desc = util_format_description(f);
+   const unsigned bw = util_format_get_blockwidth(f), bh = util_format_get_blockheight(f), bs = util_format_get_blocksize(f);
+   struct vrend_transfer_info info;
+   struct pipe_box part = *box;
+   struct iovec iov;
+   size_t row, rows;
+   char *pixels;
+
+   if (!resource_contains_box(res, box, level) || box->width <= 0 || box->height <= 0 || box->depth <= 0)
+      return 0;
+   if (vrend_format_is_ds(f) || res->base.nr_samples > 1) {
+      struct vrend_surface surf = { .gl_id = res->gl_id, .format = f, .level = level, .nr_samples = res->base.nr_samples, .texture = res };
+      union pipe_color_union color = { .f = { 0, 0, 0, 0 } };
+      unsigned buffers = PIPE_CLEAR_COLOR0, stencil = 0;
+      double depth = 0;
+
+      if (vrend_format_is_ds(f)) {
+         uwp_unpack_ds(f, data, &depth, &stencil);
+         memcpy(color.ui, &depth, sizeof(depth));
+         color.ui[3] = stencil;
+         buffers = (util_format_has_depth(desc) ? PIPE_CLEAR_DEPTH : 0) | (util_format_has_stencil(desc) ? PIPE_CLEAR_STENCIL : 0);
+      } else if (!vrend_format_can_render(f)) {
+         return 0;
+      }
+      for (int i = 0; i < box->depth; i++) {
+         surf.first_layer = surf.last_layer = box->z + i;
+         uwp_clear_part(ctx, &surf, buffers, &color, box->x, box->y, box->width, box->height);
+      }
+      return 0;
+   }
+
+   /* in parts of not more than 1 MB */
+   row = (size_t)DIV_ROUND_UP(box->width, bw) * bs;
+   rows = MIN2(MAX2(row ? (1 << 20) / row : 1, 1), DIV_ROUND_UP(box->height, bh));
+   pixels = malloc(row * rows);
+   if (!pixels)
+      return ENOMEM;
+   for (size_t at = 0; at + bs <= row * rows; at += bs)
+      memcpy(pixels + at, data, bs);
+   iov.iov_base = pixels;
+   iov.iov_len = row * rows;
+   memset(&info, 0, sizeof(info));
+   info.level = level;
+   info.stride = row;
+   info.layer_stride = row * rows;
+   info.iovec = &iov;
+   info.iovec_cnt = 1;
+   info.box = &part;
+   part.depth = 1;
+   for (int z = 0; z < box->depth; z++) {
+      for (int y = 0; y < box->height; y += part.height) {
+         part.z = box->z + z;
+         part.y = box->y + y;
+         part.height = MIN2(box->height - y, (int)(rows * bh));
+         vrend_renderer_transfer_write_iov(ctx, res, &iov, 1, &info);
+      }
+   }
+   free(pixels);
+   return 0;
+}
+\g<0>""", "clearing 5")
+rt = sub1(rt, r"   if \(has_feature\(feat_clear_texture\)\)\n(      caps->v2\.capability_bits \|= VIRGL_CAP_CLEAR_TEXTURE;)", r"   if (has_feature(feat_clear_texture) || vrend_state.use_gles)\n\1", "clearing 6")
+# the same with a function that every OpenGL ES 3 has
+rt = sub1(rt, r"glFramebufferTexture3DOES\(GL_FRAMEBUFFER, attachment,\s*res->target, id, level, layer\);", r"glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, id, level, layer);", "3D textures")
+
+# A function that ANGLE does not have: libepoxy ends the whole app then.  Now it is skipped, and the log has its name.
+rt = sub1(rt, r"(?s)(\nint vrend_renderer_init\(.*?\n\{\n)", r"""
+static uint64_t uwp_gl_nothing(void)
+{
+   return 0;
+}
+
+static epoxy_resolver_stub_t uwp_gl_missing(const char *name)
+{
+   virgl_error("The graphics library does not have %s: skipped\\n", name);
+   return (epoxy_resolver_stub_t)uwp_gl_nothing;
+}
+\1   epoxy_set_resolver_failure_handler(uwp_gl_missing);
+""", "missing functions")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+
+dp = "virgl-src/src/vrend/vrend_decode.c"
+dt = open(dp, encoding="utf-8", errors="replace").read()
+dt = sub1(dt, r"         virgl_error\(\"context %d failed to dispatch %s: %d\\n\",\n\s*gdctx->base\.ctx_id, vrend_get_comand_name\(cmd\), ret\);\n         if \(ret == EINVAL\)\n            vrend_report_buffer_error\(gdctx->grctx, \*buf\);\n         return ret;\n",
+          r"""         static unsigned uwp_failed;
+
+         /* only this command is skipped, see vrend_report_context_error_internal() */
+         if (++uwp_failed <= 40 || (uwp_failed & (uwp_failed - 1)) == 0)
+            virgl_error("context %d failed to dispatch %s: %d (number %u)\\n",
+                  gdctx->base.ctx_id, vrend_get_comand_name(cmd), ret, uwp_failed);
+""", "errors 10")
+open(dp, "w", encoding="utf-8", newline="\n").write(dt)
+report.append("a command that does not work is skipped, and the program goes on; clearing of textures; missing functions")
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:
