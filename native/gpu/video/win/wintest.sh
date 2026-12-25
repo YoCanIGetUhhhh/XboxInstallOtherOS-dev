@@ -6,8 +6,11 @@ E="$(arg ffenv)"; [ -n "$E" ] && export $(echo $E | tr ',' ' ')
 cd /tmp
 for p in $(arg progs | tr ',' ' '); do
   curl -s -o $p.exe http://10.0.2.2:8000/win/$p.exe; say "start $p $(stat -c %s $p.exe)"
-  timeout ${LIM:-$(arg lim)} wine /tmp/$p.exe > /tmp/g.txt 2> /tmp/g.err & P=$!
+  timeout ${LIM:-$(arg lim)} wine /tmp/$p.exe $(arg args | tr ',' ' ') > /tmp/g.txt 2> /tmp/g.err & P=$!
   ( sleep ${SHOT:-$(arg shot)}; shot $p ) 2>/dev/null & Q=$!
+  # ticks=8: CPU time of the threads for 8 seconds
+  K=$(arg ticks); [ -n "$K" ] && ( sleep $(($(arg shot) + 3)); t() { for q in $(pgrep -f "$p.exe|wineserver|Xorg|xfwm4"); do for t in /proc/$q/task/*; do echo "$(basename $t) $(sed 's/.*(\(.*\)) \(.*\)/\2 \1/' $t/stat | awk '{print $12, $13, $NF}')"; done; done; }
+    t > /tmp/t1; sleep $K; t > /tmp/t2; awk -v s=$K 'NR==FNR{u[$1]=$2; v[$1]=$3; next} ($1 in u) && $2+$3-u[$1]-v[$1] > 3*s/10*3 {printf "XFF cpu %-16s user %5.1f%%  system %5.1f%%\n", $4, ($2-u[$1])/s, ($3-v[$1])/s}' /tmp/t1 /tmp/t2 ) 2>/dev/null &
   wait $P; say "$p exit $?"; kill $Q 2>/dev/null
   tr -d '\r' < /tmp/g.txt | sed 's/^/XFF /'; head -c 5000 /tmp/g.err | sed 's/^/XFF err /'
 done
