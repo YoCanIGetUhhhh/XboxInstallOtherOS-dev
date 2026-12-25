@@ -17,7 +17,7 @@ stuck() {
 xfconf-query -c xfwm4 -lv 2>/dev/null | grep -i "vblank\|compos\|unredirect" | sed 's/^/XFF xfwm4 /'
 wineboot -i > /dev/null 2>&1; look start 1
 for k in 1 2 3; do
-  timeout 60 wine ddtest32.exe > g.txt 2>/dev/null; say "ddtest $(grep -a TEST g.txt | tr -d '\r')"; look "ddtest $k" 2
+  timeout 60 wine ddtest32.exe > g.txt 2>/dev/null; say "ddtest $(grep -a TEST g.txt | tr -d '\r')"; grep -q PASS g.txt || tr -d '\r' < g.txt | head -30 | sed 's/^/XFF dd /'; look "ddtest $k" 2
   timeout 60 wine quitgame.exe 5 1024 768 3 > g.txt 2>/dev/null; say "quitgame $? $(tail -1 g.txt | tr -d '\r')"; look "quitgame $k" 4
   timeout 60 wine scene932.exe 6 300 100 0 > g.txt 2>/dev/null; say "scene $? $(tail -1 g.txt | tr -d '\r')"; look "scene $k" 6
 done
