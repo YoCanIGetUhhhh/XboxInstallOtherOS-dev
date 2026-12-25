@@ -1,2 +1,5 @@
-# engine|seconds|script|variables|boot
-turbo|960|stand.txt|EVERY=10|c
+# engine|seconds|script|variables|boot      turbo: the package of build 83, quick: the engine of build 82
+turbo|480|h264.txt|EVERY=60|c
+quick|480|h264.txt|EVERY=60|c
+turbo|480|h264.txt|EVERY=60|c
+quick|480|h264.txt|EVERY=60|c
