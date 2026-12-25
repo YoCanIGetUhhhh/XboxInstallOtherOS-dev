@@ -5,7 +5,9 @@
   when it is opened.  Needs discard=unmap on the drive.
 - "Write zeros" (mkfs and ext4 do that for a few hundred MB) goes the same way, so it takes no space either.
 - When the storage of the app is full, the virtual machine pauses (that is what QEMU does with ENOSPC) and can go on when
-  there is space again.  Before, Linux got a write error and made its disk read-only.
+  there is space again.  Before, Linux got a write error and made its disk read-only.  Windows takes writes to a sparse
+  file into its cache even if there is no space for them and loses them later, so the free space is counted here: the last
+  64 MB are never used.
 """
 
 def patch(path, old, new, what):
@@ -25,6 +27,10 @@ patch(p, """    case QEMU_AIO_WRITE:
         }
         break;
 """, """    case QEMU_AIO_WRITE:
+        if (!raw_room(aiocb->bs, aiocb->aio_nbytes)) {
+            ret = -ENOSPC;
+            break;
+        }
         count = handle_aiocb_rw(aiocb);
         if (count == aiocb->aio_nbytes) {
             ret = 0;
@@ -35,6 +41,86 @@ patch(p, """    case QEMU_AIO_WRITE:
         }
         break;
 """, "a full storage")
+patch(p, """    case QEMU_AIO_FLUSH:
+        if (!FlushFileBuffers(aiocb->hfile)) {
+            return -EIO;
+        }
+        break;
+""", """    case QEMU_AIO_FLUSH:
+        if (!FlushFileBuffers(aiocb->hfile)) {
+            DWORD e = GetLastError();
+
+            ret = e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? -ENOSPC : -EIO;
+        } else {
+            raw_flushed(aiocb->bs);
+        }
+        break;
+""", "flush")
+patch(p, """static int aio_worker(void *arg)
+{
+    RawWin32AIOData *aiocb = arg;
+""", """#define RAW_ROOM_KEEP (64 * MiB)
+
+/*
+ * UWP: is there room for this write?  Writes to a sparse file are accepted by the cache of Windows even if the storage is
+ * full.  s->room is what may be written before somebody looks at the free space again.
+ */
+static bool raw_room(BlockDriverState *bs, int64_t bytes)
+{
+    BDRVRawState *s = bs->opaque;
+    bool ok = true;
+
+    if (!s->sparse || qatomic_fetch_sub(&s->room, bytes) >= bytes) {
+        return true;
+    }
+    qemu_mutex_lock(&s->room_lock);
+    if (qatomic_read(&s->room) < bytes) {
+        ULARGE_INTEGER avail;
+        int64_t left = INT64_MAX;
+
+        for (int i = 0; i < 2; i++) {
+            if (!GetDiskFreeSpaceExW(s->dir, &avail, NULL, NULL)) {
+                left = INT64_MAX;
+                break;
+            }
+            /* what is in the cache of Windows has no place yet */
+            left = MIN(avail.QuadPart, INT64_MAX) - (i ? 0 : s->unflushed);
+            if (left > 1 * GiB) {
+                break;
+            }
+            if (!i) {
+                FlushFileBuffers(s->hfile);
+                s->unflushed = 0;
+            }
+        }
+        if (left < RAW_ROOM_KEEP + bytes) {
+            ok = false;
+        } else {
+            int64_t give = MIN(MAX(left - RAW_ROOM_KEEP, 16 * MiB), 256 * MiB) + bytes;
+
+            s->unflushed += give;
+            qatomic_set(&s->room, give - bytes);
+        }
+    }
+    qemu_mutex_unlock(&s->room_lock);
+    return ok;
+}
+
+static void raw_flushed(BlockDriverState *bs)
+{
+    BDRVRawState *s = bs->opaque;
+
+    if (s->sparse) {
+        qemu_mutex_lock(&s->room_lock);
+        s->unflushed = MAX(qatomic_read(&s->room), 0);
+        qemu_mutex_unlock(&s->room_lock);
+    }
+}
+
+static int aio_worker(void *arg)
+{
+    RawWin32AIOData *aiocb = arg;
+""", "counting the free space")
 patch(p, """BlockDriver bdrv_file = {
 """, """/* UWP: takes a part out of a sparse file, see native/patch_qemu_disk.py */
 typedef struct RawWin32Zero {
@@ -105,7 +191,11 @@ patch(p, """    .bdrv_aio_flush     = raw_aio_flush,
 patch(p, """    QEMUWin32AIOState *aio;
 } BDRVRawState;
 """, """    QEMUWin32AIOState *aio;
+    /* UWP: see raw_room() */
     bool sparse;
+    QemuMutex room_lock;
+    int64_t room, unflushed;
+    wchar_t *dir;
 } BDRVRawState;
 """, "field")
 patch(p, """    if (use_aio) {
@@ -118,7 +208,11 @@ patch(p, """    if (use_aio) {
 
         s->sparse = DeviceIoControl(s->hfile, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &n, NULL);
         if (s->sparse) {
+            g_autofree char *dir = g_path_get_dirname(filename);
+
             bs->supported_zero_flags = BDRV_REQ_MAY_UNMAP | BDRV_REQ_NO_FALLBACK;
+            s->dir = g_utf8_to_utf16(dir, -1, NULL, NULL, NULL);
+            qemu_mutex_init(&s->room_lock);
         }
         info_report("disk file %s: space that Linux frees goes back to the Xbox: %s", filename,
                     s->sparse ? "yes" : "no");
@@ -130,9 +224,23 @@ patch(p, """    if (use_aio) {
             CloseHandle(s->hfile);
             error_setg(errp, "Could not initialize AIO");
 """, "sparse")
+patch(p, """    CloseHandle(s->hfile);
+    if (bs->open_flags & BDRV_O_TEMPORARY) {
+        unlink(bs->filename);
+    }
+""", """    CloseHandle(s->hfile);
+    if (s->sparse) {
+        qemu_mutex_destroy(&s->room_lock);
+        g_free(s->dir);
+    }
+    if (bs->open_flags & BDRV_O_TEMPORARY) {
+        unlink(bs->filename);
+    }
+""", "close")
 patch(p, """#include "qemu/iov.h"
 #include "qobject/qdict.h"
 """, """#include "qemu/iov.h"
 #include "qemu/error-report.h"
+#include "qemu/units.h"
 #include "qobject/qdict.h"
 """, "header")
