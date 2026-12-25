@@ -35,7 +35,22 @@ namespace XboxVmHost
 
         private static string Local(string name) { return Path.Combine(ApplicationData.Current.LocalFolder.Path, name); }
         private static string MachinesCfgPath { get { return Local("machines.cfg"); } }
-        private static string DiskPathOf(int slot) { return Local(slot == 1 ? "vmdisk.img" : "VM" + slot + ".img"); }
+        private static string DiskName(int slot) { return slot == 1 ? "vmdisk.img" : "VM" + slot + ".img"; }
+
+        // The disk is in one of the two places, see Storage.cs
+        private static string DiskPathOf(int slot)
+        {
+            string own = Local(DiskName(slot));
+            if (!DevOk || DiskExists(own)) return own;
+            string dev = DevDir + "\\" + DiskName(slot);
+            return DiskExists(dev) ? dev : own;
+        }
+
+        // The saved state lies beside the disk. ext: ".bin", ".args" or ".info"
+        private static string StateFile(int slot, string ext)
+        {
+            return Path.Combine(Path.GetDirectoryName(DiskPathOf(slot)), "vmstate" + (slot == 1 ? "" : "-" + slot) + ext);
+        }
 
         // A settings file of the chosen machine. Machine 1 has the files that were there before.
         private static string OwnCfg(string file)
@@ -55,13 +70,16 @@ namespace XboxVmHost
             var list = new List<Machine>();
             try
             {
-                if (File.Exists(MachinesCfgPath))
+                // The Dev storage has a list of its own machines, too: they are still there if the app was removed and installed again.
+                foreach (string cfg in new string[] { MachinesCfgPath, DevOk ? DevDir + "\\machines.cfg" : null })
                 {
-                    foreach (string line in File.ReadAllLines(MachinesCfgPath))
+                    if (cfg == null || !File.Exists(cfg)) continue;
+                    foreach (string line in File.ReadAllLines(cfg))
                     {
                         string[] p = line.Split('\t');
                         int n;
                         if (p.Length < 2 || !int.TryParse(p[0], out n) || n < 1 || n > MachinesMax || list.Exists(x => x.Slot == n) || !DiskExists(DiskPathOf(n))) continue;
+                        if (cfg != MachinesCfgPath && !InDev(DiskPathOf(n))) continue;
                         list.Add(new Machine { Slot = n, Name = p[1].Trim(), Iso = p.Length > 2 ? p[2].Trim() : "" });
                     }
                 }
@@ -76,8 +94,15 @@ namespace XboxVmHost
         private static void SaveMachines(List<Machine> list)
         {
             var sb = new StringBuilder();
-            foreach (Machine m in list) sb.Append(m.Slot).Append('\t').Append(m.Name).Append('\t').Append(m.Iso).Append('\n');
+            var dev = new StringBuilder();
+            foreach (Machine m in list)
+            {
+                string line = m.Slot + "\t" + m.Name + "\t" + m.Iso + "\n";
+                sb.Append(line);
+                if (InDev(DiskPathOf(m.Slot))) dev.Append(line);
+            }
             try { File.WriteAllText(MachinesCfgPath, sb.ToString()); } catch { }
+            try { if (DevOk) File.WriteAllText(DevDir + "\\machines.cfg", dev.ToString()); } catch { }
         }
 
         // The chosen machine, or null when there is none at all. If the chosen one is gone, the first one takes its place.
@@ -113,9 +138,11 @@ namespace XboxVmHost
         private static List<FileInfo> IsoFiles()
         {
             var list = new List<FileInfo>();
+            try { if (DevOk) list.AddRange(new DirectoryInfo(DevDir).GetFiles("*.iso")); } catch { }
             try
             {
-                list.AddRange(new DirectoryInfo(ApplicationData.Current.LocalFolder.Path).GetFiles("*.iso"));
+                foreach (FileInfo f in new DirectoryInfo(ApplicationData.Current.LocalFolder.Path).GetFiles("*.iso"))
+                    if (!list.Exists(x => string.Equals(x.Name, f.Name, StringComparison.OrdinalIgnoreCase))) list.Add(f);
                 list.Sort((x, y) => y.LastWriteTimeUtc.CompareTo(x.LastWriteTimeUtc));
             }
             catch { }
@@ -128,6 +155,12 @@ namespace XboxVmHost
             List<FileInfo> all = IsoFiles();
             FileInfo own = m == null || m.Iso.Length == 0 ? null : all.Find(f => string.Equals(f.Name, m.Iso, StringComparison.OrdinalIgnoreCase));
             return own ?? (all.Count > 0 ? all[0] : null);
+        }
+
+        // The ISO file that belongs to the machine, for the box at the top. Without a machine: the newest one
+        private static FileInfo OwnIso(Machine m)
+        {
+            return m == null ? ChosenIso(null) : m.Iso.Length == 0 ? null : IsoFiles().Find(f => string.Equals(f.Name, m.Iso, StringComparison.OrdinalIgnoreCase));
         }
 
         private static string IsoText(FileInfo f) { return f.Name + "  (" + GbText(f.Length) + ")"; }
@@ -268,7 +301,7 @@ namespace XboxVmHost
             {
                 bool on = chosen != null && m.Slot == chosen.Slot;
                 Machine it = m;
-                Button b = MachineCard(m.Title, SizeText(DiskPathOf(m.Slot)) + " disk", on ? "chosen" : StateSavedFor(m.Slot) ? "saved state" : "", on);
+                Button b = MachineCard(m.Title, SizeText(DiskPathOf(m.Slot)) + " disk" + (DevOk ? ", " + AreaName(InDev(DiskPathOf(m.Slot))) : ""), on ? "chosen" : StateSavedFor(m.Slot) ? "saved state" : "", on);
                 b.Click += (s, a) =>
                 {
                     ChooseMachine(it);
@@ -288,12 +321,12 @@ namespace XboxVmHost
 
         private void FocusSoon(Control c)
         {
-            var _u = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () => { try { c.Focus(FocusState.Keyboard); } catch { } });
+            var _u = Dispatcher.RunAsync(CoreDispatcherPriority.Low, () => { try { UpdateLayout(); c.Focus(FocusState.Keyboard); } catch { } });
         }
 
         private static bool StateSavedFor(int slot)
         {
-            try { return File.Exists(Local(slot == 1 ? "vmstate.bin" : "vmstate-" + slot + ".bin")); } catch { return false; }
+            try { return File.Exists(StateFile(slot, ".bin")); } catch { return false; }
         }
 
         private Button MachineCard(string title, string sub, string right, bool on)
@@ -375,6 +408,7 @@ namespace XboxVmHost
             if (m == null) return;
             if (_qemuUsed) { MachineMsg.Text = "Linux has run since the app opened. Close the app and open it again, then delete the machine."; return; }
             string path = DiskPathOf(m.Slot);
+            bool dev = InDev(path);
             var dlg = new ContentDialog
             {
                 Title = "Delete " + m.Title + "?",
@@ -393,7 +427,7 @@ namespace XboxVmHost
                 string media = Local(m.Slot == 1 ? "media.img" : "media-" + m.Slot + ".img");
                 if (File.Exists(media)) File.Delete(media);
                 if (m.Slot != 1) { foreach (string f in OwnCfgs) File.Delete(OwnCfgOf(f, m.Slot)); File.Delete(OwnCfgOf("own.cfg", m.Slot)); }
-                MachineMsg.Text = m.Title + " is deleted. Free space for the app: " + FreeText() + ".";
+                MachineMsg.Text = m.Title + " is deleted. Free now: " + AreaText(dev) + " on the " + AreaName(dev) + ".";
             }
             catch (Exception ex) { MachineMsg.Text = "Could not delete " + m.Title + ": " + ex.Message; }
             SaveMachines(Machines());
@@ -409,7 +443,7 @@ namespace XboxVmHost
             if (m == null) return;
             if (_qemuUsed) { MachineMsg.Text = "Linux has run since the app opened. Close the app and open it again first."; return; }
             List<FileInfo> isos = IsoFiles();
-            if (isos.Count == 0) { MachineMsg.Text = "There is no ISO file. Put one into the folder LocalState with the Device Portal, or press + New machine and then \"Copy an ISO from a USB drive\"."; return; }
+            if (isos.Count == 0) { MachineMsg.Text = "There is no ISO file. Put one into the folder " + IsoFolders + " with the Device Portal, or press + New machine and then \"Copy an ISO from a USB drive\"."; return; }
             FileInfo own = ChosenIso(m);
             var list = new ListView { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 260 };
             foreach (FileInfo f in isos) list.Items.Add(IsoText(f));
@@ -431,15 +465,18 @@ namespace XboxVmHost
             var ask = new ContentDialog { Title = "Delete " + iso.Name + "?", Content = new TextBlock { Text = "It takes " + GbText(iso.Length) + ". The machines are not touched.", TextWrapping = TextWrapping.Wrap }, PrimaryButtonText = "Delete", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
             try { r = await ask.ShowAsync(); } catch { return; }
             if (r != ContentDialogResult.Primary) return;
-            try { iso.Delete(); MachineMsg.Text = iso.Name + " is deleted. Free space for the app: " + FreeText() + "."; }
+            try { iso.Delete(); MachineMsg.Text = iso.Name + " is deleted. Free now: " + AreaText(InDev(iso.FullName)) + " on the " + AreaName(InDev(iso.FullName)) + "."; }
             catch (Exception ex) { MachineMsg.Text = "Could not delete " + iso.Name + ": " + ex.Message; }
             RefreshStatus();
             ShowMachineList(true);
         }
 
+        private static string IsoFolders { get { return DevOk ? AreaFolder(true) + " or LocalState" : "LocalState"; } }
+
         // ---- a new machine ----
         private static readonly int[] NewSizes = { 10, 15, 20, 25, 30, 35, 40, 50, 60, 80, 100, 120, 160, 200 };
-        private int _newSize = 25;
+        private int _newSize = 50;
+        private bool _newDev;               // on the Dev storage
         private string _newIso = "";        // "": none
         private bool _nameTyped;
         private string _nameSet = "";
@@ -449,12 +486,14 @@ namespace XboxVmHost
             List<FileInfo> isos = IsoFiles();
             _newIso = isos.Count > 0 ? isos[0].Name : "";
             _nameTyped = false;
+            _newDev = BestArea();
+            _newSize = AreaFree(_newDev) > 50 * (long)StGb ? 50 : 25;
             MachineMsg.Text = "";
             MachineListPart.Visibility = Visibility.Collapsed;
             NewMachinePart.Visibility = Visibility.Visible;
             RenameButton.Visibility = DeleteMachineButton.Visibility = IsoBootButton.Visibility = Visibility.Collapsed;
             ShowNewValues();
-            FocusSoon(NewSizeButton);
+            FocusSoon(NewSizeMore);
         }
 
         private void ShowNewValues()
@@ -464,9 +503,31 @@ namespace XboxVmHost
                 _nameSet = FreeName(_newIso.Length > 0 ? NameFromIso(_newIso) : "Linux", Machines(), 0);
                 NewNameBox.Text = _nameSet;
             }
-            NewSizeButton.Content = _newSize + " GB  (press to change)";
-            NewIsoButton.Content = _newIso.Length > 0 ? _newIso + "  (press to change)" : IsoFiles().Count > 0 ? "none  (press to change)" : "none yet";
-            NewSpaceText.Text = "Free space for the app: " + FreeText();
+            NewSizeText.Text = _newSize + " GB";
+            NewAreaButton.Content = AreaName(_newDev) + ", " + AreaText(_newDev) + " free";
+            FileInfo iso = _newIso.Length == 0 ? null : IsoFiles().Find(f => f.Name == _newIso);
+            MoveIsoButton.Visibility = DevOk && iso != null && !InDev(iso.FullName) && !OneDrive() ? Visibility.Visible : Visibility.Collapsed;
+            MoveIsoCol.Width = MoveIsoButton.Visibility == Visibility.Visible ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            MoveIsoButton.IsEnabled = CopyIsoButton.IsEnabled = NewIsoButton.IsEnabled = CreateMachineButton.IsEnabled = !_copying;
+            NewIsoButton.Content = _newIso.Length > 0 ? _newIso : IsoFiles().Count > 0 ? "none" : "none yet";
+            NewSpaceText.Text = SizeHint();
+        }
+
+        // The size that the makers of a system ask for. 0: not known
+        private static int NeedsGb(string iso)
+        {
+            string s = iso.ToLowerInvariant();
+            return s.Contains("linuxmint") || s.Contains("lmde") ? 20 : s.Contains("ubuntu") ? 25 : 0;
+        }
+
+        private string SizeHint()
+        {
+            int need = _newIso.Length > 0 ? NeedsGb(_newIso) : 0;
+            long free = AreaFree(_newDev);
+            if (_newSize < need) return "Too small: " + NameFromIso(_newIso) + " needs at least " + need + " GB. Press + for a bigger disk.";
+            if (free >= 0 && free < 14L * 1024 * 1024 * 1024) return "Only " + GbText(free) + " is free here. A Linux with a desktop needs about 8 to 14 GB.";
+            if (free >= 0 && free < _newSize * (long)StGb) return "The disk starts small and grows, but only " + GbText(free) + " is free here.";
+            return "The disk starts small and grows, up to " + _newSize + " GB.";
         }
 
         private void NewNameBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -474,16 +535,25 @@ namespace XboxVmHost
             if (NewNameBox.Text != _nameSet) _nameTyped = true;
         }
 
-        private void NewSizeButton_Click(object sender, RoutedEventArgs e)
+        private void NewSizeLess_Click(object sender, RoutedEventArgs e) { StepSize(-1); }
+        private void NewSizeMore_Click(object sender, RoutedEventArgs e) { StepSize(1); }
+        private void StepSize(int by)
         {
-            _newSize = NewSizes[(Array.IndexOf(NewSizes, _newSize) + 1) % NewSizes.Length];
+            _newSize = NewSizes[Math.Max(0, Math.Min(NewSizes.Length - 1, Array.IndexOf(NewSizes, _newSize) + by))];
+            ShowNewValues();
+        }
+
+        private void NewAreaButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (DevOk) _newDev = !_newDev;
+            else MachineMsg.Text = "The Dev storage cannot be used here (" + _devWhy + ").";
             ShowNewValues();
         }
 
         private void NewIsoButton_Click(object sender, RoutedEventArgs e)
         {
             List<FileInfo> isos = IsoFiles();
-            if (isos.Count == 0) { MachineMsg.Text = "Put an .iso file into the folder LocalState with the Device Portal, or copy one from a USB drive."; return; }
+            if (isos.Count == 0) { MachineMsg.Text = "Put an .iso file into the folder " + IsoFolders + " with the Device Portal, or copy one from a USB drive."; return; }
             int i = isos.FindIndex(f => f.Name == _newIso) + 1;
             _newIso = i < isos.Count ? isos[i].Name : "";
             ShowNewValues();
@@ -491,9 +561,11 @@ namespace XboxVmHost
 
         private async void CopyIsoButton_Click(object sender, RoutedEventArgs e)
         {
-            CopyIsoButton.IsEnabled = false;
+            if (_copying) return;
+            _copying = true;
+            ShowNewValues();
             string name = await PickIso();
-            CopyIsoButton.IsEnabled = true;
+            _copying = false;
             if (name != null) _newIso = name;
             if (NewMachinePart.Visibility == Visibility.Visible) ShowNewValues();
         }
@@ -508,14 +580,16 @@ namespace XboxVmHost
             string name = CleanName(NewNameBox.Text);
             if (name.Length == 0) name = _newIso.Length > 0 ? NameFromIso(_newIso) : "Linux";
             name = FreeName(name, all, slot);
-            long size = _newSize * 1024L * 1024L * 1024L, free = FreeBytes();
+            long size = _newSize * 1024L * 1024L * 1024L, free = AreaFree(_newDev);
             FileInfo iso = _newIso.Length == 0 ? null : IsoFiles().Find(f => f.Name == _newIso);
-            if (free >= 0 && free < Math.Min(size, 14L * 1024 * 1024 * 1024))
+            int need = iso == null ? 0 : NeedsGb(iso.Name);
+            bool small = _newSize < need;
+            if (small || free >= 0 && free < Math.Min(size, 14L * 1024 * 1024 * 1024))
             {
                 var dlg = new ContentDialog
                 {
-                    Title = "Only " + GbText(free) + " is free",
-                    Content = new TextBlock { Text = "The disk only takes the space that is really used, but a Linux with a desktop needs about 8 to 14 GB. When the storage is full, the machine stops. Delete a machine or an ISO file that you do not need first.", TextWrapping = TextWrapping.Wrap },
+                    Title = small ? "This disk is too small" : "Only " + GbText(free) + " is free on the " + AreaName(_newDev),
+                    Content = new TextBlock { Text = small ? NameFromIso(iso.Name) + " needs a disk of at least " + need + " GB, and this one has " + _newSize + " GB. Its installer will refuse it. Press Cancel, then + for a bigger disk." : "The disk only takes the space that is really used, but a Linux with a desktop needs about 8 to 14 GB. When the storage is full, the machine stops. Delete a machine or an ISO file that you do not need first.", TextWrapping = TextWrapping.Wrap },
                     PrimaryButtonText = "Create it anyway",
                     CloseButtonText = "Cancel",
                     DefaultButton = ContentDialogButton.Close
@@ -524,10 +598,11 @@ namespace XboxVmHost
                 try { r = await dlg.ShowAsync(); } catch { return; }
                 if (r != ContentDialogResult.Primary) return;
             }
-            string path = DiskPathOf(slot);
+            string path = _newDev ? DevDir + "\\" + DiskName(slot) : Local(DiskName(slot));
             ResetLog();
             Log("=== NEW MACHINE " + name + " (disk of " + _newSize + " GB, file " + Path.GetFileName(path) + ") ===");
-            Log("Free space for the app: " + FreeText());
+            Log(AreaName(_newDev) + ": " + AreaText(_newDev) + " free");
+            if (!DevOk) Log("The Dev storage is not used: " + _devWhy);
             try
             {
                 if (File.Exists(path)) File.Delete(path);       // an empty file left over from a failed try
@@ -537,13 +612,13 @@ namespace XboxVmHost
             catch (Exception ex)
             {
                 Log("Could not create the disk: " + ex.GetType().Name + ": " + ex.Message);
-                MachineMsg.Text = "Could not create the disk: " + ex.Message + " Free space for the app: " + FreeText() + ".";
+                MachineMsg.Text = "Could not create the disk: " + ex.Message + " Free: " + AreaText(_newDev) + ".";
                 try { if (File.Exists(path) && !DiskExists(path)) File.Delete(path); } catch { }
                 return;
             }
             all = Machines();
             Machine m = all.Find(x => x.Slot == slot);
-            if (m == null) { MachineMsg.Text = "Could not create the disk. Free space for the app: " + FreeText() + "."; return; }
+            if (m == null) { MachineMsg.Text = "Could not create the disk. Free: " + AreaText(_newDev) + "."; return; }
             m.Name = name;
             m.Iso = iso == null ? "" : iso.Name;
             SaveMachines(all);
@@ -557,7 +632,8 @@ namespace XboxVmHost
         }
 
         // ---- the storage of the app is nearly full ----
-        private const string FullText = "Linux is paused: the storage of the app is full.\nDelete a file in the folder LocalState with the Device Portal, then Linux goes on by itself.";
+        private bool _vmDev;       // the running machine is on the Dev storage
+        private string FullText { get { return "Linux is paused: the " + AreaName(_vmDev) + " is full.\nDelete a file in the folder " + AreaFolder(_vmDev) + " with the Device Portal, then Linux goes on by itself."; } }
         private DateTime _spaceLooked;
         private int _spaceSaid;
         private bool _spacePaused, _spaceBusy;
@@ -565,7 +641,7 @@ namespace XboxVmHost
         {
             if (_spaceBusy || (DateTime.UtcNow - _spaceLooked).TotalSeconds < 5) return;
             _spaceLooked = DateTime.UtcNow;
-            long free = FreeBytes();
+            long free = AreaFree(_vmDev);
             if (free < 0) return;
             _spaceBusy = true;
             try
@@ -583,7 +659,7 @@ namespace XboxVmHost
                     if (VmStatus.Text == FullText) VmStatus.Text = "";
                 }
                 int level = free < 400L * 1024 * 1024 ? 2 : free < 1200L * 1024 * 1024 ? 1 : 0;
-                if (level > _spaceSaid && !_spacePaused) ShowVmNote("The storage of the app is nearly full: " + (free / (1024 * 1024)) + " MB left.\nLinux stops when it is full, so delete an ISO file or a machine soon.");
+                if (level > _spaceSaid && !_spacePaused) ShowVmNote("The " + AreaName(_vmDev) + " is nearly full: " + (free / (1024 * 1024)) + " MB left.\nLinux stops when it is full, so delete an ISO file or a machine soon.");
                 _spaceSaid = level;
             }
             catch { }
