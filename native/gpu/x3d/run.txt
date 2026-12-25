@@ -1,1 +1,1 @@
-Direct3D 9 straight with Direct3D 11, both halves in one library, on Windows itself: 2
+Direct3D 9 straight with Direct3D 11, both halves in one library, on Windows itself: 3
