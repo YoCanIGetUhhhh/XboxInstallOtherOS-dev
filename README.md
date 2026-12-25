@@ -24,19 +24,18 @@ No GitHub account needed: open the **[Releases page](../../releases/latest)** an
 4. Installing a newer version over an older one keeps your virtual disk. Installing an older version over a newer one is not possible without uninstalling first, and uninstalling **deletes the virtual disk**.
 
 ## First start
-1. Open **Install Other OS** on the Xbox, then press **Settings**.
-2. Pick a disk size and press **Create virtual disk**.
-3. Put a Debian ISO into the app's folder: in the Device Portal go to *File explorer > LocalAppData > Microsoft.MicrosoftEdge.XboxVmHost_xkj04xcm6e7n4 > LocalState* and upload it. (Or use **Pick ISO file** in Settings to copy one from a USB stick.)
-4. Turn **Network** on in Settings if you want internet inside Linux.
-5. Back on the main menu press **Boot from ISO** and install Debian. Use the text installer and choose a minimal software selection.
-6. After the install, use **Start Linux from disk**.
+1. Put the ISO file of a Linux into the app's folder: in the Device Portal go to *File explorer > LocalAppData > Microsoft.MicrosoftEdge.XboxVmHost_xkj04xcm6e7n4 > LocalState* and upload it. (Or copy one from a USB drive in step 3.)
+2. Open **Install Other OS** on the Xbox. Turn **Network** on in **Settings** if you want internet inside Linux.
+3. Press **Machine**, then **+ New machine**. Choose the disk size and the ISO file.
+4. Press **Create and start the installer** and install the system on the disk.
+5. After the install, use **Start**.
 
 ## Menu
 | Button | What it does |
 | --- | --- |
+| Machine | The list of your machines. Each one is a system of its own, with its own disk, saved state, memory, CPUs and screen. Choose one, make a new one, rename or delete it, or start it from an ISO file |
+| Start | Boot the chosen machine (asks before throwing away a saved state) |
 | Resume saved state | Continue exactly where you pressed the save hotkey |
-| Start Linux from disk | Boot the installed system (asks before throwing away a saved state) |
-| Boot from ISO | Boot the newest ISO in the app folder, to install or try Linux |
 | Show storage folder | Lists the files in the app's storage |
 | Settings | CPU type, code cache, CPUs, virtual RAM, network, disk and screen size |
 
@@ -53,7 +52,7 @@ Hold **Ctrl + Alt + Shift**, then press:
 - **D** show or hide the input counters
 
 ## Save state
-Ctrl + Alt + Shift + V stops the virtual PC, saves its memory and devices to a file, and returns to the menu. **Resume saved state** loads it again, even after the app was closed. There is one saved state at a time. It is used up when you resume it, because Linux changes the disk afterwards. It is only valid for the same app version and an unchanged disk file.
+Ctrl + Alt + Shift + V stops the virtual PC, saves its memory and devices to a file, and returns to the menu. **Resume saved state** loads it again, even after the app was closed. Each machine can have one saved state. It is used up when you resume it, because Linux changes the disk afterwards. It is only valid for the same app version and an unchanged disk file.
 
 ## GPU mode (experimental)
 In **Settings**, press **Screen size** until it shows one of these:

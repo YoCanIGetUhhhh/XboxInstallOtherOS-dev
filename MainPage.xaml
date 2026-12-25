@@ -44,7 +44,7 @@
 
             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,6">
                 <TextBlock Text="Install Other OS" FontSize="30" FontWeight="SemiBold" Foreground="#272727"/>
-                <TextBlock Text="Hold Ctrl + Alt + Shift, then press Q to stop safely, K to restart a frozen desktop, B for a sound test, M for the mouse for games, S for a screenshot, V to save state"
+                <TextBlock Text="Hold Ctrl + Alt + Shift, then: Q stop safely, K restart a frozen desktop, M mouse for games, B sound test, S screenshot, V save state"
                            FontSize="13" FontWeight="SemiBold" Foreground="#7A3E00" TextWrapping="Wrap"/>
             </StackPanel>
 
@@ -81,12 +81,12 @@
             </Border>
 
             <StackPanel Grid.Row="2" Grid.Column="0">
-                <Button x:Name="BootDiskButton" Content="Start Linux from disk" Style="{StaticResource MainButton}"
+                <Button x:Name="MachineButton" Content="Machine" Style="{StaticResource MainButton}"
+                        Click="MachineButton_Click"/>
+                <Button x:Name="BootDiskButton" Content="Start" Style="{StaticResource MainButton}"
                         Click="BootDiskButton_Click"/>
                 <Button x:Name="ResumeButton" Content="Resume saved state" Style="{StaticResource MainButton}"
                         Click="ResumeButton_Click"/>
-                <Button x:Name="BootIsoButton" Content="Boot from ISO (install or try Linux)" Style="{StaticResource MenuButton}"
-                        Click="BootIsoButton_Click"/>
                 <Button x:Name="ListFilesButton" Content="Show storage folder" Style="{StaticResource MenuButton}"
                         Click="ListFilesButton_Click"/>
             </StackPanel>
@@ -117,7 +117,7 @@
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="150"/>
                 </Grid.RowDefinitions>
-                <Grid Grid.Row="0">
+                <Grid x:Name="LogPart" Grid.Row="0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
@@ -143,6 +143,78 @@
                                 Margin="0" Click="ExportLogButton_Click"/>
                         <Button Grid.Column="4" x:Name="SpeedSettingsButton" Content="Settings" Style="{StaticResource MainButton}"
                                 Margin="0" Click="SpeedSettingsButton_Click"/>
+                    </Grid>
+                </Grid>
+                <!-- "Machine: ..." opens this in place of the messages: the list of machines, or the form for a new one. See Machines.cs. -->
+                <Grid x:Name="MachinePart" Grid.Row="0" Visibility="Collapsed" KeyDown="MachinePart_KeyDown">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Background="#CC000000" CornerRadius="6" Padding="12,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="*"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid x:Name="MachineListPart" Grid.Row="0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Your machines" FontSize="20" FontWeight="SemiBold" Foreground="White" Margin="6,0,0,8"/>
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                                    <StackPanel x:Name="MachineList" Margin="0,0,12,0"/>
+                                </ScrollViewer>
+                            </Grid>
+                            <ScrollViewer x:Name="NewMachinePart" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="New machine" FontSize="20" FontWeight="SemiBold" Foreground="White" Margin="6,0,0,8"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="100"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <TextBlock Grid.Row="0" Text="Name" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                        <TextBox Grid.Row="0" Grid.Column="1" x:Name="NewNameBox" MaxLength="40" FontSize="15" Margin="0,0,0,6" TextChanged="NewNameBox_TextChanged"/>
+                                        <TextBlock Grid.Row="1" Text="Disk size" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                        <Button Grid.Row="1" Grid.Column="1" x:Name="NewSizeButton" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="NewSizeButton_Click"/>
+                                        <TextBlock Grid.Row="2" Text="ISO file" FontSize="15" Foreground="#B9B9B9" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                        <Button Grid.Row="2" Grid.Column="1" x:Name="NewIsoButton" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="NewIsoButton_Click"/>
+                                        <Button Grid.Row="3" Grid.Column="1" x:Name="CopyIsoButton" Content="Copy an ISO from a USB drive" Style="{StaticResource MenuButton}" Margin="0,0,0,6" Padding="14,4" Background="#474644" Click="CopyIsoButton_Click"/>
+                                    </Grid>
+                                    <TextBlock x:Name="NewSpaceText" FontSize="14" Foreground="#E8A317" Margin="6,2,0,8"/>
+                                    <Button x:Name="CreateMachineButton" Style="{StaticResource MainButton}" Padding="14,7,14,8" Margin="0" Click="CreateMachineButton_Click">
+                                        <StackPanel>
+                                            <TextBlock Text="Create and start the installer" FontSize="18" FontWeight="SemiBold" Foreground="White"/>
+                                            <TextBlock Text="The disk only takes the space that is really used" FontSize="14" FontWeight="Normal" Foreground="#D0D0D0"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+                            </ScrollViewer>
+                            <TextBlock x:Name="MachineMsg" Grid.Row="1" FontSize="14" Foreground="#BFE8D5" TextWrapping="Wrap" Margin="6,6,6,0"/>
+                        </Grid>
+                    </Border>
+                    <Grid Grid.Row="1" Margin="0,6,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="6"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" x:Name="RenameButton" Content="Rename" Style="{StaticResource MenuButton}" Margin="0" Click="RenameButton_Click"/>
+                        <Button Grid.Column="2" x:Name="DeleteMachineButton" Content="Delete" Style="{StaticResource MenuButton}" Margin="0" Click="DeleteMachineButton_Click"/>
+                        <Button Grid.Column="4" x:Name="IsoBootButton" Content="Boot from ISO" Style="{StaticResource MenuButton}" Margin="0" Click="IsoBootButton_Click"/>
+                        <Button Grid.Column="6" x:Name="MachineBackButton" Content="Back" Style="{StaticResource MainButton}" Margin="0" Click="MachineBackButton_Click"/>
                     </Grid>
                 </Grid>
             </Grid>
@@ -227,13 +299,8 @@
                     <Button x:Name="ClearShaderCacheButton" Content="Clear shader cache" Style="{StaticResource MenuButton}" Click="ClearShaderCacheButton_Click"/>
                     <TextBlock Text="Recommended: Engine QEMU 10.0 Turbo, Pin CPUs ON, 3 CPUs, Virtual RAM 3072 MB. Reset to defaults sets all of these. If a program crashes with Turbo, try Engine QEMU 10.0 PGO. Faster starts: Turbo saves the code it has translated (up to 512 MB) and uses it again, so Linux and programs you opened before start faster from the second time on. Fast screen: for the screen sizes without GPU, a newer virtual screen card and a direct way to the TV, so the picture is smoother and the pointer does not trail; turn it off if another system shows no picture. OpenGL 3 for Linux: in the GPU screen modes Linux gets a graphics card with OpenGL 3.0, so Firefox draws pages and videos with the GPU of the Xbox; if a program shows wrong pictures, turn it off. Video decoding by the Xbox: in the GPU screen modes the Xbox's own processor decodes H.264, VP9 and AV1 videos (YouTube) for Firefox and other programs, many times faster than Linux could; it needs OpenGL 3 for Linux. Smooth graphics: in the GPU screen modes Linux goes on while the GPU draws, instead of waiting for each picture. Graphics thread: in the GPU screen modes the pictures are drawn beside everything else, so network, clock and input do not wait for them and web pages load faster. Fast memory access: Turbo needs fewer steps for each access of Linux to its memory; if Linux does not start with it, turn it off (it also turns itself off after two failed starts). Direct translation: Turbo translates simple instructions in one step, so programs and web pages start faster; if a program crashes with it, turn it off. Shader cache: GPU programs are translated once and saved for later starts. Fast guest clock: lets Linux use its quick clock (TSC) instead of a slow emulated timer; programs that check the time often (browsers, games, the desktop) gain the most. In Linux, this command shows which clock is used: cat /sys/devices/system/clocksource/clocksource0/current_clocksource (tsc = fast, acpi_pm = slow). CPU tuning for emulation: hides CPU features that make Linux copy and clear memory one byte at a time under emulation (plus 5-level page tables and protection keys); memory copies get several times faster. Controller in Linux: left stick = pointer, right stick = scroll, A = left click, B = right click, D-pad = arrow keys, X = Backspace, Menu = Enter, View = Esc, Y = on-screen keyboard (D-pad chooses, A presses, B or Y closes)."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
-                    <Button x:Name="SlotButton" Content="Disk" Style="{StaticResource MainButton}" Click="SlotButton_Click"/>
-                    <Button x:Name="DiskSizeButton" Content="Disk size" Style="{StaticResource MainButton}" Click="DiskSizeButton_Click"/>
-                    <Button x:Name="CreateDiskButton" Content="Create virtual disk" Style="{StaticResource CreateButton}"
-                            HorizontalContentAlignment="Left" Margin="0,0,0,2" Click="CreateDiskButton_Click"/>
-                    <Button x:Name="DeleteDiskButton" Content="Delete disk" Style="{StaticResource MainButton}" Click="DeleteDiskButton_Click"/>
-                    <Button x:Name="PickIsoButton" Content="Pick ISO file" Style="{StaticResource MainButton}"
-                            Click="PickIsoButton_Click"/>
+                    <TextBlock Text="Disks and ISO files are in the list of machines now: main menu, Machine."
+                               FontSize="12" FontWeight="SemiBold" Foreground="#7A3E00" TextWrapping="Wrap" Margin="4,0,0,6"/>
                     <Button x:Name="GpuResButton" Content="GPU resolution" Style="{StaticResource MainButton}" Click="GpuResButton_Click"/>
                     <TextBlock Text="GPU resolution (GPU screen modes only): the size offered to Linux at start. Lower is smoother. Linux's own display settings can override it."
                                FontSize="12" Foreground="#272727" TextWrapping="Wrap" Margin="4,0,0,6"/>
