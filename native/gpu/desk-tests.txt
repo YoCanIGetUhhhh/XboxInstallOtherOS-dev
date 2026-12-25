@@ -1,3 +1,6 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=1100 OS=mint TRACE=1 TBS=1900|script=http://10.0.2.2:8000/cmp.sh web=first:vp9_1080p30.webm,second:vp9_1080p30.webm
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=1100 TRACE=1 TBS=1900|script=http://10.0.2.2:8000/cmp.sh web=first:vp9_1080p30.webm,second:vp9_1080p30.webm
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=700 OS=mint TBS=128|script=http://10.0.2.2:8000/cmp.sh wine=0 mozlog=1 web=first:vp9_1080p30.webm,second:h264_1080p30.mp4,third:vp9_1080p30.webm
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh

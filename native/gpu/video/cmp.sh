@@ -21,14 +21,17 @@ app() { a=$(ms); "$2" $3 > /dev/null 2>&1 & Q=$!; timeout 20 xdotool search --sy
 [ -z "$(arg kb)" ] || { curl -s -o /tmp/kbench $H/kbench; chmod +x /tmp/kbench; mark kbench; /tmp/kbench $(arg kb) | sed 's/^/XFF /'; mark -; }
 app Xfce4-terminal xfce4-terminal --disable-server; app Xfce4-terminal xfce4-terminal --disable-server; app Thunar thunar /usr/bin; app Thunar thunar /usr/bin
 mkdir -p /tmp/p; cp /opt/xff/user.js /tmp/p/; printf 'user_pref("toolkit.startup.max_resumed_crashes", -1);\nuser_pref("browser.sessionstore.resume_from_crash", false);\nuser_pref("full-screen-api.allow-trusted-requests-only", false);\n' >> /tmp/p/user.js
+# mozlog=1: why a film stopped, in the words of Firefox
+ml() { [ -z "$(arg mozlog)" ] || { ls -la /tmp/moz* | awk '{print $5, $9}' | tr '\n' ',' | sed 's/^/XFF moz /'; echo; for f in /tmp/moz*; do grep -ai "error\|fail\|reject\|0x80\|crash\|timeout\|timed out" $f | grep -vi "0 error" | tail -14 | cut -c1-300 | sed "s,^,XFF moz ${f##*/}: ,"; done; rm -f /tmp/moz*; }; }
+[ -z "$(arg mozlog)" ] || export MOZ_LOG="timestamp,PlatformDecoderModule:4,MediaFormatReader:4,RemoteDecoder:4,RemoteMediaManager:4,PDMFactory:4,GMP:4" MOZ_LOG_FILE=/tmp/moz.log
 web() { vm before $1; mark $1 start; a=$(ms); $FF --no-remote --profile /tmp/p "$H/bench.html?n=$1&t=$a#$2" > /tmp/ff.log 2>&1 & Q=$!; (while [ -z "$(xdotool search --onlyvisible --class firefox 2>/dev/null)" ]; do sleep 0.1; done; say "$1: window after $(($(ms) - a)) ms")
   sleep 8; mark $1 film; busy 9 "$1, film in a window" 9; mark -; maps "firefox|Web_Co|Web Co|WebExt|Privileged|RDD|Socket Pro|Utility"; mark $1 rest; for i in $(seq 120); do sleep 1; xdotool search --name "bench done" > /dev/null 2>&1 && break; done; say "$1: $(free -m | awk '/Mem/{print "memory used " $3 " MB"}')"; vm $1; [ -n "$(pidof xfwm4)" ] || say "NO WINDOW MANAGER"
-  mark $1 close; a=$(ms); kill -TERM $Q; wait $Q 2>/dev/null; mark -; say "$1: closed after $(($(ms) - a)) ms"; sleep 3; }
+  mark $1 close; a=$(ms); kill -TERM $Q; wait $Q 2>/dev/null; mark -; say "$1: closed after $(($(ms) - a)) ms"; ml; sleep 3; }
 W=$(arg web); for x in $(echo ${W:-first:vp9_1080p30.webm,second:h264_1080p30.mp4,third:av1_1080p30.mp4,fourth:vp9_tone_1080p30.webm} | tr ',' ' '); do web ${x%%:*} ${x#*:}; done
 if [ "$(arg wine)" != 0 ] && command -v wine > /dev/null; then
   export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" WINEDEBUG=-all; cd /tmp
   for i in 1 2 3; do mark wine start $i; a=$(ms); timeout 120 wine cmd /c exit > /dev/null 2>&1; say "wine start $i: $(($(ms) - a)) ms"; vm wine $i; mark -; [ $i = 2 ] && wineserver -k 2>/dev/null; done
-  for x in "scene932 12 1000 100 300" "scene9 12 1000 100 300" gltest32 d3d9test32 ddtest32; do set -- $x; curl -s -o $1.exe $H/win/$1.exe; mark $1; timeout 100 wine /tmp/$1.exe $2 $3 $4 $5 > g.txt 2>/dev/null; mark -; say "$1: $(grep -a "per picture\|TEST\|speed" g.txt | tail -2 | tr -d '\r' | tr '\n' ' ')"; [ $1 = ddtest32 ] && grep -a "pictures/s" g.txt | tr -d '\r' | sed 's/^/XFF   /'; done
+  for x in "scene932 12 1000 100 300" "scene9 12 1000 100 300" gltest32 d3d9test32 ddtest32; do set -- $x; curl -s -o $1.exe $H/win/$1.exe; mark $1; timeout 100 wine /tmp/$1.exe $2 $3 $4 $5 > g.txt 2> g.err; R=$?; [ -s g.txt ] || say "$1: nothing, exit $R: $(head -c 300 g.err | tr '\n' '|'), $(ls -d /usr/lib/*/wine/x86_64-windows /usr/lib/wine/x86_64-windows 2>/dev/null | tr '\n' ' ')"; mark -; say "$1: $(grep -a "per picture\|TEST\|speed" g.txt | tail -2 | tr -d '\r' | tr '\n' ' ')"; [ $1 = ddtest32 ] && grep -a "pictures/s" g.txt | tr -d '\r' | sed 's/^/XFF   /'; done
   wineserver -k 2>/dev/null
 fi
 sudo -n dmesg 2>/dev/null | grep -i "error\|hung\|segfault\|oom\|stall" | tail -6 | sed 's/^/XFF /'
