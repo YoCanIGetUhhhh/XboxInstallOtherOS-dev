@@ -62,9 +62,21 @@ static void run(const char *name, int what, int draws)
     }
     printf("%-64s %7.2f us a draw, %7.2f with the graphics card, error %x\n", name, best * 1e6 / draws, bestall * 1e6 / draws, glGetError()); fflush(stdout);
 }
+/* this ANGLE is made for apps: it asks for its other half with LoadPackagedLibrary, which only works in a package */
+static wchar_t folder[MAX_PATH];
+static HMODULE WINAPI load_from(LPCWSTR name, DWORD r) { wchar_t p[MAX_PATH * 2]; (void)r; swprintf(p, sizeof p / sizeof *p, L"%ls\\%ls", folder, name); HMODULE h = LoadLibraryExW(p, NULL, LOAD_WITH_ALTERED_SEARCH_PATH); return h ? h : LoadLibraryW(name); }
+static int replace_import(HMODULE m, const char *fn, void *to)
+{
+    BYTE *b = (BYTE *)m; IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew); IMAGE_DATA_DIRECTORY d = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]; int n = 0;
+    for (IMAGE_IMPORT_DESCRIPTOR *i = (IMAGE_IMPORT_DESCRIPTOR *)(b + d.VirtualAddress); i->Name; i++) {
+        IMAGE_THUNK_DATA *o = (IMAGE_THUNK_DATA *)(b + (i->OriginalFirstThunk ? i->OriginalFirstThunk : i->FirstThunk)), *t = (IMAGE_THUNK_DATA *)(b + i->FirstThunk);
+        for (; o->u1.AddressOfData; o++, t++) if (!(o->u1.Ordinal & IMAGE_ORDINAL_FLAG) && !strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(b + o->u1.AddressOfData))->Name, fn)) { DWORD old; VirtualProtect(&t->u1.Function, 8, PAGE_READWRITE, &old); t->u1.Function = (ULONGLONG)to; VirtualProtect(&t->u1.Function, 8, old, &old); n++; }
+    }
+    return n;
+}
 int main(int n, char **a)
 {
-    char path[MAX_PATH]; SetDllDirectoryA(a[1]); snprintf(path, sizeof path, "%s\\libGLESv2_new.dll", a[1]); HMODULE g = LoadLibraryA(path); snprintf(path, sizeof path, "%s\\libEGL_new.dll", a[1]); HMODULE e = LoadLibraryA(path); if (!e || !g) { printf("no ANGLE: %lu\n", GetLastError()); return 1; }
+    char path[MAX_PATH]; SetDllDirectoryA(a[1]); snprintf(path, sizeof path, "%s\\libGLESv2_new.dll", a[1]); MultiByteToWideChar(CP_ACP, 0, a[1], -1, folder, MAX_PATH); HMODULE g = LoadLibraryA(path); if (g) replace_import(g, "LoadPackagedLibrary", (void *)load_from); snprintf(path, sizeof path, "%s\\libEGL_new.dll", a[1]); HMODULE e = LoadLibraryA(path); if (e) printf("lookups replaced: %d\n", replace_import(e, "LoadPackagedLibrary", (void *)load_from)); if (!e || !g) { printf("no ANGLE: %lu\n", GetLastError()); return 1; }
     eglGetProcAddress = (eglGetProcAddress_t)(void *)GetProcAddress(e, "eglGetProcAddress");
 #define L(f) f = (f##_t)(void *)GetProcAddress(e, #f); if (!f) f = (f##_t)eglGetProcAddress(#f); if (!f) printf("no %s\n", #f);
     L(eglGetPlatformDisplayEXT) L(eglInitialize) L(eglChooseConfig) L(eglCreateContext) L(eglMakeCurrent) L(eglGetError) L(eglBindAPI)
