@@ -49,6 +49,7 @@ Hold **Ctrl + Alt + Shift**, then press:
 - **Q** stop safely: Linux saves its files and switches itself off. Press it again to stop at once.
 - **K** start a frozen desktop again: Linux closes all programs and shows the login screen
 - **B** sound test: two tones straight to the Xbox, not through Linux
+- **M** mouse for games: Linux gets the movements of the mouse in place of the position of the pointer, so looking around in a 3D game does not end at the edge of the screen. Again for the normal mouse. On the controller: press both sticks; then the left stick is W A S D, the right stick looks around and the triggers are the mouse buttons
 - **D** show or hide the input counters
 
 ## Save state

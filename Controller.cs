@@ -18,6 +18,9 @@ namespace XboxVmHost
     // Keyboard closed: left stick = pointer, right stick = scroll, A = left click, B = right click,
     //                  D-pad = arrow keys, X = Backspace, Menu = Enter, View = Esc, Y = open the keyboard.
     // Keyboard open:   D-pad = choose a key, A = press it, X = Backspace, Menu = Enter, B or Y = close.
+    // Mouse for games (both sticks pressed, or Ctrl + Alt + Shift + M): left stick = W A S D, right stick = look around,
+    //                  right trigger = left click, left trigger = right click, A = Space, B = left Ctrl, X = E,
+    //                  LB and RB = mouse wheel; D-pad, Menu, View and Y as above.
     public sealed partial class MainPage
     {
         private static string PadOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "pad.off"); } }
@@ -237,6 +240,16 @@ namespace XboxVmHost
             double dt = _padLast == default(DateTime) ? 0.016 : Math.Min(0.05, Math.Max(0.001, (now - _padLast).TotalSeconds));
             _padLast = now;
 
+            // Both sticks pressed: mouse for games on and off
+            const GamepadButtons sticks = GamepadButtons.LeftThumbstick | GamepadButtons.RightThumbstick;
+            if ((rd.Buttons & sticks) == sticks && (_padPrev & sticks) != sticks)
+            {
+                _padPrev = rd.Buttons;
+                ToggleGameMouse();
+                return;
+            }
+            if (!_tablet) { PollPadGame(rd, dt); return; }
+
             // Left stick: pointer (the virtual PC uses an absolute pointer, 0..32767 across its screen)
             double sx = PadStick(rd.LeftThumbstickX), sy = PadStick(rd.LeftThumbstickY);
             if (sx != 0 || sy != 0)
@@ -277,27 +290,7 @@ namespace XboxVmHost
 
             if (_oskOpen)
             {
-                if ((pressed & GamepadButtons.B) != 0) { OskSetOpen(false); return; }
-                if ((pressed & GamepadButtons.A) != 0) OskPress(true);
-                if ((released & GamepadButtons.A) != 0) OskPress(false);
-                if ((pressed & GamepadButtons.X) != 0) PadTapKey(ScBksp);
-                if ((pressed & GamepadButtons.Menu) != 0) PadTapKey(ScEnter);
-                if ((pressed & GamepadButtons.View) != 0) PadTapKey(ScEsc);
-                // D-pad moves the selection, repeating while held
-                GamepadButtons dirs = GamepadButtons.DPadUp | GamepadButtons.DPadDown | GamepadButtons.DPadLeft | GamepadButtons.DPadRight;
-                GamepadButtons newDir = pressed & dirs;
-                if (newDir != GamepadButtons.None)
-                {
-                    _padRepeatBtn = newDir;
-                    _padRepeatAt = now.AddMilliseconds(400);
-                    OskStep(newDir);
-                }
-                else if (_padRepeatBtn != GamepadButtons.None && (b & _padRepeatBtn) == _padRepeatBtn && now >= _padRepeatAt)
-                {
-                    _padRepeatAt = now.AddMilliseconds(110);
-                    OskStep(_padRepeatBtn);
-                }
-                else if ((b & _padRepeatBtn) != _padRepeatBtn) _padRepeatBtn = GamepadButtons.None;
+                PollOsk(b, pressed, released, now);
                 return;
             }
 
@@ -313,6 +306,74 @@ namespace XboxVmHost
             PadHoldKey(pressed, released, GamepadButtons.X, ScBksp);
             PadHoldKey(pressed, released, GamepadButtons.Menu, ScEnter);
             PadHoldKey(pressed, released, GamepadButtons.View, ScEsc);
+        }
+
+        private void PollOsk(GamepadButtons b, GamepadButtons pressed, GamepadButtons released, DateTime now)
+        {
+            if ((pressed & GamepadButtons.B) != 0) { OskSetOpen(false); return; }
+            if ((pressed & GamepadButtons.A) != 0) OskPress(true);
+            if ((released & GamepadButtons.A) != 0) OskPress(false);
+            if ((pressed & GamepadButtons.X) != 0) PadTapKey(ScBksp);
+            if ((pressed & GamepadButtons.Menu) != 0) PadTapKey(ScEnter);
+            if ((pressed & GamepadButtons.View) != 0) PadTapKey(ScEsc);
+            // D-pad moves the selection, repeating while held
+            GamepadButtons dirs = GamepadButtons.DPadUp | GamepadButtons.DPadDown | GamepadButtons.DPadLeft | GamepadButtons.DPadRight;
+            GamepadButtons newDir = pressed & dirs;
+            if (newDir != GamepadButtons.None)
+            {
+                _padRepeatBtn = newDir;
+                _padRepeatAt = now.AddMilliseconds(400);
+                OskStep(newDir);
+            }
+            else if (_padRepeatBtn != GamepadButtons.None && (b & _padRepeatBtn) == _padRepeatBtn && now >= _padRepeatAt)
+            {
+                _padRepeatAt = now.AddMilliseconds(110);
+                OskStep(_padRepeatBtn);
+            }
+            else if ((b & _padRepeatBtn) != _padRepeatBtn) _padRepeatBtn = GamepadButtons.None;
+        }
+
+        // The controller while the mouse for games is on
+        private double _padLookX, _padLookY;
+        private void PollPadGame(GamepadReading rd, double dt)
+        {
+            GamepadButtons b = rd.Buttons;
+            GamepadButtons pressed = b & ~_padPrev, released = _padPrev & ~b;
+            _padPrev = b;
+            if (_oskOpen || (pressed & GamepadButtons.Y) != 0)
+            {
+                // the on-screen keyboard works as always
+                if ((pressed & GamepadButtons.Y) != 0) { PadReleaseAll(); SetPadMouse(0); OskSetOpen(!_oskOpen); return; }
+                PollOsk(b, pressed, released, DateTime.UtcNow);
+                return;
+            }
+            PadStickKey(rd.LeftThumbstickY > 0.35, 0x11);       // W
+            PadStickKey(rd.LeftThumbstickY < -0.35, 0x1F);      // S
+            PadStickKey(rd.LeftThumbstickX < -0.35, 0x1E);      // A
+            PadStickKey(rd.LeftThumbstickX > 0.35, 0x20);       // D
+            _padLookX += PadStick(rd.RightThumbstickX) * 1400 * dt;
+            _padLookY -= PadStick(rd.RightThumbstickY) * 1000 * dt;
+            int x = (int)_padLookX, y = (int)_padLookY;
+            if (x != 0 || y != 0) { _padLookX -= x; _padLookY -= y; AddRel(x, y); }
+            SetPadMouse((rd.RightTrigger > 0.4 ? 1 : 0) | (rd.LeftTrigger > 0.4 ? 2 : 0));
+            if ((pressed & GamepadButtons.LeftShoulder) != 0) SendMouse(0, 0, 1);
+            if ((pressed & GamepadButtons.RightShoulder) != 0) SendMouse(0, 0, -1);
+            PadHoldKey(pressed, released, GamepadButtons.A, 0x39);          // Space
+            PadHoldKey(pressed, released, GamepadButtons.B, 0x1D);          // left Ctrl
+            PadHoldKey(pressed, released, GamepadButtons.X, 0x12);          // E
+            PadHoldKey(pressed, released, GamepadButtons.DPadUp, ScUp);
+            PadHoldKey(pressed, released, GamepadButtons.DPadDown, ScDown);
+            PadHoldKey(pressed, released, GamepadButtons.DPadLeft, ScLeft);
+            PadHoldKey(pressed, released, GamepadButtons.DPadRight, ScRight);
+            PadHoldKey(pressed, released, GamepadButtons.Menu, ScEnter);
+            PadHoldKey(pressed, released, GamepadButtons.View, ScEsc);
+        }
+
+        // A key that is held for as long as the stick points that way
+        private void PadStickKey(bool on, int code)
+        {
+            if (on) { if (_padKeysDown.Add(code)) qemu_dll_key(code, 1); }
+            else if (_padKeysDown.Remove(code)) qemu_dll_key(code, 0);
         }
 
         private void OskStep(GamepadButtons d)

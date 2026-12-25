@@ -419,6 +419,625 @@ rt = sub1(rt, r"if \(slice_offset \+ src_box->width \* src_box->height \+ cube_s
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("compressed textures (DXT) with the names of ANGLE")
 
+# ---- A command that does not work no longer stops the pictures of a program for good -------------------------------
+#
+# virglrenderer ignored everything that a program draws after its first error: a black window.  One shader that ANGLE
+# does not take, or one command of a driver with a bug (Mesa 25.2 clears textures through a surface that does not
+# exist) was enough.  Now only that command is skipped, like a graphics card would do it.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(?s)\n   ctx->in_error = true;\n   ctx->last_error = error;\n   virgl_error\((\"%s: context error reported.*?)\);\n\}", r"""
+   ctx->last_error = error;
+   if (uwp_error_shown(++ctx->uwp_errors))
+      virgl_error(\1);
+}""", "errors 1")
+rt = sub1(rt, r"\nvoid vrend_report_context_error_internal\(", r"""
+/* The first errors of a program are shown, then only a few */
+static bool uwp_error_shown(unsigned n)
+{
+   return n <= 20 || (n & (n - 1)) == 0;
+}
+
+\g<0>""".replace("\n\n\\g", "\n\\g"), "errors 2")
+rt = sub1(rt, r"\n   bool in_error;\n", r"""\g<0>   unsigned uwp_errors;
+""", "errors 3")
+rt = sub1(rt, r"\nstruct vrend_shader \{\n", r"""\g<0>   uint32_t uwp_serial;         /* a number for this shader alone, see uwp_link_failed() */
+   bool uwp_failed;             /* does not compile: not tried again for every picture */
+""", "errors 4")
+rt = sub1(rt, r"(?s)(static bool vrend_compile_shader\(.*?\n\{\n.*?const char \*shader_parts\[SHADER_MAX_STRINGS\];\n)", r"""\1
+   if (shader->uwp_failed)
+      return false;
+""", "errors 5")
+rt = sub1(rt, r"(      char infolog\[65536\];\n      int len;\n)(      glGetShaderInfoLog\(shader->id, 65536, &len, infolog\);\n      vrend_report_context_error\(sub_ctx->parent, VIRGL_ERROR_CTX_ILLEGAL_SHADER, 0\);\n)", r"""\1      shader->uwp_failed = true;
+\2""", "errors 6")
+rt = sub1(rt, r"\nstatic struct vrend_linked_shader_program \*add_shader_program\(", r"""
+/* Shaders that do not work together: linking takes long, and would be tried again for every piece of every picture */
+static struct { uint32_t vs, fs, gs; bool dual; } uwp_unlinked[256];
+static unsigned uwp_n_unlinked;
+
+static uint32_t uwp_shader_serial(struct vrend_shader *shader)
+{
+   static uint32_t last;
+
+   if (shader && !shader->uwp_serial)
+      shader->uwp_serial = ++last;
+   return shader ? shader->uwp_serial : 0;
+}
+
+static bool uwp_link_failed(struct vrend_shader *vs, struct vrend_shader *fs, struct vrend_shader *gs, bool dual, bool set)
+{
+   const uint32_t v = uwp_shader_serial(vs), f = uwp_shader_serial(fs), g = uwp_shader_serial(gs);
+   const unsigned n = MIN2(uwp_n_unlinked, ARRAY_SIZE(uwp_unlinked));
+
+   for (unsigned i = 0; i < n; i++)
+      if (uwp_unlinked[i].vs == v && uwp_unlinked[i].fs == f && uwp_unlinked[i].gs == g && uwp_unlinked[i].dual == dual)
+         return true;
+   if (set) {
+      const unsigned i = uwp_n_unlinked++ % ARRAY_SIZE(uwp_unlinked);
+
+      uwp_unlinked[i].vs = v;
+      uwp_unlinked[i].fs = f;
+      uwp_unlinked[i].gs = g;
+      uwp_unlinked[i].dual = dual;
+   }
+   return false;
+}
+\g<0>""", "errors 7")
+rt = sub1(rt, r"(         prog = add_shader_program\(sub_ctx,\n)", r"""         if (uwp_link_failed(vs, fs, gs, dual_src, false))
+            return PROGRAMM_ERROR;
+\1""", "errors 8")
+rt = sub1(rt, r"(                                   separable\);\n         if \(!prog\))\n            return PROGRAMM_ERROR;", r"""\1 {
+            uwp_link_failed(vs, fs, gs, dual_src, true);
+            return PROGRAMM_ERROR;
+         }""", "errors 9")
+
+# ANGLE has no clearing of textures (GL_EXT_clear_texture), so the driver of the guest did it through a surface, which
+# Mesa 25.2 does wrong.  Written here like a picture, that is right for every version.
+rt = sub1(rt, r"\nint vrend_clear_texture\(struct vrend_context\* ctx,", r"""
+static int uwp_clear_texture(struct vrend_context *ctx, struct vrend_resource *res, uint32_t level,
+                             const struct pipe_box *box, const void *data);
+static void uwp_clear_part(struct vrend_context *ctx, struct vrend_surface *surf, unsigned buffers,
+                           const union pipe_color_union *color, unsigned dstx, unsigned dsty, unsigned width,
+                           unsigned height);
+\g<0>""", "clearing 1")
+rt = sub1(rt, r"(?s)(\nint vrend_clear_texture\(struct vrend_context\* ctx,.*?\n\{\n   GLenum format, type;\n)", r"""\1
+   if (!has_feature(feat_clear_texture))
+      return uwp_clear_texture(ctx, res, level, box, data);
+""", "clearing 2")
+rt = sub1(rt, r"(?s)(\n   if \(render_condition_enabled == false\)\n      vrend_pause_render_condition\(ctx, true\);\n)(\n   glScissor\(dstx, dsty, width, height\);.*?\n   glBindFramebuffer\(GL_FRAMEBUFFER, ctx->sub->fb_id\);\n)(\n   if \(render_condition_enabled == false\)\n      vrend_pause_render_condition\(ctx, false\);\n\}\n)",
+          r"""\1
+   uwp_clear_part(ctx, surf, buffers, color, dstx, dsty, width, height);
+\3
+static void uwp_clear_part(struct vrend_context *ctx, struct vrend_surface *surf, unsigned buffers,
+                           const union pipe_color_union *color, unsigned dstx, unsigned dsty, unsigned width,
+                           unsigned height)
+{
+   struct vrend_sub_context *sub_ctx = ctx->sub;
+   GLbitfield bits = 0;
+\2}
+""", "clearing 3")
+rt = sub1(rt, r"(?s)(\nvoid vrend_clear_surface\(struct vrend_context \*ctx, uint32_t surf_handle,.*?\n   struct vrend_surface \*surf;\n)   GLbitfield bits = 0;\n", r"\1", "clearing 4")
+rt = sub1(rt, r"\nint vrend_renderer_copy_transfer3d\(struct vrend_context \*ctx,", r"""
+/* The depth and stencil of one pixel, as the guest keeps it */
+static bool uwp_unpack_ds(enum virgl_formats f, const void *data, double *depth, unsigned *stencil)
+{
+   uint32_t v = *(const uint32_t *)data;
+
+   switch (f) {
+   case VIRGL_FORMAT_Z16_UNORM:
+      *depth = (v & 0xffff) / 65535.0;
+      return true;
+   case VIRGL_FORMAT_Z32_UNORM:
+      *depth = v / 4294967295.0;
+      return true;
+   case VIRGL_FORMAT_Z24X8_UNORM:
+   case VIRGL_FORMAT_Z24_UNORM_S8_UINT:
+      *depth = (v & 0xffffff) / 16777215.0;
+      *stencil = v >> 24;
+      return true;
+   case VIRGL_FORMAT_X8Z24_UNORM:
+   case VIRGL_FORMAT_S8_UINT_Z24_UNORM:
+      *depth = (v >> 8) / 16777215.0;
+      *stencil = v & 0xff;
+      return true;
+   case VIRGL_FORMAT_Z32_FLOAT:
+   case VIRGL_FORMAT_Z32_FLOAT_S8X24_UINT:
+      *depth = *(const float *)data;
+      *stencil = ((const uint32_t *)data)[1] & 0xff;
+      return true;
+   case VIRGL_FORMAT_S8_UINT:
+      *stencil = v & 0xff;
+      return true;
+   default:
+      return false;
+   }
+}
+
+static int uwp_clear_texture(struct vrend_context *ctx, struct vrend_resource *res, uint32_t level,
+                             const struct pipe_box *box, const void *data)
+{
+   const enum virgl_formats f = res->base.format;
+   const struct util_format_description *desc = util_format_description(f);
+   const unsigned bw = util_format_get_blockwidth(f), bh = util_format_get_blockheight(f), bs = util_format_get_blocksize(f);
+   struct vrend_transfer_info info;
+   struct pipe_box part = *box;
+   struct iovec iov;
+   size_t row, rows;
+   char *pixels;
+
+   if (!resource_contains_box(res, box, level) || box->width <= 0 || box->height <= 0 || box->depth <= 0)
+      return 0;
+   if (vrend_format_is_ds(f) || res->base.nr_samples > 1) {
+      struct vrend_surface surf = { .gl_id = res->gl_id, .format = f, .level = level, .nr_samples = res->base.nr_samples, .texture = res };
+      union pipe_color_union color = { .f = { 0, 0, 0, 0 } };
+      unsigned buffers = PIPE_CLEAR_COLOR0, stencil = 0;
+      double depth = 0;
+
+      if (vrend_format_is_ds(f)) {
+         uwp_unpack_ds(f, data, &depth, &stencil);
+         memcpy(color.ui, &depth, sizeof(depth));
+         color.ui[3] = stencil;
+         buffers = (util_format_has_depth(desc) ? PIPE_CLEAR_DEPTH : 0) | (util_format_has_stencil(desc) ? PIPE_CLEAR_STENCIL : 0);
+      } else if (!vrend_format_can_render(f)) {
+         return 0;
+      }
+      for (int i = 0; i < box->depth; i++) {
+         surf.first_layer = surf.last_layer = box->z + i;
+         uwp_clear_part(ctx, &surf, buffers, &color, box->x, box->y, box->width, box->height);
+      }
+      return 0;
+   }
+
+   /* in parts of not more than 1 MB */
+   row = (size_t)DIV_ROUND_UP(box->width, bw) * bs;
+   rows = MIN2(MAX2(row ? (1 << 20) / row : 1, 1), DIV_ROUND_UP(box->height, bh));
+   pixels = malloc(row * rows);
+   if (!pixels)
+      return ENOMEM;
+   for (size_t at = 0; at + bs <= row * rows; at += bs)
+      memcpy(pixels + at, data, bs);
+   iov.iov_base = pixels;
+   iov.iov_len = row * rows;
+   memset(&info, 0, sizeof(info));
+   info.level = level;
+   info.stride = row;
+   info.layer_stride = row * rows;
+   info.iovec = &iov;
+   info.iovec_cnt = 1;
+   info.box = &part;
+   part.depth = 1;
+   for (int z = 0; z < box->depth; z++) {
+      for (int y = 0; y < box->height; y += part.height) {
+         part.z = box->z + z;
+         part.y = box->y + y;
+         part.height = MIN2(box->height - y, (int)(rows * bh));
+         vrend_renderer_transfer_write_iov(ctx, res, &iov, 1, &info);
+      }
+   }
+   free(pixels);
+   return 0;
+}
+\g<0>""", "clearing 5")
+rt = sub1(rt, r"   if \(has_feature\(feat_clear_texture\)\)\n(      caps->v2\.capability_bits \|= VIRGL_CAP_CLEAR_TEXTURE;)", r"   if (has_feature(feat_clear_texture) || vrend_state.use_gles)\n\1", "clearing 6")
+# the same with a function that every OpenGL ES 3 has
+rt = sub1(rt, r"glFramebufferTexture3DOES\(GL_FRAMEBUFFER, attachment,\s*res->target, id, level, layer\);", r"glFramebufferTextureLayer(GL_FRAMEBUFFER, attachment, id, level, layer);", "3D textures")
+
+# A function that ANGLE does not have: libepoxy ends the whole app then.  Now it is skipped, and the log has its name.
+rt = sub1(rt, r"(?s)(\nint vrend_renderer_init\(.*?\n\{\n)", r"""
+static uint64_t uwp_gl_nothing(void)
+{
+   return 0;
+}
+
+static epoxy_resolver_stub_t uwp_gl_missing(const char *name)
+{
+   virgl_error("The graphics library does not have %s: skipped\\n", name);
+   return (epoxy_resolver_stub_t)uwp_gl_nothing;
+}
+\1   epoxy_set_resolver_failure_handler(uwp_gl_missing);
+""", "missing functions")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+
+dp = "virgl-src/src/vrend/vrend_decode.c"
+dt = open(dp, encoding="utf-8", errors="replace").read()
+dt = sub1(dt, r"         virgl_error\(\"context %d failed to dispatch %s: %d\\n\",\n\s*gdctx->base\.ctx_id, vrend_get_comand_name\(cmd\), ret\);\n         if \(ret == EINVAL\)\n            vrend_report_buffer_error\(gdctx->grctx, \*buf\);\n         return ret;\n",
+          r"""         static unsigned uwp_failed;
+
+         /* only this command is skipped, see vrend_report_context_error_internal() */
+         if (++uwp_failed <= 40 || (uwp_failed & (uwp_failed - 1)) == 0)
+            virgl_error("context %d failed to dispatch %s: %d (number %u)\\n",
+                  gdctx->base.ctx_id, vrend_get_comand_name(cmd), ret, uwp_failed);
+""", "errors 10")
+open(dp, "w", encoding="utf-8", newline="\n").write(dt)
+report.append("a command that does not work is skipped, and the program goes on; clearing of textures; missing functions")
+
+# ---- Points larger than one pixel (glPointSize: particles, stars, map markers of older games) ----------------------
+#
+# OpenGL ES has no glPointSize, only a value that the vertex shader sets; virglrenderer drew all of them with 1 pixel.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(\n   GLfloat clip_plane_enabled;\n   GLint drawid_base;\n)(\};)", r"\1   GLfloat point_size;\n\2", "points 1")
+rt = sub1(rt, r"(\n   if \(vrend_state\.use_gles && sub_ctx->ve && type == PIPE_SHADER_VERTEX\) \{\n)", r"""
+   if (vrend_state.use_gles && type == PIPE_SHADER_VERTEX && sub_ctx->prim_mode == PIPE_PRIM_POINTS)
+      key->vs.uwp_point_size = !sub_ctx->rs_state.point_size_per_vertex;
+\1""", "points 2")
+rt = sub1(rt, r"      /\* guest send invalid glPointSize parameter \*/\n      if \(!state->point_size_per_vertex &&\n\s*state->point_size != 1\.0f &&\n\s*state->point_size != 0\.0f\) \{\n\s*report_gles_warn\(ctx, GLES_WARN_POINT_SIZE\);\n      \}\n", r"""      const float uwp_size = state->point_size > 0 ? state->point_size : 1.0f;
+
+      if (ctx->sub->sysvalue_data.point_size != uwp_size) {
+         ctx->sub->sysvalue_data.point_size = uwp_size;
+         ctx->sub->sysvalue_data_cookie++;
+      }
+""", "points 3")
+rt = sub1(rt, r"(\n   sub->sysvalue_data\.winsys_adjust_y = 1\.f;\n)", r"\1   sub->sysvalue_data.point_size = 1.f;\n", "points 4")
+# said for every piece of every picture otherwise
+rt = sub1(rt, r"\n(\s*)virgl_error\(\"Dropping rendering due to missing shaders: %s\\n\", ctx->debug_name\);", r"""
+\1if (uwp_error_shown(++ctx->uwp_errors))
+\1   virgl_error("Dropping rendering due to missing shaders: %s\\n", ctx->debug_name);""", "errors 11", 2)
+rt = sub1(rt, r"\n   virgl_error\(\"Failure to compile shader variants: %s\\n\", sub_ctx->parent->debug_name\);", r"""
+   if (uwp_error_shown(++sub_ctx->parent->uwp_errors))
+      virgl_error("Failure to compile shader variants: %s\\n", sub_ctx->parent->debug_name);""", "errors 12")
+# only the lines of the pieces (glPolygonMode): an extension of ANGLE
+rt = sub1(rt, r"\nstatic void vrend_hw_emit_rs\(struct vrend_context \*ctx\)\n\{\n", r"""
+static bool uwp_polygon_mode(bool lines)
+{
+   static void (EPOXY_CALLSPEC *mode)(GLenum face, GLenum mode);
+   static bool looked;
+
+   if (!looked) {
+      looked = true;
+#ifdef HAVE_EPOXY_EGL_H
+      if (epoxy_has_gl_extension("GL_ANGLE_polygon_mode"))
+         mode = (void (EPOXY_CALLSPEC *)(GLenum, GLenum))eglGetProcAddress("glPolygonModeANGLE");
+      else if (epoxy_has_gl_extension("GL_NV_polygon_mode"))
+         mode = (void (EPOXY_CALLSPEC *)(GLenum, GLenum))eglGetProcAddress("glPolygonModeNV");
+#endif
+   }
+   if (mode)
+      mode(GL_FRONT_AND_BACK, lines ? GL_LINE : GL_FILL);
+   return mode != NULL;
+}
+\g<0>""", "lines 1")
+rt = sub1(rt, r"\n   if \(vrend_state\.use_gles == true\) \{\n      if \(state->fill_front != PIPE_POLYGON_MODE_FILL\) \{", r"""
+   if (vrend_state.use_gles && uwp_polygon_mode(state->fill_front == PIPE_POLYGON_MODE_LINE && state->fill_back != PIPE_POLYGON_MODE_FILL)) {
+      /* done */
+   } else if (vrend_state.use_gles == true) {
+      if (state->fill_front != PIPE_POLYGON_MODE_FILL) {""", "lines 2")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+
+hp = "virgl-src/src/vrend/vrend_shader.h"
+ht = open(hp, encoding="utf-8", errors="replace").read()
+ht = sub1(ht, r"(\n         uint32_t fog_fixup_mask;\n)", r"\1         uint32_t uwp_point_size;      /* the size of points is the one of the state, see handle_vertex_proc_exit() */\n", "points 5")
+open(hp, "w", encoding="utf-8", newline="\n").write(ht)
+
+cp = "virgl-src/src/vrend/vrend_shader.c"
+ct = open(cp, encoding="utf-8", errors="replace").read()
+ct = sub1(ct, r"(\n   strbuf_append\(block, \"\\tint drawid_base;\\n\"\);\n)", r"""\1   strbuf_append(block, "\\tfloat point_size;\\n");
+""", "points 6")
+ct = sub1(ct, r"(\n    if \(!ctx->key->gs_present && !ctx->key->tes_present\)\n       emit_prescale\(glsl_strbufs\);\n)", r"""\1
+    /* in the block of emit_prescale() */
+    if (ctx->prog_type == TGSI_PROCESSOR_VERTEX && ctx->key->vs.uwp_point_size && !ctx->key->gs_present && !ctx->key->tes_present)
+       emit_buf(glsl_strbufs, "gl_PointSize = point_size;\\n");
+""", "points 7")
+open(cp, "w", encoding="utf-8", newline="\n").write(ct)
+report.append("points larger than one pixel")
+
+# ---- Colours with sRGB numbers -------------------------------------------------------------------------------------
+#
+# Wine gives nearly every picture of a Direct3D 9 game a format with sRGB numbers and says for each use whether they are
+# to be converted.  ANGLE on Direct3D 11 converts always, when reading and when writing: everything was too bright, and
+# blending was wrong.  Here such pictures are kept with their numbers as they are, and only a use that wants the
+# conversion gets it, in the shader.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"\nstatic bool vrend_resource_supports_view\(", r"""
+static bool uwp_linear_storage;
+
+/* A use of a picture that wants the numbers converted, see uwp_keep_srgb_numbers() */
+static inline bool uwp_convert_srgb(uint32_t format)
+{
+   return uwp_linear_storage && util_format_is_srgb(format);
+}
+\g<0>""", "sRGB 1")
+rt = sub1(rt, r"(\n   vrend_check_texture_storage\(tex_conv_table\);\n)", r"""\1
+   uwp_keep_srgb_numbers();
+""", "sRGB 2")
+rt = sub1(rt, r"\nstatic uint64_t uwp_gl_nothing\(void\)\n", r"""
+bool uwp_gl3(void);
+static void uwp_keep_srgb_numbers(void)
+{
+   uwp_linear_storage = vrend_state.use_gles && uwp_gl3() && !has_feature(feat_srgb_write_control) &&
+                        !has_feature(feat_texture_view);
+   if (!uwp_linear_storage)
+      return;
+   for (enum virgl_formats f = 0; f < VIRGL_FORMAT_MAX; f++) {
+      enum virgl_formats l;
+
+      if (tex_conv_table[f].format == VIRGL_FORMAT_NONE || !tex_conv_table[f].internalformat || !util_format_is_srgb((enum pipe_format)f))
+         continue;
+      l = (enum virgl_formats)util_format_linear((enum pipe_format)f);
+      if (l == VIRGL_FORMAT_NONE || !tex_conv_table[l].internalformat)
+         continue;
+      tex_conv_table[f].internalformat = tex_conv_table[l].internalformat;
+      tex_conv_table[f].glformat = tex_conv_table[l].glformat;
+      tex_conv_table[f].gltype = tex_conv_table[l].gltype;
+   }
+}
+\g<0>""", "sRGB 3")
+# writing
+rt = sub1(rt, r"\n      if \(util_format_is_srgb\(surf->format\) &&\n          !vrend_resource_supports_view\(surf->texture, surf->format\)\) \{", r"""
+      if (uwp_convert_srgb(surf->format) ||
+          (util_format_is_srgb(surf->format) &&
+           !vrend_resource_supports_view(surf->texture, surf->format))) {""", "sRGB 4")
+rt = sub1(rt, r"\n   if \(surf && util_format_is_srgb\(surf->format\) &&\n       !vrend_resource_supports_view\(surf->texture, surf->format\)\) \{", r"""
+   if (surf && util_format_is_srgb(surf->format) &&
+       (uwp_linear_storage || !vrend_resource_supports_view(surf->texture, surf->format))) {""", "sRGB 5")
+# copying with different formats
+rt = sub1(rt, r"(\n   if \(vrend_resource_needs_srgb_decode\(src_res, info->b\.src\.format\)\) \{\n)", r"""
+   if (uwp_convert_srgb(info->b.src.format) != uwp_convert_srgb(info->b.dst.format) &&
+       (info->b.mask & PIPE_MASK_RGBA)) {
+      if (uwp_convert_srgb(info->b.src.format))
+         info->needs_manual_srgb_decode = true;
+      else
+         info->needs_manual_srgb_encode = true;
+      info->can_fbo_blit = false;
+   }
+\1""", "sRGB 6")
+# reading
+rt = sub1(rt, r"(\n      if \(view->emulated_rect\) \{\n         vrend_shader_sampler_views_mask_set\(key->sampler_views_emulated_rect_mask, i\);\n      \}\n)", r"""\1
+      if (uwp_convert_srgb(view->format))
+         vrend_shader_sampler_views_mask_set(key->sampler_views_uwp_srgb_mask, i);
+""", "sRGB 7")
+rt = sub1(rt, r"(\n      if \(shader_view->views\[index\] == view\) \{\n         return;\n      \}\n)", r"""
+      if (shader_view->views[index] != view &&
+          uwp_convert_srgb(view->format) != (shader_view->views[index] && uwp_convert_srgb(shader_view->views[index]->format))) {
+         ctx->sub->shader_dirty = true;
+         ctx->sub->cs_shader_dirty = true;
+      }
+\1""", "sRGB 8")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+
+ht = open(hp, encoding="utf-8", errors="replace").read()
+ht = sub1(ht, r"(\n   uint64_t sampler_views_emulated_rect_mask\[VREND_SHADER_SAMPLER_VIEWS_MASK_LENGTH\];\n)", r"\1   uint64_t sampler_views_uwp_srgb_mask[VREND_SHADER_SAMPLER_VIEWS_MASK_LENGTH];\n", "sRGB 9")
+open(hp, "w", encoding="utf-8", newline="\n").write(ht)
+
+ct = open(cp, encoding="utf-8", errors="replace").read()
+ct = sub1(ct, r"\nstatic void translate_tex\(struct dump_ctx \*ctx,", r"""
+/* The numbers of an sRGB picture that was read, see uwp_keep_srgb_numbers().  Converted after the filter, as the
+ * graphics cards of the time of Direct3D 9 did it. */
+static void uwp_emit_srgb(struct dump_ctx *ctx, const struct tgsi_full_instruction *inst, const char *dst, const char *writemask)
+{
+   size_t n = strlen(dst), m = strlen(writemask);
+
+   if (m && n > m && !strcmp(dst + n - m, writemask))
+      n -= m;
+   for (int i = 0; i < 3; i++) {
+      const char c = "xyz"[i];
+
+      if (inst->Dst[0].Register.WriteMask & (1 << i))
+         emit_buff(&ctx->glsl_strbufs, "%.*s.%c = %.*s.%c <= 0.04045 ? %.*s.%c / 12.92 : pow((%.*s.%c + 0.055) / 1.055, 2.4);\\n",
+                   (int)n, dst, c, (int)n, dst, c, (int)n, dst, c, (int)n, dst, c);
+   }
+}
+\g<0>""", "sRGB 10")
+ct = sub1(ct, r"(\n      translate_tex\(ctx, inst, &sinfo, &dinfo, srcs, dsts\[0\], writemask\);\n)", r"""\1      if (vrend_shader_sampler_views_mask_get(ctx->key->sampler_views_uwp_srgb_mask, sinfo.sreg_index) &&
+          !dinfo.dst_override_no_wm[0] && inst->Instruction.Opcode != TGSI_OPCODE_TG4)
+         uwp_emit_srgb(ctx, inst, dsts[0], writemask);
+""", "sRGB 11")
+open(cp, "w", encoding="utf-8", newline="\n").write(ct)
+report.append("pictures with sRGB numbers are only converted if the program wants it")
+
+# ---- A depth buffer that is larger than the picture ------------------------------------------------------------------
+#
+# Direct3D 9 games draw into small pictures (shadows, water, mirrors) with the depth buffer of the screen.  Direct3D 11
+# refuses that, nothing was drawn.  Such a picture gets a depth buffer of its own size here.  It is not a copy: games
+# clear the depth before they draw into another picture.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rh = "virgl-src/src/vrend/vrend_renderer.h"
+rht = open(rh, encoding="utf-8", errors="replace").read()
+rht = sub1(rht, r"(\n   uint32_t blob_id;\n   struct list_head head;\n   bool is_imported;\n)", r"""\1
+   struct { GLuint id; uint32_t w, h; } uwp_depth[4];   /* see uwp_match_depth() */
+   uint32_t uwp_n_depth;
+""", "depth 1")
+open(rh, "w", encoding="utf-8", newline="\n").write(rht)
+rt = sub1(rt, r"(\n   uint8_t needs_manual_srgb_encode_bitmask;\n)", r"\1   GLuint uwp_depth;            /* the depth buffer in use is not that of zsurf, see uwp_match_depth() */\n", "depth 2")
+rt = sub1(rt, r"(\nstatic void vrend_hw_set_zsurf_texture\(struct vrend_context \*ctx\)\n\{\n   struct vrend_surface \*surf = ctx->sub->zsurf;\n)", r"\1\n   ctx->sub->uwp_depth = 0;\n", "depth 3")
+rt = sub1(rt, r"\nvoid vrend_set_framebuffer_state\(struct vrend_context \*ctx,", r"""
+static GLuint uwp_depth_like(struct vrend_resource *z, uint32_t w, uint32_t h, bool *made)
+{
+   uint32_t i;
+   GLint old = 0;
+
+   for (i = 0; i < ARRAY_SIZE(z->uwp_depth); i++)
+      if (z->uwp_depth[i].id && z->uwp_depth[i].w == w && z->uwp_depth[i].h == h)
+         return z->uwp_depth[i].id;
+   i = z->uwp_n_depth++ % ARRAY_SIZE(z->uwp_depth);
+   if (z->uwp_depth[i].id)
+      glDeleteTextures(1, &z->uwp_depth[i].id);
+   glGetIntegerv(GL_TEXTURE_BINDING_2D, &old);
+   glGenTextures(1, &z->uwp_depth[i].id);
+   glBindTexture(GL_TEXTURE_2D, z->uwp_depth[i].id);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+   glTexStorage2D(GL_TEXTURE_2D, 1, tex_conv_table[z->base.format].internalformat, w, h);
+   glBindTexture(GL_TEXTURE_2D, old);
+   z->uwp_depth[i].w = w;
+   z->uwp_depth[i].h = h;
+   *made = true;
+   return z->uwp_depth[i].id;
+}
+
+static void uwp_match_depth(struct vrend_context *ctx)
+{
+   struct vrend_sub_context *sub_ctx = ctx->sub;
+   struct vrend_surface *z = sub_ctx->zsurf, *c = NULL;
+   bool made = false;
+   GLuint want = 0;
+
+   for (uint32_t i = 0; i < sub_ctx->nr_cbufs && !c; i++)
+      c = sub_ctx->surf[i];
+   if (z && c && z->texture && c->texture && tex_conv_table[z->texture->base.format].internalformat) {
+      const uint32_t w = u_minify(c->texture->base.width0, c->level), h = u_minify(c->texture->base.height0, c->level);
+
+      if (w != u_minify(z->texture->base.width0, z->level) || h != u_minify(z->texture->base.height0, z->level))
+         want = uwp_depth_like(z->texture, w, h, &made);
+   }
+   if (want == sub_ctx->uwp_depth && !made)
+      return;
+   if (!want) {
+      vrend_hw_set_zsurf_texture(ctx);
+      return;
+   }
+   const struct util_format_description *desc = util_format_description(z->texture->base.format);
+
+   glFramebufferTexture2D(GL_FRAMEBUFFER, util_format_has_depth(desc) ? util_format_has_stencil(desc) ? GL_DEPTH_STENCIL_ATTACHMENT :
+                          GL_DEPTH_ATTACHMENT : GL_STENCIL_ATTACHMENT, GL_TEXTURE_2D, want, 0);
+   sub_ctx->uwp_depth = want;
+   if (made) {
+      glDisable(GL_SCISSOR_TEST);
+      sub_ctx->scissor_state_dirty = (1 << 0);
+      vrend_clear_prepare(sub_ctx, NULL, PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL, NULL, 1.0, 0);
+      glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+      vrend_clear_finish(sub_ctx, PIPE_CLEAR_DEPTH | PIPE_CLEAR_STENCIL);
+      if (sub_ctx->rs_state.scissor)
+         glEnable(GL_SCISSOR_TEST);
+   }
+}
+\g<0>""", "depth 4")
+rt = sub1(rt, r"(\n   vrend_hw_emit_framebuffer_state\(sub_ctx\);\n)(\n   if \(sub_ctx->nr_cbufs > 0 \|\| sub_ctx->zsurf\) \{\n      status = )", r"""\1
+   if (vrend_state.use_gles)
+      uwp_match_depth(ctx);
+\2""", "depth 5")
+rt = sub1(rt, r"(\nvoid vrend_renderer_resource_destroy\(struct vrend_resource \*res\)\n\{\n)", r"""\1   for (uint32_t i = 0; i < ARRAY_SIZE(res->uwp_depth); i++)
+      if (res->uwp_depth[i].id)
+         glDeleteTextures(1, &res->uwp_depth[i].id);
+""", "depth 6")
+rt = sub1(rt, r"\nstatic void vrend_hw_set_zsurf_texture\(struct vrend_context \*ctx\)\n", r"""
+static void vrend_clear_prepare(struct vrend_sub_context *sub_ctx, struct vrend_surface *surf, unsigned buffers,
+                                float *colorf, double depth, unsigned stencil);
+static void vrend_clear_finish(struct vrend_sub_context *sub_ctx, unsigned buffers);
+\g<0>""", "depth 7")
+
+# ---- Reading and copying the depth -----------------------------------------------------------------------------------
+#
+# OpenGL ES cannot read the depth buffer (games look whether something is in front of the sun) and only copies it between
+# equal formats.  Both are done with a shader here.
+rt = sub1(rt, r"(\n      if \(src_res->base\.format != dst_res->base\.format\) \{\n)(         if \(!\(src_res->base\.format == PIPE_FORMAT_S8_UINT_Z24_UNORM &&)", r"""\1         if (vrend_state.use_gles)
+            return false;
+\2""", "depth 8")
+rt = sub1(rt, r"\nstatic int vrend_renderer_transfer_send_iov\(struct vrend_context \*ctx,", r"""
+static void vrend_renderer_prepare_blit_extra_info(struct vrend_context *ctx, struct vrend_resource *src_res,
+                                                   struct vrend_resource *dst_res, struct vrend_blit_info *info);
+
+static int uwp_read_depth(struct vrend_context *ctx, struct vrend_resource *res, const struct iovec *iov, int num_iovs,
+                          const struct vrend_transfer_info *info)
+{
+   const enum virgl_formats f = res->base.format;
+   const uint32_t bs = util_format_get_blocksize(f), w = info->box->width, h = info->box->height;
+   const uint32_t stride = info->stride ? info->stride : w * bs, layer = info->layer_stride ? info->layer_stride : stride * h;
+   struct vrend_renderer_resource_create_args args;
+   struct vrend_resource *copy;
+   GLint old_fbo = 0;
+   float *values;
+   char *line;
+
+   if (!w || !h)
+      return 0;
+   memset(&args, 0, sizeof(args));
+   args.width = w;
+   args.height = h;
+   args.depth = 1;
+   args.array_size = 1;
+   args.format = VIRGL_FORMAT_R32_FLOAT;
+   args.target = PIPE_TEXTURE_2D;
+   args.bind = VIRGL_BIND_RENDER_TARGET;
+   copy = (struct vrend_resource *)CALLOC_STRUCT(vrend_texture);
+   values = malloc((size_t)w * h * 4 * sizeof(float));
+   line = malloc((size_t)w * bs);
+   if (!copy || !values || !line) {
+      free(copy);
+      free(values);
+      free(line);
+      return ENOMEM;
+   }
+   vrend_renderer_resource_copy_args(&args, copy);
+   if (vrend_resource_alloc_texture(copy, args.format, NULL)) {
+      free(copy);
+      free(values);
+      free(line);
+      return EINVAL;
+   }
+   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &old_fbo);
+   for (int z = 0; z < info->box->depth; z++) {
+      struct pipe_blit_info b;
+
+      memset(&b, 0, sizeof(b));
+      b.src.level = info->level;
+      b.src.box = *info->box;
+      b.src.box.z += z;
+      b.src.box.depth = 1;
+      b.src.format = PIPE_FORMAT_Z32_FLOAT;   /* or the stencil would count, and the shader read whole numbers */
+      b.dst.box.width = w;
+      b.dst.box.height = h;
+      b.dst.box.depth = 1;
+      b.dst.format = (enum pipe_format)args.format;
+      b.mask = PIPE_MASK_RGBA;
+      b.filter = PIPE_TEX_FILTER_NEAREST;
+
+      struct vrend_blit_info bi = { .b = b, .src_view = res->gl_id, .dst_view = copy->gl_id, .swizzle = { 0, 1, 2, 3 } };
+
+      vrend_renderer_prepare_blit_extra_info(ctx, res, copy, &bi);
+      bi.needs_swizzle = false;
+      vrend_renderer_blit_gl(ctx, res, copy, &bi);
+      vrend_sync_make_current(ctx->sub->gl_context);
+      glPixelStorei(GL_PACK_ALIGNMENT, 4);
+      glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+      do_readpixels(copy, 0, 0, 0, 0, 0, w, h, GL_RGBA, GL_FLOAT, (GLsizei)MIN2((size_t)w * h * 4 * sizeof(float), INT32_MAX), values);
+      for (uint32_t y = 0; y < h; y++) {
+         for (uint32_t x = 0; x < w; x++) {
+            const double d = CLAMP(values[((size_t)y * w + x) * 4], 0.0f, 1.0f);
+            const uint32_t d24 = (uint32_t)(d * 16777215.0 + 0.5);
+
+            switch (f) {
+            case VIRGL_FORMAT_Z16_UNORM:
+               ((uint16_t *)line)[x] = (uint16_t)(d * 65535.0 + 0.5);
+               break;
+            case VIRGL_FORMAT_Z32_UNORM:
+               ((uint32_t *)line)[x] = (uint32_t)(d * 4294967295.0);
+               break;
+            case VIRGL_FORMAT_X8Z24_UNORM:
+            case VIRGL_FORMAT_S8_UINT_Z24_UNORM:
+               ((uint32_t *)line)[x] = d24 << 8;
+               break;
+            case VIRGL_FORMAT_Z32_FLOAT:
+               ((float *)line)[x] = values[((size_t)y * w + x) * 4];
+               break;
+            case VIRGL_FORMAT_Z32_FLOAT_S8X24_UINT:
+               ((float *)line)[x * 2] = values[((size_t)y * w + x) * 4];
+               ((uint32_t *)line)[x * 2 + 1] = 0;
+               break;
+            case VIRGL_FORMAT_Z24X8_UNORM:
+            case VIRGL_FORMAT_Z24_UNORM_S8_UINT:
+               ((uint32_t *)line)[x] = d24;
+               break;
+            default:
+               memset(line + (size_t)x * bs, 0, bs);
+               break;
+            }
+         }
+         vrend_write_to_iovec(iov, num_iovs, info->offset + (uint64_t)z * layer + (uint64_t)y * stride, line, (size_t)w * bs);
+      }
+   }
+   glBindFramebuffer(GL_FRAMEBUFFER, old_fbo);
+   vrend_renderer_resource_destroy(copy);
+   free(values);
+   free(line);
+   return 0;
+}
+\g<0>""", "depth 9")
+rt = sub1(rt, r"(\n      if \(can_readpixels\)\n)(         ret = vrend_transfer_send_readpixels\(ctx, res, iov, num_iovs, info\);\n)", r"""
+      if (vrend_state.use_gles && vrend_format_is_ds(res->base.format) && res->base.nr_samples <= 1)
+         return uwp_read_depth(ctx, res, iov, num_iovs, info);
+\1\2""", "depth 10")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("depth: of the size of the picture, reading, copying between formats")
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:

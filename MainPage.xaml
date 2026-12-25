@@ -44,7 +44,7 @@
 
             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,6">
                 <TextBlock Text="Install Other OS" FontSize="30" FontWeight="SemiBold" Foreground="#272727"/>
-                <TextBlock Text="Hold Ctrl + Alt + Shift, then press Q to stop safely, K to restart a frozen desktop, B for a sound test, S for a screenshot, V to save state"
+                <TextBlock Text="Hold Ctrl + Alt + Shift, then press Q to stop safely, K to restart a frozen desktop, B for a sound test, M for the mouse for games, S for a screenshot, V to save state"
                            FontSize="13" FontWeight="SemiBold" Foreground="#7A3E00" TextWrapping="Wrap"/>
             </StackPanel>
 
