@@ -106,9 +106,10 @@ static void tb_evict_region(int r)
     }
 """)])
 s = open(ROOT + "accel/tcg/tb-maint.c", encoding="utf-8").read()
-i = s.index("static void tb_evict_region(int r)")
-k = s.index("        qemu_spin_lock(&tb->jmp_lock);\n", i)
-s = s[:k] + """        if (unlikely(uwp_prof_gone)) {
+for name in ("static void tb_evict_region(int r)", "static void tb_sweep_region(int r)"):
+    i = s.index(name + "\n{")
+    k = s.index("        qemu_spin_lock(&tb->jmp_lock);\n", i)
+    s = s[:k] + """        if (unlikely(uwp_prof_gone)) {
             uwp_prof_gone(tb, 3);
         }
 """ + s[k:]
