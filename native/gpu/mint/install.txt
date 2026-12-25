@@ -1,0 +1,3 @@
+150 click 120 703
+166 type wget -qO- 10.0.2.2:8000/drive.sh | sh
+169 key 28

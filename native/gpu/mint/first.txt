@@ -1,0 +1,7 @@
+100 shot login
+101 type test
+102 key 28
+150 shot desktop
+151 click 120 703
+168 type wget -qO- 10.0.2.2:8000/after.sh | sh
+171 key 28

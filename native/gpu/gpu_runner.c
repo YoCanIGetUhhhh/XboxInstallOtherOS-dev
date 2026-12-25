@@ -391,7 +391,7 @@ static DWORD WINAPI app_thread(void *u)
             else if (!strcmp(sc[isc].what, "down") && keyf) keyf(sc[isc].a, 1);
             else if (!strcmp(sc[isc].what, "up") && keyf) keyf(sc[isc].a, 0);
             else if (!strcmp(sc[isc].what, "type") && keyf) type_text(keyf, sc[isc].line);
-            else if (!strcmp(sc[isc].what, "shot")) next = 0;
+            else if (!strcmp(sc[isc].what, "shot")) { if (panel && d && snap) snap(); Sleep(600); if (get) get(buf, sizeof buf, &w, &h, &seq); if (w > 0) save_bmp(sc[isc].n, buf, w, h); }
             printf("script %.1f %s %s\n", t / 1000.0, sc[isc].what, sc[isc].n); fflush(stdout); isc++;
         }
         if (mouse && absm && t % 10000 < 2500 && tick % 3 == 0) absm(9000 + (t % 2500) * 6, 12000 + (t % 1250) * 8, 0, 0);

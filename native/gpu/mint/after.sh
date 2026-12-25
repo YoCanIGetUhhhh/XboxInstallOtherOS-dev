@@ -1,0 +1,3 @@
+# started in the installed Mint
+wget -qO- 10.0.2.2:8000/info.sh | sh; (systemd-analyze; systemd-analyze blame | head -12; df -h /; swapon --show) > /tmp/k.txt 2>&1; wget -qO- --post-file=/tmp/k.txt http://10.0.2.2:8000/after
+sleep 5; (firefox http://10.0.2.2:8000/page.html > /tmp/f.txt 2>&1 &) ; for i in $(seq 120); do sleep 1; T=$(xprop -root _NET_CLIENT_LIST 2>/dev/null | grep -o "0x[0-9a-f]*" | tail -1); N=$(xprop -id $T WM_NAME 2>/dev/null | cut -d'"' -f2); [ "$N" != "$L" ] && { echo "$i s: $N"; L="$N"; }; case "$N" in *ALLDONE*) break;; esac; done > /tmp/f2.txt; wget -qO- --post-file=/tmp/f2.txt http://10.0.2.2:8000/firefox
