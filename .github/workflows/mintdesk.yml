@@ -1,0 +1,30 @@
+name: Make the Mint 27 test disk
+# The installed Linux Mint 27 Xfce (kept by mint.yml) as a disk for the tests of the desktop (gpu-test.yml, job desktop), beside the one with Debian 13
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/mintdesk/**, .github/workflows/mintdesk.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: grep "=" native/gpu/mintdesk/run.txt >> "$GITHUB_ENV"; df -h | cat
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup; df -h / | cat
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.DISK_NAME }}
+          path: kept
+          run-id: ${{ env.DISK_RUN }}
+          github-token: ${{ github.token }}
+      - run: sudo pip install --break-system-packages -q zstandard; sudo bash native/gpu/mintdesk/mk.sh "$PWD/kept/mint27.img.zst" "$PWD/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mint27-desk
+          path: out
+          compression-level: 0
+          retention-days: 14
