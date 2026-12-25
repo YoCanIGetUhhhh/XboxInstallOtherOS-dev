@@ -1,0 +1,47 @@
+name: Direct3D 9 straight on Windows
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/x3d/**, .github/workflows/x3d.yml]
+permissions:
+  contents: read
+jobs:
+  x3d:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Direct3D's own checks
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          Add-WindowsCapability -Online -Name 'Tools.Graphics.DirectX~~~~0.0.1.0' | Out-String
+          Get-ChildItem C:\Windows\System32\d3d11_*SDKLayers.dll | Out-String
+      - name: The tests
+        run: |
+          cd native/gpu/x3d; cat run.txt; mkdir -p plain talking fast
+          cp d3d9test.exe scene9.exe plain/; cp d3d9test.exe scene9.exe talking/; cp d3d9test.exe scene9.exe fast/; cp local_debug.dll talking/d3d9.dll; cp local_64.dll fast/d3d9.dll
+          for w in talking plain fast; do
+            echo "== $w: d3d9test"; (cd $w; timeout 200 ./d3d9test.exe > test.txt 2>&1; echo "exit $?"; grep -a -v "^OK\|^yes" test.txt | cut -c1-600 | head -150)
+            echo "== $w: scene9, one picture"; (cd $w; timeout 100 ./scene9.exe 60 1000 100 300 kept.bmp 2>&1 | cut -c1-600 | head -60; ls -la *.bmp)
+          done
+          echo "== speed"; (cd fast; timeout 60 ./scene9.exe 16 2>&1 | tail -5); (cd plain; timeout 60 ./scene9.exe 16 2>&1 | tail -5)
+          python - <<'PYEOF'
+          import os
+          def dots(p):
+              try: s = open(p, "rb").read()
+              except OSError: return None
+              return s[54:]
+          names = ["scene-wine.bmp", "plain/kept.bmp", "talking/kept.bmp", "fast/kept.bmp"]; d = {n: dots(n) for n in names}
+          for i, a in enumerate(names):
+              for b in names[i + 1:]:
+                  if d[a] is None or d[b] is None: print(a, b, "missing"); continue
+                  n = big = 0
+                  for k in range(0, min(len(d[a]), len(d[b])), 4):
+                      m = max(abs(d[a][k + j] - d[b][k + j]) for j in range(3)); n += m > 0; big += m > 16
+                  print(a, b, "different:", n, "much:", big, "of", len(d[a]) // 4)
+          PYEOF

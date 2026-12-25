@@ -61,10 +61,12 @@ static void state(void)
 static void clear(DWORD c) { IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL, c, 1, 0); }
 typedef HRESULT (WINAPI *ASM)(const char *, UINT, const void *, void *, DWORD, ID3DBlob **, ID3DBlob **);
 static ASM assemble;
+typedef HRESULT (WINAPI *ASM2)(const void *, SIZE_T, const char *, const void *, void *, UINT, ID3DBlob **, ID3DBlob **);        /* D3DAssemble: part of Windows itself */
+static ASM2 assemble2;
 static void *shader(const char *src, int pixel)
 {
     ID3DBlob *b = 0, *e = 0; void *r = 0;
-    HRESULT hr = assemble(src, strlen(src), 0, 0, 0, &b, &e);
+    HRESULT hr = assemble ? assemble(src, strlen(src), 0, 0, 0, &b, &e) : assemble2(src, strlen(src), 0, 0, 0, 0, &b, &e);
     if (FAILED(hr) || !b) { printf("no    assembler: %.150s\n", e ? (char *)ID3D10Blob_GetBufferPointer(e) : "?"); return 0; }
     hr = pixel ? IDirect3DDevice9_CreatePixelShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DPixelShader9 **)&r) : IDirect3DDevice9_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(b), (IDirect3DVertexShader9 **)&r);
     if (FAILED(hr)) { bad++; printf("WRONG shader not accepted 0x%lx: %.20s\n", hr, src); return 0; }
@@ -99,7 +101,8 @@ static void pair(const char *n1, const char *vsrc, const char *psrc, DWORD left,
 static void shaders(void)
 {
     HMODULE x = LoadLibraryA("d3dx9_43.dll"); if (!x) x = LoadLibraryA("d3dx9_36.dll"); assemble = x ? (ASM)GetProcAddress(x, "D3DXAssembleShader") : 0;
-    if (!assemble) { printf("no    d3dx9 to assemble shaders\n"); return; }
+    if (!assemble && (x = LoadLibraryA("d3dcompiler_47.dll"))) assemble2 = (ASM2)GetProcAddress(x, "D3DAssemble");
+    if (!assemble && !assemble2) { printf("no    d3dx9 to assemble shaders\n"); return; }
     pair("1.1", VS11, PS11, 0xff0000, 0xff0000, 3); pair("1.1 with two textures", VS11, PS11B, 0xff0000, 0xff0000, 3); pair("1.1, chosen constants", VS11A, PS11, 0xff0000, 0xff0000, 3); pair("1.4", VS11, PS14, 0xff0000, 0xff0000, 3);
     pair("2.0", VS20, PS20, 0xff0000, 0x000080, 3); pair("3.0 with a loop", VS30, PS30, 0xff0000, 0x000080, 3); pair("3.0, texture in the vertex shader", VS30T, PS30, 0xff0000, 0x000000, 3); pair("3.0, place on the screen", VS30, PS30P, 0x608000, 0xa08000, 3);
 }
