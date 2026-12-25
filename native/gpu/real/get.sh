@@ -12,7 +12,7 @@ for p in "$@"; do case $p in
     E=$(dirname "$(find duke -iname "duke3d.exe" | head -1)"); cp "$G" "$E/duke3d.grp"; cp ../duke3d.cfg "$E/" 2>/dev/null; mv "$E" d3d-tmp; rm -rf duke; mv d3d-tmp duke; tar cf "$O/duke.tar" duke;;
   tropics) get https://assets.unigine.com/d/Unigine_Tropics-1.3.exe tropics.exe; inno tropics.exe tropics; find tropics -maxdepth 2 | head -40; tar cf "$O/tropics.tar" tropics;;
   sanctuary) get https://assets.unigine.com/d/Unigine_Sanctuary-2.3.exe sanctuary.exe; inno sanctuary.exe sanctuary; find sanctuary -maxdepth 2 | head -40; tar cf "$O/sanctuary.tar" sanctuary;;
-  heaven) get https://assets.unigine.com/d/Unigine_Heaven-4.0.exe heaven.exe; inno heaven.exe heaven; find heaven -maxdepth 2 | head -40; cat heaven/heaven.bat 2>/dev/null; tar cf "$O/heaven.tar" heaven;;
+  heaven) get https://assets.unigine.com/d/Unigine_Heaven-4.0.exe heaven.exe; P=/c/msys64/usr/bin/pacman.exe; $P -Sy --noconfirm mingw-w64-ucrt-x86_64-innoextract 2>&1 | tail -2; /c/msys64/ucrt64/bin/innoextract.exe -s -d hx heaven.exe 2>&1 | tail -3; ls hx; mv hx/app heaven 2>/dev/null || mv hx heaven; find heaven -maxdepth 2 | head -40; cat heaven/heaven.bat 2>/dev/null; tar cf "$O/heaven.tar" heaven;;
   marks) curl -fsSL -A "Mozilla/5.0" https://benchmarks.ul.com/legacy-benchmarks | grep -oi 'href="[^"]*"' | grep -i "\.exe\|\.zip\|\.msi\|cloudfront" | sort -u | head -40;;
 esac; done
 ls -l "$O"
