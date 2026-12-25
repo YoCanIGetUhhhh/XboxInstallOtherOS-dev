@@ -11,6 +11,8 @@ AUD=; rm -f sound.wav; case " $V " in *" SND="*) AUD="-audiodev xaudio2,id=snd0 
 # the guest finds the videos at http://10.0.2.2:8000/
 python -m http.server 8000 --bind 127.0.0.1 -d "$(dirname "$0")/video" > /dev/null 2>&1 & WEB=$!
 # KILL=45: after 45 seconds the desktop is started again like with Ctrl + Alt + Shift + K in the app
+# SCR=fs.txt: keys and clicks from scripts/fs.txt
+case " $V " in *" SCR="*) K=${V#*SCR=}; V="$V UWP_SCRIPT=$(cygpath -m "$(dirname "$0")")/scripts/${K%% *}";; esac
 MONI=none; case " $V " in *" KILL="*) K=${V#*KILL=}; K=${K%% *}; MONI=tcp:127.0.0.1:4446,server=on,wait=off; python -c "import socket,time; time.sleep($K); s=socket.create_connection(('127.0.0.1',4446)); time.sleep(1); s.recv(4096); s.sendall(b'sendkey alt-sysrq-k\n'); time.sleep(3)" & ;; esac
 echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \

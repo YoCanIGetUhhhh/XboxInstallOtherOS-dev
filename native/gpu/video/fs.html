@@ -1,0 +1,27 @@
+<!doctype html><meta charset=utf-8><title>fs</title>
+<style>body{margin:0;background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}header{position:sticky;top:0;height:56px;background:#0f0f0fee;display:flex;align-items:center;gap:16px;padding:0 16px;z-index:5}
+header input{flex:1;max-width:540px;border-radius:20px;padding:8px 16px;background:#222;border:1px solid #333;color:#fff}main{display:grid;grid-template-columns:1fr 360px;gap:20px;padding:16px}
+#p{position:relative;background:#000;aspect-ratio:16/9;overflow:hidden}#p video{width:100%;height:100%;display:block}#c{position:absolute;left:12px;right:12px;bottom:0;height:48px;display:flex;align-items:center;gap:10px;background:linear-gradient(#0000,#000a);transition:opacity .25s}
+#b{position:absolute;left:12px;right:12px;bottom:48px;height:4px;background:#fff3}#b i{display:block;height:100%;width:30%;background:#f03;transition:width .2s linear}.k{width:36px;height:36px;border-radius:50%;background:#fff2;display:inline-block}
+.t{display:flex;gap:8px;margin-bottom:8px}.t div:first-child{width:168px;height:94px;border-radius:8px;flex:none}.t b{display:block;margin-bottom:4px}.t span{color:#aaa;font-size:12px;display:block}.o{display:flex;gap:16px;margin:16px 0}.o i{width:40px;height:40px;border-radius:50%;flex:none}</style>
+<header><b>Videos</b><input placeholder=Search><span class=k></span><span class=k></span></header>
+<main><div><div id=p><video id=v muted playsinline></video><div id=b><i id=i></i></div><div id=c><span class=k></span><span class=k></span><span class=k></span><span id=z>0:00</span><span style=flex:1></span><span class=k></span><span class=k></span></div></div>
+<h2>A film with a title that is long enough for two lines when the window is small</h2><div id=m></div></div><aside id=s></aside></main>
+<script>
+// a page like a video site: how long does it take to full screen and back (key f)?
+const $=x=>document.getElementById(x),v=$('v'),p=$('p');
+for(let k=0;k<30;k++)$('s').insertAdjacentHTML('beforeend',`<div class=t><div style="background:linear-gradient(${k*37}deg,hsl(${k*41},70%,45%),hsl(${k*77},70%,25%))"></div><div><b>Another film number ${k} with some words</b><span>Somebody</span><span>${k*13+7} thousand views</span></div></div>`);
+for(let k=0;k<80;k++)$('m').insertAdjacentHTML('beforeend',`<div class=o><i style="background:hsl(${k*29},60%,40%)"></i><div><b>Person ${k}</b> <span style=color:#aaa>${k} days ago</span><p>${'Some words of a comment that somebody wrote here. '.repeat(1+k%4)}</p><span class=k></span> ${k} <span class=k></span> <button>Answer</button></div></div>`);
+new ResizeObserver(()=>{const w=p.clientWidth;for(const e of p.querySelectorAll('.k')){e.style.width=e.style.height=(w>1000?44:36)+'px';e.offsetWidth}$('c').style.height=(w>1000?56:48)+'px'}).observe(p);
+async function go(){const f=(location.hash||'#vp9_1080p30.webm').slice(1),ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
+ const sb=ms.addSourceBuffer(f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':'video/webm; codecs="vp9"'),d=new Uint8Array(await(await fetch(f)).arrayBuffer());
+ for(let i=0;i<d.length;i+=262144){sb.appendBuffer(d.subarray(i,i+262144));await new Promise(r=>sb.addEventListener('updateend',r,{once:true}));if(!i)v.play()}ms.endOfStream()}
+v.addEventListener('ended',()=>{v.currentTime=0;v.play()});go();
+setInterval(()=>{$('i').style.width=100*v.currentTime/(v.duration||1)+'%';$('z').textContent='0:0'+(v.currentTime|0)},200);
+let n=0,out=[];
+onkeydown=async e=>{if(e.key!='f')return;const a=performance.now(),d=x=>(x-a).toFixed(0),on=!document.fullscreenElement;let ch=0,size=0,film=0,gap=0,last=a,calm=0,quiet=0;n++;
+ document.addEventListener('fullscreenchange',()=>{ch=performance.now();v.requestVideoFrameCallback(()=>v.requestVideoFrameCallback(t=>{film=performance.now()}))},{once:true});
+ const w0=innerWidth;(on?p.requestFullscreen():document.exitFullscreen()).catch(x=>{document.title='fs ERROR '+x});
+ const f=t=>{const m=performance.now();if(!size&&innerWidth!=w0||!size&&ch)size=m;if(m-last>gap)gap=m-last;if(ch){if(m-last<70){if(++quiet==10&&!calm)calm=m}else quiet=0}last=m;if(m-a<7000)requestAnimationFrame(f);
+  else{out.push(`${on?'to full screen':'back'}: event ${d(ch)}, size ${d(size)}, film ${d(film)}, calm ${d(calm)}, longest pause ${gap.toFixed(0)} ms`);document.title='fs '+n+' '+out[out.length-1]+` (${innerWidth}x${innerHeight})`}};requestAnimationFrame(f)}
+</script>
