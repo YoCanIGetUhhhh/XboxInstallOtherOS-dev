@@ -35,6 +35,10 @@ __declspec(dllexport) int qemu_dll_direct_info(int *w, int *h)
    Safe to call from a different thread than the one running qemu_dll_main. */
 __declspec(dllexport) void qemu_dll_stop(void) { qemu_system_shutdown_request(5); }
 
+/* Two tones, to hear whether the Xbox plays the sound at all (Ctrl + Alt + Shift + S): see native/qemu_sound.c */
+extern void uwp_sound_beep(void);
+__declspec(dllexport) void qemu_dll_sound_test(void) { uwp_sound_beep(); }
+
 static void *g_jmp[5];           /* where to come back to */
 static volatile int g_status;    /* the code QEMU passed to exit() */
 static DWORD g_main_thread;      /* only the thread that started QEMU may jump back */

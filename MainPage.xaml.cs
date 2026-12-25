@@ -111,6 +111,10 @@ namespace XboxVmHost
         // Smooth graphics (GPU screen modes): Linux goes on while the GPU works, and does not wait for a timer after each picture.
         private static string GpuSmoothOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpusmooth.off"); } }
         private static bool GpuSmoothOn { get { try { return !File.Exists(GpuSmoothOffFlagPath); } catch { return true; } } }
+        // Graphics in a thread of its own (GPU screen modes): network, clock, sound and input do not wait for the pictures
+        // any more (native/patch_qemu_gputhread.py). Off: all in one thread, as in 1.2.106 and older.
+        private static string GpuThreadOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gputhread.off"); } }
+        private static bool GpuThreadOn { get { try { return !File.Exists(GpuThreadOffFlagPath); } catch { return true; } } }
         // OpenGL 3 for Linux (GPU screen modes): the virtual graphics card offers OpenGL 3.0 and OpenGL ES 3.0, so Firefox draws
         // with the GPU of the Xbox by itself. Off: OpenGL 2.1, as in 1.2.102 and older (native/patch_virgl_for_angle.py).
         private static string Gl3OffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gl3.off"); } }
@@ -169,7 +173,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -470,6 +474,8 @@ namespace XboxVmHost
 
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_stop")]
         private static extern void qemu_dll_stop();
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_sound_test")]
+        private static extern void qemu_dll_sound_test();
 
         private string QemuOutPath
         {
@@ -847,7 +853,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1078,6 +1084,7 @@ namespace XboxVmHost
                 Gl3Button.Content = Gl3On ? "OpenGL 3 for Linux: ON (press to turn off)" : "OpenGL 3 for Linux: off (press to turn on)";
                 VideoButton.Content = VideoOn ? "Video decoding by the Xbox: ON (press to turn off)" : "Video decoding by the Xbox: off (press to turn on)";
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
+                GpuThreadButton.Content = GpuThreadOn ? "Graphics thread: ON (press to turn off)" : "Graphics thread: off (press to turn on)";
                 DirectButton.Content = DirectOn ? "Direct translation: ON (press to turn off)" : "Direct translation: off (press to turn on)";
                 FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
@@ -1319,6 +1326,17 @@ namespace XboxVmHost
             {
                 if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time Linux starts."; }
                 else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void GpuThreadButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (GpuThreadOn) { File.WriteAllText(GpuThreadOffFlagPath, "off"); SettingsMsg.Text = "Graphics thread turned off: network, clock and input wait for the pictures, as in 1.2.106 and older. Used the next time Linux starts."; }
+                else { File.Delete(GpuThreadOffFlagPath); SettingsMsg.Text = "Graphics thread on: the pictures are drawn beside everything else, so web pages load faster (GPU screen modes only). Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1859,6 +1877,7 @@ namespace XboxVmHost
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
+                SetEnvVar("UWP_GPU_THREAD", GpuThreadOn ? "1" : "0");
                 SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
                 SetEnvVar("UWP_GPU_VIDEO", VideoOn ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
@@ -2190,6 +2209,14 @@ namespace XboxVmHost
             await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
         }
 
+        // Ctrl + Alt + Shift + B: two tones straight to the Xbox, not through Linux. If they can be heard, the Xbox plays sound.
+        private void SoundTest()
+        {
+            if (!SoundOn) { ShowVmNote("Sound is off. Turn it on in Settings (button Sound), then start Linux again."); return; }
+            ShowVmNote("Sound test: you should hear two tones now.");
+            try { qemu_dll_sound_test(); } catch (Exception ex) { Log("Sound test: " + ex.Message); }
+        }
+
         private void StopVm()
         {
             if (_stopAsked) return;
@@ -2411,6 +2438,14 @@ namespace XboxVmHost
             {
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) RestartDesktop();
+                return;
+            }
+            // Sound test: Ctrl + Alt + Shift + B
+            if (down && e.VirtualKey == VirtualKey.B && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) SoundTest();
                 return;
             }
             // Show or hide the mouse counters: Ctrl + Alt + Shift + D

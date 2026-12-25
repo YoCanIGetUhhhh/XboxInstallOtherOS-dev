@@ -123,6 +123,9 @@ void gpu_lock(bool unlocked)
 #define UNLOCKED_VOID(call) \\
     do { bool u_ = gpu_unlock(); call; gpu_lock(u_); } while (0)
 
+/* The start takes a second or more: the first programs for the graphics card are made then */
+#define virgl_renderer_init(a, b, c) \\
+    UNLOCKED(virgl_renderer_init(a, b, c))
 #define virgl_renderer_resource_create(a, b, c) \\
     UNLOCKED(virgl_renderer_resource_create(a, b, c))
 #define virgl_renderer_resource_unref(a) \\

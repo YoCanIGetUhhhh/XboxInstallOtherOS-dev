@@ -95,9 +95,11 @@ void bql_lock_impl(const char *file, int line)
 """)])
 s = open(ROOT + "system/cpus.c").read()
 # the variables come before their first use now
-v = '''/* Who has the lock of all devices: the place where it was taken, line 0 for the main thread.  See cpu_times_thread() */
+v = '''/* Who has the lock of all devices: the place where it was taken, line 0 for the main thread, -1 for the thread of the
+   graphics card.  See cpu_times_thread() */
 const char *volatile uwp_bql_file;
 volatile int uwp_bql_line;
+__thread int uwp_thread_kind;
 
 '''
 if s.count(v) != 1:

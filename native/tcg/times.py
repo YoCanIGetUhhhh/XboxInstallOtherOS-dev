@@ -104,7 +104,7 @@ sub("system/cpus.c", [("""    g_assert(!bql_locked());
     } else {
         bql_lock_fn(&bql, file, line);
     }
-    uwp_bql_line = current_cpu ? line : 0;
+    uwp_bql_line = current_cpu ? line : uwp_thread_kind;
     uwp_bql_file = file;
     set_bql_locked(true);
 """), ("""    set_bql_locked(false);
@@ -113,20 +113,22 @@ sub("system/cpus.c", [("""    g_assert(!bql_locked());
     uwp_bql_file = NULL;
     qemu_mutex_unlock(&bql);
 """), ("""void bql_lock_impl(const char *file, int line)
-""", """/* Who has the lock of all devices: the place where it was taken, line 0 for the main thread.  See cpu_times_thread() */
+""", """/* Who has the lock of all devices: the place where it was taken, line 0 for the main thread, -1 for the thread of the
+   graphics card.  See cpu_times_thread() */
 const char *volatile uwp_bql_file;
 volatile int uwp_bql_line;
+__thread int uwp_thread_kind;
 
 void bql_lock_impl(const char *file, int line)
 """), ("""    qemu_cond_wait(cond, &bql);
 """, """    uwp_bql_file = NULL;
     qemu_cond_wait(cond, &bql);
-    uwp_bql_line = current_cpu ? 1 : 0;
+    uwp_bql_line = current_cpu ? 1 : uwp_thread_kind;
     uwp_bql_file = "wake-up";
 """), ("""    qemu_cond_timedwait(cond, &bql, ms);
 """, """    uwp_bql_file = NULL;
     qemu_cond_timedwait(cond, &bql, ms);
-    uwp_bql_line = current_cpu ? 1 : 0;
+    uwp_bql_line = current_cpu ? 1 : uwp_thread_kind;
     uwp_bql_file = "wake-up";
 """), ("""    static __thread int64_t limit = IDLE_POLL_MIN;
     int64_t start = 0;
@@ -255,7 +257,8 @@ s = s[:j] + "    cpu_times_pictures++;\n" + s[j:]
 a = "    virgl_renderer_force_ctx_0();\n    switch (cmd->cmd_hdr.type) {\n"
 if s.count(a) != 1:
     sys.exit("times.py: virtio_gpu_virgl_process_cmd() not found")
-s = s.replace(a, "    uwp_main_fn = (void *)(uintptr_t)cmd->cmd_hdr.type;\n    uwp_main_in = \"gpu\";\n" + a)
+s = s.replace(a, "    if (!gpu_thread_self()) {\n        uwp_main_fn = (void *)(uintptr_t)cmd->cmd_hdr.type;\n"
+              "        uwp_main_in = \"gpu\";\n    }\n" + a)
 s = s.replace("extern unsigned cpu_times_pictures;\n", "extern unsigned cpu_times_pictures;\nextern const char *volatile uwp_main_in;\nextern const void *volatile uwp_main_fn;\n", 1)
 open(ROOT + "hw/display/virtio-gpu-virgl.c", "w").write(s)
 s = open(ROOT + "hw/display/virtio-gpu.c").read()
@@ -265,6 +268,11 @@ if s.count(a) != 1:
 s = s.replace(a, "unsigned cpu_times_pictures;     /* see cpu_times_thread() */\n\n" + a)
 j = s.index("    VIRTIO_GPU_FILL_CMD(", s.index(a))
 s = s[:j] + "    cpu_times_pictures++;\n" + s[j:]
+a = "    gpu_self = true;\n"
+if s.count(a) != 1:
+    sys.exit("times.py: gpu_thread_run() not found")
+s = s.replace(a, a + "    uwp_thread_kind = -1;\n")
+s = s.replace("static __thread bool gpu_self;\n", "static __thread bool gpu_self;\nextern __thread int uwp_thread_kind;\n", 1)
 open(ROOT + "hw/display/virtio-gpu.c", "w").write(s)
 print("times: pictures OK")
 
@@ -287,6 +295,7 @@ extern volatile int uwp_main_busy, uwp_bql_line;
 extern const char *volatile uwp_main_in, *volatile uwp_bql_file;
 extern const void *volatile uwp_main_fn;
 extern unsigned cpu_times_pictures;
+extern volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 #ifdef _WIN32
 extern char __ImageBase[];
 #else
@@ -294,7 +303,7 @@ extern char __ImageBase[];
 #endif
 
 typedef struct CPUTimes {
-    unsigned n[CPU_TIME_NUM], steps, main, pictures, blocks;
+    unsigned n[CPU_TIME_NUM], steps, main, gpu, pictures, blocks;
     int64_t clock;
 } CPUTimes;
 
@@ -315,10 +324,11 @@ static void cpu_times_line(const char *what, const CPUTimes *a, const CPUTimes *
     }
 #define PART(x) (unsigned)((100ull * n[CPU_TIME_##x] + busy / 2) / busy)
     fprintf(stderr, "time, %s: %.1f of %u CPUs busy (programs %u%%, Linux %u%%, new code %u%%, page tables %u%%, "
-            "devices %u%%, waiting %u%%, rest %u%%), main thread %u%%, %.0f new blocks/s, %.1f pictures/s\n",
+            "devices %u%%, waiting %u%%, rest %u%%), main thread %u%%, graphics thread %u%%, %.0f new blocks/s, "
+            "%.1f pictures/s\n",
             what, (double)busy / steps, (busy + n[CPU_TIME_IDLE] + steps / 2) / steps,
             PART(GUEST), PART(KERNEL), PART(TRANSLATE), PART(PAGES), PART(DEVICE), PART(LOCK), PART(OTHER),
-            (unsigned)(100ull * (b->main - a->main) / steps),
+            (unsigned)(100ull * (b->main - a->main) / steps), (unsigned)(100ull * (b->gpu - a->gpu) / steps),
             (b->blocks - a->blocks) / secs, (b->pictures - a->pictures) / secs);
 #undef PART
     fflush(stderr);
@@ -387,14 +397,14 @@ static void cpu_where_line(const char *what, CPUWhere *w)
 
 static void *cpu_times_thread(void *opaque)
 {
-    static CPUWhere main_does[CPU_WHERES], lock_of[CPU_WHERES];
+    static CPUWhere main_does[CPU_WHERES], gpu_does[CPU_WHERES], lock_of[CPU_WHERES], main_lock[CPU_WHERES];
     CPUTimes first = { .clock = get_clock() }, last = first, now = first;
     int minute = 0;
 
     rcu_register_thread();
     while (!qatomic_read(&cpu_times_quit)) {
         CPUState *cs;
-        unsigned waiting = 0;
+        unsigned waiting = 0, gpu;
         const char *in, *file;
         const void *fn;
         int line;
@@ -404,6 +414,7 @@ static void *cpu_times_thread(void *opaque)
         fn = uwp_main_fn;
         file = uwp_bql_file;
         line = uwp_bql_line;
+        gpu = uwp_gpu_in;
         now.blocks = 0;
         WITH_RCU_READ_LOCK_GUARD() {
             CPU_FOREACH(cs) {
@@ -422,9 +433,19 @@ static void *cpu_times_thread(void *opaque)
         if (uwp_main_busy) {
             cpu_where_add(main_does, in, fn, 0, 1);
         }
+        now.gpu += gpu != 0;
+        if (gpu) {
+            cpu_where_add(gpu_does, gpu == 1 ? "other" : "gpu", (void *)(uintptr_t)(gpu == 1 ? 0 : gpu), 0, 1);
+        }
+        if (uwp_main_busy && !strcmp(in, "lock")) {
+            cpu_where_add(main_lock, !file ? "nobody" : line < 0 ? "gpu" : file,
+                          file && line < 0 ? (void *)(uintptr_t)gpu : NULL, file && line > 0 ? line : 0, 1);
+        }
         if (waiting) {
             if (!file) {
                 cpu_where_add(lock_of, "nobody", NULL, 0, waiting);
+            } else if (line < 0) {
+                cpu_where_add(lock_of, "gpu", (void *)(uintptr_t)gpu, 0, waiting);
             } else if (line) {
                 cpu_where_add(lock_of, file, NULL, line, waiting);
             } else {
@@ -440,7 +461,9 @@ static void *cpu_times_thread(void *opaque)
             if (minute <= 120) {
                 cpu_times_line(what, &last, &now);
                 cpu_where_line("the CPUs waited for", lock_of);
+                cpu_where_line("the main thread waited for", main_lock);
                 cpu_where_line("the main thread did", main_does);
+                cpu_where_line("the graphics thread did", gpu_does);
             }
             last = now;
         }
@@ -448,6 +471,7 @@ static void *cpu_times_thread(void *opaque)
     cpu_times_line("all together", &first, &now);
     cpu_where_line("last minute, the CPUs waited for", lock_of);
     cpu_where_line("last minute, the main thread did", main_does);
+    cpu_where_line("last minute, the graphics thread did", gpu_does);
     rcu_unregister_thread();
     return NULL;
 }

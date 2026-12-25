@@ -48,6 +48,7 @@ Hold **Ctrl + Alt + Shift**, then press:
 - **S** take a screenshot (saved in LocalState\screenshots)
 - **Q** stop safely: Linux saves its files and switches itself off. Press it again to stop at once.
 - **K** start a frozen desktop again: Linux closes all programs and shows the login screen
+- **B** sound test: two tones straight to the Xbox, not through Linux
 - **D** show or hide the input counters
 
 ## Save state

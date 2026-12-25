@@ -279,12 +279,12 @@ static void cpu_memory_line(void)
 static void *cpu_times_thread(void *opaque)
 {
 """),
-    ("""                cpu_where_line("the main thread did", main_does);
-""", """                cpu_where_line("the main thread did", main_does);
+    ("""                cpu_where_line("the graphics thread did", gpu_does);
+""", """                cpu_where_line("the graphics thread did", gpu_does);
                 cpu_memory_line();
 """),
-    ("""    cpu_where_line("last minute, the main thread did", main_does);
-""", """    cpu_where_line("last minute, the main thread did", main_does);
+    ("""    cpu_where_line("last minute, the graphics thread did", gpu_does);
+""", """    cpu_where_line("last minute, the graphics thread did", gpu_does);
     cpu_memory_line();
 """)])
 s = open(ROOT + p).read()
