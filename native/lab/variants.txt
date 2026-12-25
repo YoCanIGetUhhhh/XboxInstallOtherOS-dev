@@ -1,8 +1,6 @@
 # name | steps (files in native/tcg or native/lab) | settings for the run (environment, or cpu=... smp=... THP=never store=1)
-rounds=5 ffruns=4 smp=2
-hw=k1
-prof=
+rounds=1 ffruns=4 smp=2
+hw=
+prof=k0 k1
 k0 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp atomic wake diet ident rcl direct times mwait lock nong | THP=never
 k1 | pcid jc layout compact tune1 thunks strings simd pin group x87 jc2 lazy ahead fixes sha ras xlink fold loop tlbfast tbindex tiny evict store fpflags pause tsc hpet kern stack lean dense near tags bail invert peep gap flat base bigtlb protect store2 ccguess signedcc nonop envcmp atomic wake diet ident rcl direct times mwait lock nong keep slim memory | THP=never
-s0 | =k0 | store=1 THP=never
-s1 | =k1 | store=1 THP=never

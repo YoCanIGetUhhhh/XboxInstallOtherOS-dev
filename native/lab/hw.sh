@@ -11,5 +11,5 @@ echo "=== $n: share of each event in generated code, in the emulator, in the ker
 for e in $E; do
   perf stat -e $e true > /dev/null 2>&1 || { echo "$e: not there"; continue; }
   run perf record -q -e $e -F 1500 -o hw.data
-  perf script -i hw.data -F period,ip,dso 2>/dev/null | awk -v e=$e '{p=$1; d=$NF; t+=p; if (d ~ /anon|unknown/) j+=p; else if (d ~ /kernel|kallsyms/) k+=p; else q+=p} END {if (t) printf "%-52s generated code %5.1f %%  emulator %5.1f %%  kernel %5.1f %%  total %10.1f\n", e, 100*j/t, 100*q/t, 100*k/t, t/1e6}'
+  perf script -i hw.data -F period,ip,dso 2>/dev/null | awk -v e=$e '{p=$1; d=$NF; t+=p; if (d ~ /anon|unknown|perf-[0-9]+\.map/) j+=p; else if (d ~ /kernel|kallsyms/) k+=p; else q+=p} END {if (t) printf "%-52s generated code %5.1f %%  emulator %5.1f %%  kernel %5.1f %%  total %10.1f\n", e, 100*j/t, 100*q/t, 100*k/t, t/1e6}'
 done
