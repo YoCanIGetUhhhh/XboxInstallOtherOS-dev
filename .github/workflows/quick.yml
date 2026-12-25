@@ -197,6 +197,7 @@ jobs:
           if [ "${{ matrix.name }}" = "turbo" ]; then python native/tcg/apply.py qemu-src; fi
           # Only in this test build: a profile of the virtual CPUs (UWP_PROF=<file>)
           python native/enginetest/prof.py qemu-src
+          if [ -f native/enginetest/TRACE ]; then python native/enginetest/trace.py qemu-src; fi
 
       - name: Configure QEMU
         run: |
