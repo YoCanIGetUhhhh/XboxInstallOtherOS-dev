@@ -15,7 +15,7 @@ with open(sys.argv[1], "rb") as f, open(sys.argv[2], "wb") as o:
         n += len(b)
     o.truncate(n)
 PY
-rm -f "$SRC"; L=$(losetup -fP --show "$W/disk.raw"); lsblk -f "$L"; P=$(lsblk -lnpo NAME,FSTYPE "$L" | awk '$2=="ext4"{print $1; exit}'); echo "root is on $P"; e2fsck -fy "$P" > /dev/null || true
+rm -f "$SRC"; L=$(losetup -fP --show "$W/disk.raw"); partprobe "$L"; udevadm settle; sleep 2; fdisk -l "$L"; P=; for x in "$L"p*; do [ "$(blkid -p -o value -s TYPE "$x")" = ext4 ] && P=$x; done; echo "root is on $P"; e2fsck -fy "$P" > /dev/null || true
 mkdir -p /r; mount "$P" /r; . /r/etc/os-release; echo "$PRETTY_NAME"; cat /r/etc/fstab; du -shx /r; ls -la /r/swapfile /r/swap.img 2>/dev/null || true; ls /r/home; U=$(ls /r/home | grep -v lost | head -1); echo "user $U"
 echo "--- kernel"; ls /r/boot; C=$(ls /r/boot/config-* | tail -1); grep -E "^CONFIG_(HZ|HZ_[0-9]*|PREEMPT[A-Z_]*|NO_HZ[A-Z_]*|RCU_NOCB[A-Z_]*|RCU_LAZY|SLUB_DEBUG[A-Z_]*|INIT_ON[A-Z_]*|FTRACE|FUNCTION_TRACER|DYNAMIC_FTRACE|UBSAN[A-Z_]*|KFENCE[A-Z_]*|KFENCE_SAMPLE_INTERVAL|FRAME_POINTER|UNWINDER[A-Z_]*|LOCK_STAT|SCHED_DEBUG|SCHED_CLASS_EXT|HARDENED_USERCOPY|RANDOMIZE_KSTACK[A-Z_]*|ZERO_CALL_USED_REGS|CC_OPTIMIZE[A-Z_]*|GCC_PLUGIN[A-Z_]*|CFI[A-Z_]*|X86_KERNEL_IBT|MITIGATION[A-Z_]*|TRANSPARENT_HUGEPAGE[A-Z_]*|AUDIT|SECURITY_APPARMOR|DEFAULT_SECURITY[A-Z_]*|LSM)=" "$C" | tr '\n' ' '; echo
 echo "--- started at boot"; ls /r/etc/systemd/system/*.wants /r/usr/lib/systemd/system/*.wants 2>/dev/null | grep -v "^/\|^$" | sort -u | tr '\n' ' '; echo; echo "--- started with the desktop"; ls /r/etc/xdg/autostart /r/home/$U/.config/autostart 2>/dev/null | tr '\n' ' '; echo; echo "--- kernel command line"; grep CMDLINE /r/etc/default/grub /r/etc/default/grub.d/* 2>/dev/null || true
