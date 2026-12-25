@@ -27,7 +27,7 @@ No GitHub account needed: open the **[Releases page](../../releases/latest)** an
 1. Put the ISO file of a Linux into the app's folder: in the Device Portal go to *File explorer > LocalAppData > Microsoft.MicrosoftEdge.XboxVmHost_xkj04xcm6e7n4 > LocalState* and upload it. (Or copy one from a USB drive in step 3.)
 2. Open **Install Other OS** on the Xbox. Turn **Network** on in **Settings** if you want internet inside Linux.
 3. Press **Machine**, then **+ New machine**. Choose the disk size and the ISO file.
-4. Press **Create and start the installer** and install the system on the disk.
+4. Press **Create and start the installer** and install the system on the disk. If the installer restarts at the end, the new system starts from the disk.
 5. After the install, use **Start**.
 
 ## Menu
@@ -74,6 +74,10 @@ In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set
   ```
 - A program that refuses to start without OpenGL 3.3 can get it for itself: `MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 program`
 - Windows games with **DirectDraw or Direct3D up to version 9** (up to about 2010) work with Wine. Games that need Direct3D 10 or newer do not.
+- To install Wine and Lutris in Debian, Ubuntu or Linux Mint, paste this into a Terminal (`wine64` and `wine32` are both needed):
+  ```
+  sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install lutris wine wine64 wine32:i386
+  ```
 - **DXVK must be off**, because the Xbox offers no Vulkan. In Lutris: right-click the game, **Configure**, tab **Runner options**, under **Graphics** switch **Enable DXVK** off, **Save**.
 - 3D games with mouse look: press Ctrl + Alt + Shift + M (see above).
 

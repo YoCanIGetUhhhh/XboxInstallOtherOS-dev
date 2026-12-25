@@ -1,4 +1,4 @@
-RUN=51747055368
+RUN=51764888486
 PART=2
 ISO=https://mirrors.edge.kernel.org/linuxmint/stable/27/linuxmint-27-xfce-64bit.iso
-# 08:09 build 82
+# build 83

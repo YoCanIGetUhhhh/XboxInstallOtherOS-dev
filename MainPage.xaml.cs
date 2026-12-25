@@ -1547,7 +1547,8 @@ namespace XboxVmHost
             bool haveDisk = DiskExists(DiskPath);
             if (haveDisk) AddDisk(extra, DiskPath, 0, false);
             if (haveDisk) AddMedia(extra);
-            extra.AddRange(new string[] { "-cdrom", iso.FullName, "-boot", "order=d,menu=on" });
+            // After a restart (the last question of most installers) the disk comes first, and the ISO file only if the disk is empty.
+            extra.AddRange(new string[] { "-cdrom", iso.FullName, "-boot", "once=d,order=cd,menu=on" });
             AddShared(extra);
             AddNetwork(extra);
             AddPointer(extra);
