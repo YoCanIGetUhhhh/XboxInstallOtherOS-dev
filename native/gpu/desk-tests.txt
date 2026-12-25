@@ -1,4 +1,5 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_HEAP=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#h264_1080p30.mp4
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_HEAP=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#h264_1080p30.mp4
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_HEAP=1|dur=110 every=40 prefs=test url=http://10.0.2.2:8000/yt.html#av1_1080p30.mp4
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900 OS=mint|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=900 OS=mint|script=http://10.0.2.2:8000/cmp.sh

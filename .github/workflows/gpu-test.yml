@@ -259,7 +259,7 @@ jobs:
     needs: pick
     if: contains(needs.pick.outputs.jobs, ',desktop,')
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: bash
@@ -306,10 +306,19 @@ jobs:
           path: test
           run-id: ${{ env.IMAGE_RUN }}
           github-token: ${{ github.token }}
+      # MINT_RUN: the disk with Linux Mint of mintdesk.yml too (OS=mint in desk-tests.txt)
+      - uses: actions/download-artifact@v4
+        if: env.MINT_RUN != ''
+        with:
+          name: mint27-desk
+          path: test/mint
+          run-id: ${{ env.MINT_RUN }}
+          github-token: ${{ github.token }}
       - name: Desktop with Firefox
         run: |
           cd test
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32
           python -m pip install -q zstandard pillow
           python -c "import zstandard as z; z.ZstdDecompressor().copy_stream(open('disk.img.zst','rb'), open('disk.img','wb'))"; rm disk.img.zst; cat versions.txt; ls -l
+          [ -f mint/disk.img.zst ] && { python ../native/gpu/mint/unpack.py mint/disk.img.zst mint/disk.img; rm mint/disk.img.zst; cat mint/versions.txt; ls -ls mint; }
           grep -v "^#" ../native/gpu/desk-tests.txt | tr -d '\r' | while IFS='|' read -r e s m v a; do [ -n "$e" ] && bash ../native/gpu/desktest.sh "$e" "${s:--}" "$m" "$v" "$a" 2>&1 < /dev/null; done

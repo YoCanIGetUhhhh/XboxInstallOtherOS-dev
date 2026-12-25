@@ -1,0 +1,39 @@
+<!doctype html><meta charset=utf-8><title>bench</title>
+<style>body{margin:0;background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}header{position:sticky;top:0;height:56px;background:#0f0f0fee;display:flex;align-items:center;gap:16px;padding:0 16px;z-index:5}
+header input{flex:1;max-width:540px;border-radius:20px;padding:8px 16px;background:#222;border:1px solid #333;color:#fff}main{display:grid;grid-template-columns:1fr 360px;gap:20px;padding:16px}
+#p{position:relative;background:#000;aspect-ratio:16/9;overflow:hidden}#p video{width:100%;height:100%;display:block}#c{position:absolute;left:12px;right:12px;bottom:0;height:48px;display:flex;align-items:center;gap:10px;background:linear-gradient(#0000,#000a);transition:opacity .25s}
+#b{position:absolute;left:12px;right:12px;bottom:48px;height:4px;background:#fff3}#b i{display:block;height:100%;width:30%;background:#f03;transition:width .2s linear}.k{width:36px;height:36px;border-radius:50%;background:#fff2;display:inline-block}
+.t{display:flex;gap:8px;margin-bottom:8px}.t div:first-child{width:168px;height:94px;border-radius:8px;flex:none}.t b{display:block;margin-bottom:4px}.t span{color:#aaa;font-size:12px;display:block}.o{display:flex;gap:16px;margin:16px 0}.o i{width:40px;height:40px;border-radius:50%;flex:none}</style>
+<header><b>Videos</b><input placeholder=Search><span class=k></span><span class=k></span></header>
+<main><div><div id=p><video id=v playsinline></video><div id=b><i id=i></i></div><div id=c><span class=k></span><span class=k></span><span class=k></span><span id=z>0:00</span><span style=flex:1></span><span class=k></span><span class=k></span></div></div>
+<h2>A film with a title that is long enough for two lines when the window is small</h2><div id=m></div></div><aside id=s></aside></main>
+<script>
+// A page like a video site, once for each start of the browser: bench.html?n=name&t=<time of the start in ms>#video.  What it measures goes to /r (POST), see serve.py.
+const Q=new URLSearchParams(location.search),T=+Q.get('t'),N=Q.get('n'),F=(location.hash||'#vp9_1080p30.webm').slice(1),log=[],say=(k,x)=>log.push(k+' '+x),$=x=>document.getElementById(x),v=$('v'),p=$('p'),wait=t=>new Promise(r=>setTimeout(r,t)),raf=()=>new Promise(r=>requestAnimationFrame(r));
+v.muted=!F.includes('tone');
+for(let k=0;k<30;k++)$('s').insertAdjacentHTML('beforeend',`<div class=t><div style="background:linear-gradient(${k*37}deg,hsl(${k*41},70%,45%),hsl(${k*77},70%,25%))"></div><div><b>Another film number ${k} with some words</b><span>Somebody</span><span>${k*13+7} thousand views</span></div></div>`);
+for(let k=0;k<80;k++)$('m').insertAdjacentHTML('beforeend',`<div class=o><i style="background:hsl(${k*29},60%,40%)"></i><div><b>Person ${k}</b> <span style=color:#aaa>${k} days ago</span><p>${'Some words of a comment that somebody wrote here. '.repeat(1+k%4)}</p><span class=k></span> ${k} <span class=k></span> <button>Answer</button></div></div>`);
+new ResizeObserver(()=>{const w=p.clientWidth;for(const e of p.querySelectorAll('.k')){e.style.width=e.style.height=(w>1000?44:36)+'px';e.offsetWidth}$('c').style.height=(w>1000?56:48)+'px'}).observe(p);
+let err='';v.addEventListener('error',()=>{err='ERROR '+v.error.code+' '+v.error.message});v.addEventListener('ended',()=>{v.currentTime=0;v.play()});
+async function film(){const ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
+ const sb=ms.addSourceBuffer(F.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':F.startsWith('h264')?'video/mp4; codecs="avc1.640028"':F.includes('tone')?'video/webm; codecs="vp9,opus"':'video/webm; codecs="vp9"'),d=new Uint8Array(await(await fetch(F)).arrayBuffer());
+ for(let i=0;i<d.length;i+=262144){sb.appendBuffer(d.subarray(i,i+262144));await new Promise(r=>sb.addEventListener('updateend',r,{once:true}));if(!i)v.play().catch(e=>{err+='play '+e})}ms.endOfStream()}
+setInterval(()=>{$('i').style.width=100*v.currentTime/(v.duration||1)+'%';$('z').textContent='0:0'+(v.currentTime|0)},200);
+const q=()=>{const a=v.getVideoPlaybackQuality();return[a.totalVideoFrames-a.droppedVideoFrames,a.droppedVideoFrames]};
+async function seconds(n){let l=q(),o=[],dr=0;for(let i=0;i<n;i++){const a=performance.now();await wait(1000);const c=q(),s=(performance.now()-a)/1000;o.push(((c[0]-l[0])/s).toFixed(0));dr+=c[1]-l[1];l=c}return`${o.join(' ')}, dropped ${dr}`}
+function full(){return new Promise(done=>{const a=performance.now(),d=x=>x?(x-a).toFixed(0):'never',on=!document.fullscreenElement,w0=innerWidth;let ch=0,size=0,pic=0,gap=0,last=a,calm=0,quiet=0;
+ document.addEventListener('fullscreenchange',()=>{ch=performance.now();v.requestVideoFrameCallback(()=>v.requestVideoFrameCallback(()=>{pic=performance.now()}))},{once:true});
+ (on?p.requestFullscreen():document.exitFullscreen()).catch(x=>{err+='full '+x});
+ const f=()=>{const m=performance.now();if(!size&&(innerWidth!=w0||ch))size=m;if(m-last>gap)gap=m-last;if(ch){if(m-last<70){if(++quiet==10&&!calm)calm=m}else quiet=0}last=m;if(m-a<6000)requestAnimationFrame(f);else done(`event ${d(ch)}, size ${d(size)}, film ${d(pic)}, calm ${d(calm)}, longest pause ${gap.toFixed(0)} ms (${innerWidth}x${innerHeight})`)};requestAnimationFrame(f)})}
+async function scroll(n){const g=[],a=performance.now();let l=a,dir=1;while(performance.now()-a<n){scrollBy(0,14*dir);if(scrollY<5||scrollY+innerHeight>document.body.scrollHeight-5)dir=-dir;await raf();const m=performance.now();g.push(m-l);l=m}
+ g.sort((x,y)=>x-y);return`${(g.length*1000/(l-a)).toFixed(1)} pictures/s, middle ${g[g.length>>1].toFixed(0)} ms, 95 % under ${g[g.length*.95|0].toFixed(0)} ms, longest ${g[g.length-1].toFixed(0)} ms`}
+function sums(){const a=performance.now();const o={};for(let i=0;i<60000;i++)o['k'+i%5000]=(o['k'+i%5000]||0)+i;const s=JSON.stringify(Array.from({length:20000},(_,i)=>({i,n:'name '+i,v:i*1.5}))),b=JSON.parse(s);b.sort((x,y)=>(x.i*7919%10007)-(y.i*7919%10007));let r=0;for(const e of b)r+=e.n.replace(/\d/g,'x').length;let f=0;for(let i=1;i<3e6;i++)f+=Math.sqrt(i)/i;return performance.now()-a+(r+f)*0}
+function layout(){const a=performance.now();for(let k=0;k<6;k++){$('m').style.width=(k%2?'auto':'600px');$('m').offsetHeight}return performance.now()-a}
+document.addEventListener('DOMContentLoaded',()=>say('page there after',Date.now()-T+' ms'));
+addEventListener('load',async()=>{say('page loaded after',Date.now()-T+' ms');await raf();await raf();say('page drawn after',Date.now()-T+' ms');
+ const a=performance.now();film().catch(e=>{err+='film '+e});await Promise.race([new Promise(r=>v.requestVideoFrameCallback(r)),wait(15000)]);say('first picture of the film after',(performance.now()-a).toFixed(0)+' ms');
+ say('film, pictures for each second:',await seconds(12));say('to full screen:',await full());say('film in full screen:',await seconds(5));say('back:',await full());say('film again:',await seconds(3));
+ say('scrolling with the film:',await scroll(7000));scrollTo(0,0);say('film after that:',await seconds(3));if(err)say('!!!',err);v.pause();await wait(500);
+ say('scrolling alone:',await scroll(5000));let w=[],y=[];for(let i=0;i<4;i++){w.push(sums().toFixed(0));await wait(100);y.push(layout().toFixed(0));await wait(100)}say('sums:',w.join(' ')+' ms');say('layout:',y.join(' ')+' ms');
+ await fetch('/r',{method:'POST',body:N+' '+F+'\n'+log.join('\n')+'\n'});document.title='bench done'});
+</script>
