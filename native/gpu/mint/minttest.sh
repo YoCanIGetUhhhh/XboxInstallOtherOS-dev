@@ -1,0 +1,27 @@
+#!/bin/bash
+# The real ISO of Linux Mint on the engine of the app's package, started like "Boot from ISO" in the app.
+# Usage, in a folder with app/, gpu_runner.exe, mint.iso:  minttest.sh <engine> <seconds> <script> "<VAR=value ...>" <boot: d or c>
+E=$1; T=$2; S=$3; V=$4; B=${5:-d}
+CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
+cp -f gpu_runner.exe app/; rm -rf out.txt runner.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
+[ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s 40G vm2.img; }
+CD="-cdrom $W/mint.iso -boot order=d,menu=on"; [ "$B" = c ] && CD="-boot order=c"
+echo "=== Mint: engine $E, $T s, $S, $V, boot $B"
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V ${S:+UWP_SCRIPT=$W/$S} UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-20} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
+  -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
+  -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
+  -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -no-reboot > runner.txt 2>&1
+echo "exit $?"
+python - <<'PY'
+import glob, base64, io, os
+from PIL import Image
+last = None
+for f in sorted(glob.glob("shots/*.bmp")):
+    im = Image.open(f).convert("RGB"); im = im.resize((im.width * 2 // 3, im.height * 2 // 3)); raw = im.resize((64, 36)).tobytes()
+    if last is not None and sum(abs(a - b) for a, b in zip(raw, last)) < 900: continue
+    last = raw; b = io.BytesIO(); im.save(b, "JPEG", quality=60); d = base64.b64encode(b.getvalue()).decode(); n = os.path.basename(f)[:-4]
+    print("XFF 0 SHOT %s %d" % (n, len(d)))
+    for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
+    print("XFF 0 SHOTEND " + n)
+PY
+grep -a "script" runner.txt | tail -60; grep -av "Supports readback\|Host feature\|egl: context" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; ls -las vm2.img

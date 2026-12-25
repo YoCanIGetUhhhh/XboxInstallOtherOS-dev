@@ -355,6 +355,10 @@ static DWORD WINAPI app_thread(void *u)
     void (*snap)(void) = (void *)GetProcAddress(engine, "qemu_dll_request_snapshot");
     void (*absm)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_abs");
     static BYTE buf[2560 * 1600 * 4];
+    void (*keyf)(int, int) = (void *)GetProcAddress(engine, "qemu_dll_key");
+    /* UWP_SCRIPT=<file>: lines "seconds abs x y buttons" (0..32767), "seconds click x y" (pixels of 1280 x 720), "seconds key number", "seconds shot name" */
+    static struct { double t; char what[12]; int a, b, c; char n[40]; } sc[400]; int nsc = 0, isc = 0;
+    if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); nsc++; } } if (f) fclose(f); }
     int every = getenv("UWP_SHOT_EVERY") ? atoi(getenv("UWP_SHOT_EVERY")) : 20, panel = getenv("UWP_PANEL") != NULL, mouse = getenv("UWP_MOUSE") != NULL;
     int w = 0, h = 0, seq = -1, n = 0, attached = 0, frames = 0, asked = 0, last_frames = 0, last_direct = 0;
     DWORD t0 = GetTickCount(), next = every * 1000, tick = 0, rep = 10000;
@@ -366,6 +370,13 @@ static DWORD WINAPI app_thread(void *u)
         Sleep(16);
         if (panel && !attached && attach) attached = attach() == 1;
         if (get && get(buf, sizeof buf, &w, &h, &seq)) frames++;
+        while (isc < nsc && t >= sc[isc].t * 1000) {
+            if (!strcmp(sc[isc].what, "abs") && absm) absm(sc[isc].a, sc[isc].b, 0, sc[isc].c);
+            else if ((!strcmp(sc[isc].what, "click") || !strcmp(sc[isc].what, "double")) && absm) { int x = sc[isc].a * 32767 / 1280, y = sc[isc].b * 32767 / 720; absm(x, y, 0, 0); Sleep(300); for (int k = 0; k < (sc[isc].what[0] == 'd' ? 2 : 1); k++) { absm(x, y, 0, 1); Sleep(90); absm(x, y, 0, 0); Sleep(110); } }
+            else if (!strcmp(sc[isc].what, "key") && keyf) { keyf(sc[isc].a, 1); Sleep(60); keyf(sc[isc].a, 0); }
+            else if (!strcmp(sc[isc].what, "shot")) next = 0;
+            printf("script %.1f %s %s\n", t / 1000.0, sc[isc].what, sc[isc].n); fflush(stdout); isc++;
+        }
         if (mouse && absm && t % 10000 < 2500 && tick % 3 == 0) absm(9000 + (t % 2500) * 6, 12000 + (t % 1250) * 8, 0, 0);
         if (t >= next - 400 && !asked && panel && d && snap) { snap(); asked = 1; }
         if (t >= next) {
