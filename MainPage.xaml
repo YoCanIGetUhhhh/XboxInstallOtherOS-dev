@@ -246,7 +246,8 @@
                         </Border>
                     </ControlTemplate>
                 </Button.Template>
-                <Grid>
+                <!-- Not hit by the pointer: the slices are drawn anew under it, only the box itself takes part -->
+                <Grid IsHitTestVisible="False">
                     <Canvas x:Name="ChartCanvas" Width="108" Height="98" HorizontalAlignment="Left" VerticalAlignment="Top"/>
                     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
                         <TextBlock x:Name="ChartTitle" FontSize="14" Foreground="White" HorizontalAlignment="Right"/>
