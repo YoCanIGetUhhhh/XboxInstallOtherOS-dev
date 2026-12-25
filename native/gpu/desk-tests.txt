@@ -1,5 +1,2 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-quick|_new|1|UWP_PANEL=1 UWP_WINDOW=1 UWP_BUSY=1500 UWP_SHOT_EVERY=5|script=http://10.0.2.2:8000/late.sh
-quick|_new|1|UWP_PANEL=1 UWP_WINDOW=1 UWP_SHOT_EVERY=5|script=http://10.0.2.2:8000/late.sh
-quick|_new|1|UWP_PANEL=1 SC=1|script=http://10.0.2.2:8000/win/wintest.sh progs=scene9 args=40,300,300,100 lim=100 shot=10 ticks=10
-quick|_new|1|UWP_PANEL=1 SC=1|dur=70 every=60 prefs=test url=http://10.0.2.2:8000/yt.html#vp9_1080p30.webm
+turbo|_new|1|UWP_PANEL=1|script=http://10.0.2.2:8000/x3dnull.sh
