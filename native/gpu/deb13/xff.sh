@@ -10,6 +10,8 @@ say "session script"
 for i in $(seq 300); do xdotool search --onlyvisible --class xfdesktop > /dev/null 2>&1 && break; sleep 0.2; done
 say "desktop"; xset s off -dpms
 sleep ${PRE:-$(arg pre)} 2>/dev/null || sleep 5
+# script=http://10.0.2.2:8000/...: that is done in place of the rest
+S=$(arg script); [ -n "$S" ] && { curl -s "$S" > /tmp/script.sh; . /tmp/script.sh; say END; sudo -n poweroff -f || systemctl poweroff -f -f; }
 eglinfo -B 2>&1 | grep -i "renderer\|version" | sort -u | grep -v llvmpipe | head -8 | sed 's/^/XFF /'
 glxinfo -B 2>&1 | grep -i "renderer string\|version" | head -8 | sed 's/^/XFF glx: /'
 grep -i "glamor\|virgl\|modeset(0): .*DRI\|refus" /var/log/Xorg.0.log | cut -c1-140 | head -8 | sed 's/^/XFF /'
