@@ -14,6 +14,8 @@ for p in $(arg real | tr ',' ' '); do
       for i in $(seq 100); do W=$(xdotool search --onlyvisible --name JFDuke3D 2>/dev/null | tail -1); [ -n "$W" ] && break; sleep 0.2; done; sleep 2; xdotool key Return; say "start pressed"
       for s in 8 8 9; do sleep $s; shot duke$k-$s; done; xdotool search --name "" getwindowname %@ 2>/dev/null | sort -u | head -12 | sed 's/^/XFF window /'
       xdotool key Up; sleep 1; shot key2-$k; xdotool key Return; sleep 2; shot quit$k; xdotool key y; say "duke: quit pressed"
+      # the shareware version shows a few pages before it ends
+      for i in 1 2 3 4 5 6; do sleep 2; [ -d /proc/$P ] || break; xdotool key space; done; shot pages$k
       ended $P 25 duke || { threads "duke3d|wineserver|Xorg|xfwm4"; shot hang$k; timeout 40 winedbg --command "bt all" $(timeout 20 winedbg --command "info proc" 2>/dev/null | grep -i duke3d.exe | awk '{print "0x"$1}') 2>&1 | head -150 | cut -c1-200 | sed 's/^/XFF bt /'; pkill -9 -f duke3d.exe; wineserver -k; }
       sleep 2; shot after$k; head -c 2500 /tmp/g.err | sed 's/^/XFF err /'; tail -5 duke3d.log 2>/dev/null | sed 's/^/XFF log /'
     done; cat duke3d.log 2>/dev/null | head -60 | sed 's/^/XFF log /'; head -40 duke3d.cfg | sed 's/^/XFF cfg /';;

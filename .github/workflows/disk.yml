@@ -1,0 +1,67 @@
+name: Disk files on Windows
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/disk/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  disk:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Which build, which tests
+        run: cat native/gpu/disk/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          def dlls(z):
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix", ".appxbundle", ".msixbundle"): continue
+              z = zipfile.ZipFile(f)
+              if f.lower().endswith("bundle"):
+                  for n in z.namelist():
+                      if n.lower().endswith((".appx", ".msix")):
+                          open("inner.zip", "wb").write(z.read(n)); dlls(zipfile.ZipFile("inner.zip"))
+              else: dlls(z)
+          PYEOF
+          ls test/app
+      # ENGINE_RUN: an engine of quick.yml in place of the one in the package
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      # "quick" in desk-tests.txt is that engine; "turbo" is the same one, or the one of the package if there is a line with "quick"
+      - run: if [ -f quick/qemu.dll ]; then cp quick/qemu.dll test/app/qemu_quick.dll; cp quick/pc-bios/* test/app/pc-bios/; ls -l quick test/app/*.dll; fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb13-image
+          path: test
+          run-id: ${{ env.IMAGE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Freed space and a full storage
+        run: |
+          cp native/gpu/disk/disk.sh native/gpu/video/
+          cd test
+          gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; cp gpu_runner.exe app/
+          python -m pip install -q zstandard
+          python -c "import zstandard as z; z.ZstdDecompressor().copy_stream(open('disk.img.zst','rb'), open('disk.img','wb'))"; rm disk.img.zst
+          python -m http.server 8000 --bind 127.0.0.1 -d ../native/gpu/video > /dev/null 2>&1 &
+          python ../native/gpu/disk/disk.py
