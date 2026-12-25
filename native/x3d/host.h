@@ -40,6 +40,28 @@ typedef struct X3DPicture {
     uint32_t key;
 } X3DPicture;
 int x3dh_pictures(X3DPicture *p, int most);
+/* All of it as a table, because the engine loads the library only when the first program asks for it */
+#define X3D_MOST_WORDS (1u << 22)
+#define X3D_MOST_DATA  (1u << 28)
+#define X3D_NOTHING    0xffffffffu
+typedef struct X3DHost {
+    uint32_t size;
+    int (*start)(void);
+    uint32_t (*new_device)(void);
+    X3DBlock *(*block)(uint32_t device, uint32_t words, uint32_t data_size);
+    void (*push)(X3DBlock *b);
+    void (*drop)(X3DBlock *b);
+    void (*waiting)(uint32_t device, uint32_t *pictures, uint32_t *blocks);
+    const uint8_t *(*read)(uint32_t device, uint32_t id, uint32_t *row, uint32_t *lines);
+    void (*read_done)(uint32_t device, uint32_t id);
+    int (*query)(uint32_t device, uint32_t id, uint64_t *value);
+    void (*alive)(uint32_t device, int64_t ms);                 /* a program has called, at this time of the clock of Linux */
+    void (*forget)(uint32_t device);                            /* 0: all of them */
+    int (*devices)(void);
+    int (*pictures)(X3DPicture *p, int most, int64_t ms);       /* also forgets programs that have not called for a long time */
+    void (*hooks)(void (*ready)(void), void (*say)(const char *text));
+} X3DHost;
+typedef const X3DHost *(*X3DTableFn)(void);                     /* the only export of x3d.dll: x3dh_table */
 /* Called by the drawing thread when there is something new to show */
 extern void (*x3dh_ready)(void);
 extern void (*x3dh_say)(const char *text);

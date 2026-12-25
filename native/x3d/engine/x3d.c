@@ -9,6 +9,7 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/timer.h"
+#include "qemu/main-loop.h"
 #include "qemu/error-report.h"
 #include "system/reset.h"
 #include "cpu.h"
@@ -20,6 +21,8 @@
 
 /* In native/uwp_x3d.c */
 const struct X3DHost *uwp_x3d_host(void);
+
+void x3d_call(CPUX86State *env, uintptr_t ra);     /* from helper_cpuid() */
 
 typedef struct Piece {
     char *at;
@@ -127,7 +130,9 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
             h->alive(c.result[2], qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
             if (!begun) {
                 begun = true;
+                bql_lock();
                 qemu_register_reset(reset_all, NULL);
+                bql_unlock();
             }
         }
         break;

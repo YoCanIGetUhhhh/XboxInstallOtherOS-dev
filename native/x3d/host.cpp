@@ -783,4 +783,26 @@ const uint8_t *x3dh_read(uint32_t device, uint32_t id, uint32_t *row, uint32_t *
 void x3dh_read_done(uint32_t device, uint32_t id) { Guard g; answers.erase(key_of(device, id)); }
 int x3dh_query(uint32_t device, uint32_t id, uint64_t *value) { Guard g; auto a = numbers.find(key_of(device, id)); if (a == numbers.end()) return 0; *value = a->second; numbers.erase(a); return 1; }
 int x3dh_pictures(X3DPicture *p, int most) { Guard g; int n = 0; for (auto &o : outs) if (o.second.on && n < most) p[n++] = o.second.p; return n; }
+
+/* ---- For the engine: see struct X3DHost ---- */
+static std::map<uint32_t, int64_t> last_call; static volatile LONG running;        /* when each program called for the last time, by the clock of Linux */
+static int t_start(void) { int r = x3dh_start(); if (r) InterlockedExchange(&running, 1); return r; }
+static X3DBlock *t_block(uint32_t device, uint32_t words, uint32_t data_size) { return running ? x3dh_block(device, words, data_size) : NULL; }
+static void t_waiting(uint32_t device, uint32_t *pictures, uint32_t *blocks) { if (running) x3dh_waiting(device, pictures, blocks); else *pictures = *blocks = 0; }
+static const uint8_t *t_read(uint32_t device, uint32_t id, uint32_t *row, uint32_t *lines) { return running ? x3dh_read(device, id, row, lines) : NULL; }
+static int t_query(uint32_t device, uint32_t id, uint64_t *value) { return running ? x3dh_query(device, id, value) : 0; }
+static void t_alive(uint32_t device, int64_t ms) { if (!running) return; Guard g; last_call[device] = ms; }
+static void t_forget(uint32_t device)
+{
+    if (!running) return; std::vector<uint32_t> l; { Guard g; for (auto i = last_call.begin(); i != last_call.end();) if (!device || i->first == device) { l.push_back(i->first); i = last_call.erase(i); } else ++i; }
+    for (uint32_t d : l) { X3DBlock *b = x3dh_block(d, 1, 0); if (b) { b->stream[0] = X3D_C_END; x3dh_push(b); } }
+}
+static int t_devices(void) { if (!running) return 0; Guard g; return (int)last_call.size(); }
+static int t_pictures(X3DPicture *p, int most, int64_t ms)
+{
+    if (!running) return 0; std::vector<uint32_t> old; { Guard g; for (auto &i : last_call) if (ms - i.second > 30000) old.push_back(i.first); } for (uint32_t d : old) { say("a program is gone without a word, device %u", d); t_forget(d); }
+    return x3dh_pictures(p, most);
+}
+static void t_hooks(void (*ready)(void), void (*text)(const char *)) { x3dh_ready = ready; x3dh_say = text; }
+__declspec(dllexport) const X3DHost *x3dh_table(void) { static const X3DHost t = { sizeof(X3DHost), t_start, x3dh_new_device, t_block, x3dh_push, x3dh_drop, t_waiting, t_read, x3dh_read_done, t_query, t_alive, t_forget, t_devices, t_pictures, t_hooks }; return &t; }
 }
