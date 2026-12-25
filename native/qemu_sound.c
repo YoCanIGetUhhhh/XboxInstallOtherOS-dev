@@ -175,6 +175,9 @@ struct UwpSound {
     bool running;
     int rate, channels;
     int volume[2];              /* 256: as it is */
+    int64_t heard, unheard;     /* frames with a sound that one could hear; that one could not, since Linux muted the card */
+    bool on_purpose;            /* the user has muted it */
+    bool anyway;                /* it is muted, and one hears it nevertheless */
     int64_t start;              /* when the first frame was due, clock of the virtual machine */
     int64_t fetched;            /* frames since then */
     bool test;
@@ -226,6 +229,35 @@ static void sound_sleep(int64_t ns)
 #endif
 }
 
+/* Linux may have its sound card muted from the start (nothing switches it on in a small installation, or an old setting comes
+   back), and none of its programs says so.  So a sound that somebody should hear is played anyway after a second, unless the
+   user has muted the card: with a click or a key just before, after some sound could be heard. */
+#define ANYWAY 174              /* of 256, that is what a new desktop chooses by itself */
+
+static int64_t last_press;
+
+void uwp_sound_press(void)
+{
+    qatomic_set(&last_press, get_clock());
+}
+
+static void sound_muted(UwpSound *s, int n, int peak)
+{
+    if (peak < 200) {
+        return;
+    }
+    if (s->volume[0] || s->volume[1]) {
+        s->heard += n;
+    } else if (!s->on_purpose && !s->anyway) {
+        s->unheard += n;
+        if (s->unheard >= s->rate) {
+            s->anyway = true;
+            fprintf(stderr, "sound: Linux has muted its sound card, so nobody would hear its programs. They are played anyway.\n");
+            fflush(stderr);
+        }
+    }
+}
+
 /* Fetches what is due from the memory of Linux.  Returns the number of frames in s->pcm.  With s->lock. */
 static int sound_fetch(UwpSound *s)
 {
@@ -254,9 +286,10 @@ static int sound_fetch(UwpSound *s)
             int v = (int16_t)le16_to_cpu(in[c < ch ? c : 0]);
 
             peak = MAX(peak, abs(v));
-            s->pcm[i * 2 + c] = v * s->volume[c] / 256;
+            s->pcm[i * 2 + c] = v * (s->anyway ? ANYWAY : s->volume[c]) / 256;
         }
     }
+    sound_muted(s, n, peak);
     s->m.frames += n;
     s->m.rate = s->rate;
     s->m.silent += peak ? 0 : n;
@@ -422,10 +455,11 @@ static void sound_line(const char *when, const typeof(((UwpSound *)0)->m) *m, Uw
     if (s->out_rate && now) {
         s->out->state(text, sizeof(text));
     }
-    fprintf(stderr, "sound, %s: %.1f s from Linux (%d Hz, loudest %d%%, %.1f s of it silence, volume %d%%), "
+    fprintf(stderr, "sound, %s: %.1f s from Linux (%d Hz, loudest %d%%, %.1f s of it silence, volume %d%%%s), "
             "%" PRId64 " gaps, %.1f s thrown away, delay %.0f ms, output opened again %" PRId64 " times%s%s%s\n",
             when, (double)m->frames / rate, rate, m->peak * 100 / 32768, (double)m->silent / rate,
-            MAX(s->volume[0], s->volume[1]) * 100 / 256, m->gaps, (double)m->thrown / rate,
+            MAX(s->volume[0], s->volume[1]) * 100 / 256, s->anyway ? " but played anyway" : s->on_purpose ? " by the user" : "",
+            m->gaps, (double)m->thrown / rate,
             m->levels ? m->level / m->levels : 0.0, m->restarts,
             m->late_ms ? ", the thread was late" : "", *text ? "; " : "", text);
     fflush(stderr);
@@ -599,6 +633,12 @@ void uwp_sound_run(UwpSound *s, bool running)
 void uwp_sound_volume(UwpSound *s, int left, int right)
 {
     qemu_mutex_lock(&s->lock);
+    if (left > 0 || right > 0) {
+        s->on_purpose = s->anyway = false;
+        s->unheard = 0;
+    } else if (s->volume[0] || s->volume[1]) {
+        s->on_purpose = s->heard >= s->rate && get_clock() - qatomic_read(&last_press) < 3 * NANOSECONDS_PER_SECOND;
+    }
     s->volume[0] = MAX(0, MIN(left, 256));
     s->volume[1] = MAX(0, MIN(right, 256));
     qemu_mutex_unlock(&s->lock);

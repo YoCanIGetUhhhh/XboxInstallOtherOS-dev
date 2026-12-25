@@ -84,6 +84,16 @@ edit(HDA, "    if (st->output) {\n        if (use_timer) {\n            cb = hda
 """, "format")
 edit(HDA, "                st->output = true;\n", "                st->output = true;\n                st->sound = uwp_sound_new(hda_sound_fetch, st);\n", "a new stream")
 
+INPUT = "ui/input.c"        # to tell a volume that the user has switched off from one that was off from the start
+edit(INPUT, '#include "system/runstate.h"\n', '#include "system/runstate.h"\n#include "hw/audio/uwp-sound.h"\n', "header")
+edit(INPUT, "    replay_input_event(src, evt);\n}\n", """    if (evt->type == INPUT_EVENT_KIND_KEY || evt->type == INPUT_EVENT_KIND_BTN) {
+        uwp_sound_press();
+    }
+
+    replay_input_event(src, evt);
+}
+""", "a key or a button")
+
 CARD = "hw/audio/intel-hda.c"
 edit(CARD, "    int64_t wall_base_ns;\n", "    int64_t wall_base_ns;\n    QEMUBH *irq_bh;         /* for a stream that another thread moves on, see native/patch_qemu_audio.py */\n    uint32_t irq_streams;\n", "fields")
 edit(CARD, "static bool intel_hda_xfer(HDACodecDevice *dev, uint32_t stnr, bool output,\n", """static void intel_hda_irq_bh(void *opaque)

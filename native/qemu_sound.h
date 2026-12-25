@@ -16,5 +16,6 @@ void uwp_sound_format(UwpSound *s, int rate, int channels);
 void uwp_sound_run(UwpSound *s, bool running);
 void uwp_sound_volume(UwpSound *s, int left, int right);    /* 0 to 256 */
 void uwp_sound_beep(void);
+void uwp_sound_press(void);     /* the user has pressed a key or a button */
 
 #endif

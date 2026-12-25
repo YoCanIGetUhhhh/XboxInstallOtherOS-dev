@@ -111,6 +111,19 @@ namespace XboxVmHost
         // Smooth graphics (GPU screen modes): Linux goes on while the GPU works, and does not wait for a timer after each picture.
         private static string GpuSmoothOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpusmooth.off"); } }
         private static bool GpuSmoothOn { get { try { return !File.Exists(GpuSmoothOffFlagPath); } catch { return true; } } }
+        // Graphics in a thread of its own (GPU screen modes): network, clock, sound and input do not wait for the pictures
+        // any more (native/patch_qemu_gputhread.py). Off: all in one thread, as in 1.2.106 and older.
+        private static string GpuThreadOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gputhread.off"); } }
+        private static bool GpuThreadOn { get { try { return !File.Exists(GpuThreadOffFlagPath); } catch { return true; } } }
+        // OpenGL 3 for Linux (GPU screen modes): the virtual graphics card offers OpenGL 3.0 and OpenGL ES 3.0, so Firefox draws
+        // with the GPU of the Xbox by itself. Off: OpenGL 2.1, as in 1.2.102 and older (native/patch_virgl_for_angle.py).
+        private static string Gl3OffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gl3.off"); } }
+        private static bool Gl3On { get { try { return !File.Exists(Gl3OffFlagPath); } catch { return true; } } }
+        // Video decoding (GPU screen modes): the virtual graphics card can decode H.264, VP9 and AV1 videos. Real decoders on the
+        // Xbox's own processor do that, not the emulated one, and the pictures do not pass through the memory of Linux
+        // (native/video). Off: Linux decodes videos by itself, as in 1.2.103 and older.
+        private static string VideoOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "video.off"); } }
+        private static bool VideoOn { get { try { return !File.Exists(VideoOffFlagPath); } catch { return true; } } }
         // Fast screen (the screen sizes without GPU): the virtio screen card, which tells the engine what has changed and has a
         // mouse pointer of its own, and an own thread that shows the picture at once (native/uwp_display.c, uwp_soft_* in
         // uwp_d3d.c). Off: the standard VGA card and the picture through the app's page, as in 1.2.102 and older.
@@ -130,6 +143,9 @@ namespace XboxVmHost
         }
         private static bool FastMemOn { get { try { return !File.Exists(FastMemOffFlagPath); } catch { return true; } } }
         private static bool FastMemFailed { get { try { return File.Exists(FastMemMarkPath) && string.CompareOrdinal(File.ReadAllText(FastMemMarkPath), "2") >= 0; } catch { return false; } } }
+        // Direct translation: the Turbo engine turns simple code of the guest straight into code of the Xbox (tcg/direct.py).
+        private static string DirectOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "direct.off"); } }
+        private static bool DirectOn { get { try { return !File.Exists(DirectOffFlagPath); } catch { return true; } } }
         // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
         // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
         private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
@@ -157,7 +173,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -204,7 +220,7 @@ namespace XboxVmHost
             ScrollLogToEnd();
             try { Directory.CreateDirectory(SharedDir); } catch { }
             // 1.2.70 named the extra disks vmdisk-2.img / vmdisk-3.img; from 1.2.71 they are VM2.img / VM3.img.
-            for (int n = 2; n <= SlotCount; n++)
+            for (int n = 2; n <= 3; n++)
             {
                 try
                 {
@@ -215,7 +231,9 @@ namespace XboxVmHost
                 catch { }
             }
             try { VersionText.Text = "Version " + AppVersionText(); } catch { }
+            OwnSettings(VmSlot);
             RefreshStatus();
+            NameOldMachines();
             InitVm();
             this.Loaded += (s, e) =>
             {
@@ -248,12 +266,17 @@ namespace XboxVmHost
         {
             try
             {
-                Control c = BootDiskButton.IsEnabled ? (Control)BootDiskButton
-                          : BootIsoButton.IsEnabled ? (Control)BootIsoButton
-                          : (Control)SpeedSettingsButton;
+                Control c = BootDiskButton.IsEnabled ? BootDiskButton : MachineButton;
                 c.Focus(FocusState.Keyboard);
             }
             catch { }
+        }
+
+        // The messages again, in place of the list of machines
+        private void ShowLog()
+        {
+            MachinePart.Visibility = Visibility.Collapsed;
+            LogPart.Visibility = Visibility.Visible;
         }
 
         private void ResetLog()
@@ -273,7 +296,7 @@ namespace XboxVmHost
         private void SLog(string line)
         {
             Log(line);
-            if (!string.IsNullOrWhiteSpace(line) && !line.StartsWith("===")) { try { SettingsMsg.Text = line; } catch { } }
+            if (!string.IsNullOrWhiteSpace(line) && !line.StartsWith("===")) { try { SettingsMsg.Text = line; MachineMsg.Text = line; } catch { } }
         }
 
         // The log box always shows the newest line (scrolls after the new text has been laid out).
@@ -458,6 +481,8 @@ namespace XboxVmHost
 
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_stop")]
         private static extern void qemu_dll_stop();
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_sound_test")]
+        private static extern void qemu_dll_sound_test();
 
         private string QemuOutPath
         {
@@ -525,7 +550,8 @@ namespace XboxVmHost
         private int _lastW, _lastH;
         private int _frameSeq;
         private WriteableBitmap _bitmap;
-        private bool _stopAsked;
+        private volatile bool _stopAsked;
+        private bool _safeStop;             // Linux was asked to switch itself off
         private DateTime _stopAskedAt;
         private bool _gotFrame;
         private CoreCursor _savedCursor;
@@ -589,7 +615,7 @@ namespace XboxVmHost
         // ---- status panel ----
         // Virtual RAM, chosen with the RAM button and remembered in ram.cfg. 640 is the safe default.
         private static readonly int[] RamChoices = { 640, 1024, 2048, 3072, 3584, 3840, 4096 };
-        private static string RamCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "ram.cfg"); } }
+        private static string RamCfgPath { get { return OwnCfg("ram.cfg"); } }
         private static int VmRamMb
         {
             get
@@ -623,9 +649,9 @@ namespace XboxVmHost
         private static readonly string[] CpuChoices = { "qemu64", "Nehalem", "Haswell-noTSX", "max" };
         private static readonly int[] TbChoices = { 64, 128, 256, 512, 1024 };
         private static readonly int[] CpuCountChoices = { 1, 2, 3, 4, 5, 6 };
-        private static string CpuCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "cpu.cfg"); } }
+        private static string CpuCfgPath { get { return OwnCfg("cpu.cfg"); } }
         private static string TbCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "tb.cfg"); } }
-        private static string SmpCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "smp.cfg"); } }
+        private static string SmpCfgPath { get { return OwnCfg("smp.cfg"); } }
 
         private static string VmCpuModel
         {
@@ -676,7 +702,7 @@ namespace XboxVmHost
 
         // Disk type: 0 = IDE (the old safe way), 1 = virtio (faster), 2 = virtio with unsafe cache (fast installs only).
         private static readonly string[] DiskModeNames = { "IDE (safe)", "Virtio (fast)", "Virtio, fast install (unsafe)" };
-        private static string DiskModeCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "diskmode.cfg"); } }
+        private static string DiskModeCfgPath { get { return OwnCfg("diskmode.cfg"); } }
         private static int VmDiskMode
         {
             get
@@ -693,7 +719,7 @@ namespace XboxVmHost
 
         // Screen size the virtual graphics card asks Linux to use. "Auto" lets Linux choose.
         private static readonly string[] ScreenChoices = { "Auto", "1280x720", "1024x768", "800x600", "GPU", "GPU (new ANGLE)", "GPU direct (new ANGLE)" };
-        private static string ScreenCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "screen.cfg"); } }
+        private static string ScreenCfgPath { get { return OwnCfg("screen.cfg"); } }
         private static string VmScreen
         {
             get
@@ -714,7 +740,7 @@ namespace XboxVmHost
 
         // GPU modes: the resolution the virtual graphics card offers Linux as its preferred one (EDID). "Auto" = Linux picks.
         private static readonly string[] GpuResChoices = { "Auto", "1920x1080", "1600x900", "1280x720" };
-        private static string GpuResCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gpures.cfg"); } }
+        private static string GpuResCfgPath { get { return OwnCfg("gpures.cfg"); } }
         private static string VmGpuRes
         {
             get
@@ -834,15 +860,14 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(FastScreenOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
 
-        // Disk slots: each slot is a separate virtual PC disk, so several Linux installs can live side by side.
-        // Slot 1 keeps the original file names (vmdisk.img, media.img, vmstate.*), so nothing has to be moved.
-        private static string SlotCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "slot.cfg"); } }
-        private const int SlotCount = 3;
+        // The number of the chosen machine: its disk, saved state and settings. See Machines.cs.
+        // Machine 1 keeps the original file names (vmdisk.img, media.img, vmstate.*), so nothing has to be moved.
+        private static string SlotCfgPath { get { return Local("slot.cfg"); } }
         private static int VmSlot
         {
             get
@@ -850,63 +875,18 @@ namespace XboxVmHost
                 try
                 {
                     int v;
-                    if (File.Exists(SlotCfgPath) && int.TryParse(File.ReadAllText(SlotCfgPath).Trim(), out v) && v >= 1 && v <= SlotCount) return v;
+                    if (File.Exists(SlotCfgPath) && int.TryParse(File.ReadAllText(SlotCfgPath).Trim(), out v) && v >= 1 && v <= MachinesMax) return v;
                 }
                 catch { }
                 return 1;
             }
         }
         private static string SlotSuffix { get { int s = VmSlot; return s == 1 ? "" : "-" + s; } }
+        private static string VmName { get { return "VM" + VmSlot; } }      // also the serial number of the disk in Linux
+        private static string DiskPath { get { return DiskPathOf(VmSlot); } }
 
-        private void SlotButton_Click(object sender, RoutedEventArgs e)
-        {
-            try { File.WriteAllText(SlotCfgPath, (VmSlot % SlotCount + 1).ToString()); } catch { }
-            SettingsMsg.Text = VmName + ": " + (DiskExists(DiskPath) ? "virtual disk " + SizeText(DiskPath) + ". Start Linux from disk uses it." : "no disk yet. Choose the size, then press \"Create disk " + VmName + "\".");
-            RefreshStatus();
-        }
-
-        private static string VmName { get { return "VM" + VmSlot; } }
-        // VM1 keeps the original file name (vmdisk.img), so an existing install needs nothing moved. VM2 = VM2.img etc.
-        private static string DiskPath
-        {
-            get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, VmSlot == 1 ? "vmdisk.img" : VmName + ".img"); }
-        }
-
-        // Second "storage" disk (shows up in Linux as /dev/sdb). Made when the main disk already exists.
-        private static string MediaPath
-        {
-            get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "media" + SlotSuffix + ".img"); }
-        }
-
-
-        // New disk size, chosen with the size button and remembered in disk.cfg. 10 GB is the default.
-        private static readonly int[] DiskChoices = { 10, 15, 20, 25, 30, 35, 40, 50 };
-        private static string DiskCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "disk.cfg"); } }
-        private static int NewDiskGb
-        {
-            get
-            {
-                try
-                {
-                    int v;
-                    if (File.Exists(DiskCfgPath) && int.TryParse(File.ReadAllText(DiskCfgPath).Trim(), out v) && Array.IndexOf(DiskChoices, v) >= 0)
-                        return v;
-                }
-                catch { }
-                return 10;
-            }
-        }
-
-        private void DiskSizeButton_Click(object sender, RoutedEventArgs e)
-        {
-            try
-            {
-                int i = Array.IndexOf(DiskChoices, NewDiskGb);
-                File.WriteAllText(DiskCfgPath, DiskChoices[(i + 1) % DiskChoices.Length].ToString());
-            }
-            catch { }
-            RefreshStatus();
-        }
+        // Second "storage" disk (shows up in Linux as /dev/sdb), from older versions
+        private static string MediaPath { get { return Local("media" + SlotSuffix + ".img"); } }
 
         private static string SizeText(string path)
         {
@@ -993,12 +973,13 @@ namespace XboxVmHost
         private static extern bool GetDiskFreeSpaceEx(string dir, out ulong freeForCaller, out ulong total, out ulong totalFree);
 
         // Free space the app itself can use (the developer storage), not the 750+ GB the Xbox shows for games.
+        private static long _storageTotal;
         private static long FreeBytes()
         {
             try
             {
                 ulong a, t, f;
-                if (GetDiskFreeSpaceEx(ApplicationData.Current.LocalFolder.Path, out a, out t, out f)) return (long)a;
+                if (GetDiskFreeSpaceEx(ApplicationData.Current.LocalFolder.Path, out a, out t, out f)) { _storageTotal = (long)t; return (long)a; }
             }
             catch { }
             return -1;
@@ -1007,34 +988,25 @@ namespace XboxVmHost
         private static string FreeText()
         {
             long b = FreeBytes();
-            return b < 0 ? "unknown" : GbText(b);
-        }
-
-        private static FileInfo NewestIso()
-        {
-            try
-            {
-                FileInfo[] isos = new DirectoryInfo(ApplicationData.Current.LocalFolder.Path).GetFiles("*.iso");
-                if (isos.Length == 0) return null;
-                Array.Sort(isos, (x, y) => y.LastWriteTimeUtc.CompareTo(x.LastWriteTimeUtc));
-                return isos[0];
-            }
-            catch { return null; }
+            return b < 0 ? "unknown" : _storageTotal > 0 ? (b / (1024.0 * 1024.0 * 1024.0)).ToString("0.0") + " of " + GbText(_storageTotal) : GbText(b);
         }
 
         private void RefreshStatus()
         {
             try
             {
-                FileInfo iso = NewestIso();
-                StatusIso.Text = iso == null ? "none yet (use \"Pick ISO file\")"
+                Machine chosen = ChosenMachine();
+                string title = chosen == null ? "none yet" : chosen.Title;
+                FileInfo iso = ChosenIso(chosen);
+                StatusIso.Text = iso == null ? "none"
                     : iso.Name + "  (" + (iso.Length / (1024 * 1024)) + " MB)";
                 bool haveDisk = DiskExists(DiskPath);
                 bool haveMedia = File.Exists(MediaPath);
-                StatusDisk.Text = !haveDisk ? "not created yet"
-                    : SizeText(DiskPath) + " main disk" + (haveMedia ? " + " + SizeText(MediaPath) + " storage disk" : "");
-                StatusDisk.Text = VmName + ": " + StatusDisk.Text + "   (free space for the app: " + FreeText() + ")";
-                SlotButton.Content = "Disk: " + VmName + (haveDisk ? " (" + SizeText(DiskPath) + ")" : " (not created)") + " (press to change)";
+                StatusDisk.Text = !haveDisk ? "none yet"
+                    : SizeText(DiskPath) + (haveMedia ? " + " + SizeText(MediaPath) + " storage disk" : "");
+                StatusDisk.Text += "   (free space for the app: " + FreeText() + ")";
+                MachineButton.Content = chosen == null ? "Machine: none yet  (press to make one)" : "Machine: " + title + "  (press to choose)";
+                BootDiskButton.Content = chosen == null ? "Start" : "Start " + title;
                 StatusRam.Text = VmRamMb + " MB   (Xbox app limit " + AppLimitMb() + " MB)";
                 StatusNet.Text = (NetOn ? "ON (NAT, 10.0.2.15)" : "off") + (NetOn && PcOn ? ", PC access on port 2222" : "")
                     + (SharedOn ? ", shared folder on" : "");
@@ -1047,7 +1019,8 @@ namespace XboxVmHost
                 GpuResButton.Content = "GPU resolution: " + VmGpuRes + " (press to change)";
                 SpeedNote.Text = _qemuUsed
                     ? "QEMU has already run since the app opened. Close the app and open it again to use new settings."
-                    : "Defaults are the recommended settings. Change ONE setting at a time.";
+                    : "Defaults are the recommended settings. Change ONE setting at a time."
+                      + (chosen == null ? "" : " Memory, CPUs, disk type and screen are only for the machine " + title + ", the rest is for all machines.");
                 RamButton.Content = "Virtual RAM: " + VmRamMb + " MB (press to change)";
                 NetToggleButton.Content = NetOn ? "Network: ON (press to turn off)" : "Network: off (press to turn on)";
                 PcAccessButton.Content = PcOn ? "PC access (SSH port 2222): ON (press to turn off)" : "PC access (SSH port 2222): off (press to turn on)";
@@ -1062,22 +1035,20 @@ namespace XboxVmHost
                 ClearCodeStoreButton.Content = "Clear saved code (" + CodeStoreMb + " MB)";
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
                 FastScreenButton.Content = FastScreenOn ? "Fast screen: ON (press to turn off)" : "Fast screen: off (press to turn on)";
+                Gl3Button.Content = Gl3On ? "OpenGL 3 for Linux: ON (press to turn off)" : "OpenGL 3 for Linux: off (press to turn on)";
+                VideoButton.Content = VideoOn ? "Video decoding by the Xbox: ON (press to turn off)" : "Video decoding by the Xbox: off (press to turn on)";
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
+                GpuThreadButton.Content = GpuThreadOn ? "Graphics thread: ON (press to turn off)" : "Graphics thread: off (press to turn on)";
+                DirectButton.Content = DirectOn ? "Direct translation: ON (press to turn off)" : "Direct translation: off (press to turn on)";
                 FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
                 SharedButton.Content = SharedOn ? "Shared folder: ON (press to turn off)" : "Shared folder: off (press to turn on)";
                 BootDiskButton.IsEnabled = haveDisk && !_qemuUsed;
-                BootIsoButton.IsEnabled = iso != null && !_qemuUsed;
                 bool haveState = StateValid();
                 ResumeButton.IsEnabled = haveState && !_qemuUsed;
                 ResumeButton.Content = haveState ? "Resume saved state (saved " + StateWhen() + ")" : "Resume saved state (none saved)";
-                DiskSizeButton.Content = "Disk size: " + NewDiskGb + " GB";
-                CreateDiskButton.Content = !haveDisk ? "Create disk " + VmName + " (" + NewDiskGb + " GB)" : VmName + " is created";
-                CreateDiskButton.IsEnabled = !haveDisk;
-                DeleteDiskButton.Content = File.Exists(DiskPath) ? "Delete disk " + VmName : "Delete disk " + VmName + " (no disk)";
-                DeleteDiskButton.IsEnabled = File.Exists(DiskPath) && !_qemuUsed;
             }
             catch { }
         }
@@ -1086,39 +1057,7 @@ namespace XboxVmHost
         private void DisableQemuButtons()
         {
             BootDiskButton.IsEnabled = false;
-            BootIsoButton.IsEnabled = false;
             ResumeButton.IsEnabled = false;
-        }
-
-        private void CreateDiskButton_Click(object sender, RoutedEventArgs e)
-        {
-            ResetLog();
-            int gb = NewDiskGb;
-            try
-            {
-                string path = DiskPath;
-                SLog("=== CREATE DISK " + VmName + " (" + gb + " GB) ===");
-                SLog("Free space for the app: " + FreeText());
-                if (DiskExists(path))
-                {
-                    SLog(VmName + " already has a disk, so nothing was changed.");
-                    return;
-                }
-                if (File.Exists(path)) File.Delete(path);   // empty file left over from a failed try
-                bool sparse = CreateRawDisk(path, (long)gb * 1024L * 1024L * 1024L);
-                long used = UsedBytes(path);
-                if (sparse)
-                    SLog("Created " + VmName + ": a " + gb + " GB grow-as-needed virtual disk. It uses " + (used >= 0 ? GbText(used) : "almost nothing") + " now and only grows as Linux fills it. Next: Back, then \"Boot from ISO\".");
-                else
-                    SLog("Created " + VmName + ": a " + gb + " GB virtual disk (full size: this storage does not allow grow-as-needed files). Next: Back, then \"Boot from ISO\".");
-            }
-            catch (Exception ex)
-            {
-                SLog("Could not create the disk: " + ex.GetType().Name + ": " + ex.Message);
-                SLog("Free space for the app: " + FreeText());
-                try { if (File.Exists(DiskPath) && !DiskExists(DiskPath)) File.Delete(DiskPath); } catch { }
-            }
-            RefreshStatus();
         }
 
         // "Export log" adds what is in the log box to ONE file. Every press appends a new dated section, so older logs stay in the file.
@@ -1275,12 +1214,56 @@ namespace XboxVmHost
             RefreshStatus();
         }
 
+        private void Gl3Button_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time Linux starts."; }
+                else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time Linux starts."; }
+            }
+            catch { }
+            RefreshStatus();
+        }
+
+        private void VideoButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (VideoOn) { File.WriteAllText(VideoOffFlagPath, "off"); SettingsMsg.Text = "Video decoding by the Xbox turned off: Linux decodes videos by itself, which is slower. Used the next time Linux starts."; }
+                else { File.Delete(VideoOffFlagPath); SettingsMsg.Text = "Video decoding by the Xbox on: in the GPU screen modes the Xbox's own processor decodes the videos (YouTube) for Firefox. Used the next time Linux starts."; }
+            }
+            catch { }
+            RefreshStatus();
+        }
+
         private void GpuSmoothButton_Click(object sender, RoutedEventArgs e)
         {
             try
             {
                 if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time Linux starts."; }
                 else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void GpuThreadButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (GpuThreadOn) { File.WriteAllText(GpuThreadOffFlagPath, "off"); SettingsMsg.Text = "Graphics thread turned off: network, clock and input wait for the pictures, as in 1.2.106 and older. Used the next time Linux starts."; }
+                else { File.Delete(GpuThreadOffFlagPath); SettingsMsg.Text = "Graphics thread on: the pictures are drawn beside everything else, so web pages load faster (GPU screen modes only). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void DirectButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (DirectOn) { File.WriteAllText(DirectOffFlagPath, "off"); SettingsMsg.Text = "Direct translation turned off: the way of 1.2.104 and older. Used the next time Linux starts."; }
+                else { File.Delete(DirectOffFlagPath); SettingsMsg.Text = "Direct translation on: programs and web pages start faster (engine QEMU 10.0 Turbo). Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1532,8 +1515,9 @@ namespace XboxVmHost
         {
             if (!DiskExists(DiskPath))
             {
+                ShowLog();
                 ResetLog();
-                Log("There is no virtual disk yet. Press \"Create virtual disk\" first, then install Linux onto it with \"Boot from ISO\".");
+                Log("There is no machine yet. Press \"Machine\", then \"+ New machine\".");
                 return;
             }
             if (OldQcow2Refused()) return;
@@ -1546,19 +1530,17 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
-            StartVm("START FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
+            StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
         }
 
-        // Starts from the newest ISO. If the virtual disk exists it is attached too, so the installer can use it.
-        private async void BootIsoButton_Click(object sender, RoutedEventArgs e)
+        private static string MachineTitle() { Machine m = ChosenMachine(); return m == null ? VmName : m.Title; }
+
+        // Starts the chosen machine from an ISO file. Its disk is attached too, so the installer can use it.
+        private async void BootIso(Machine m, FileInfo iso)
         {
-            FileInfo iso = NewestIso();
-            if (iso == null)
-            {
-                ResetLog();
-                Log("No .iso file found. Use \"Pick ISO file\" first.");
-                return;
-            }
+            List<Machine> all = Machines();
+            Machine now = all.Find(x => x.Slot == m.Slot);
+            if (now != null && now.Iso != iso.Name) { now.Iso = iso.Name; SaveMachines(all); }
             if (OldQcow2Refused()) return;
             if (!await ConfirmDiscardState()) return;
             var extra = new List<string>();
@@ -1570,7 +1552,7 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
-            StartVm("BOOT FROM ISO (" + iso.Name + ", virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB" + (haveDisk ? ", with disk " + VmName : "") + ")",
+            StartVm("BOOT " + MachineTitle() + " FROM ISO (" + iso.Name + ", virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB" + (haveDisk ? ", with disk " + VmName : "") + ")",
                 VmRamMb.ToString(), extra.ToArray());
         }
 
@@ -1589,7 +1571,7 @@ namespace XboxVmHost
             }
             string id = "hd" + index;
             string cache = mode == 2 ? "unsafe" : "writeback";
-            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache });
+            extra.AddRange(new string[] { "-drive", "file=" + path + "," + DiskFormat(path) + ",if=none,id=" + id + ",cache=" + cache + ",discard=unmap" });
             // A separate disk thread (iothread), so disk work never holds up QEMU's main loop (screen, GPU, input).
             if (!extra.Contains("iothread,id=io0")) extra.AddRange(new string[] { "-object", "iothread,id=io0" });
             // A serial number gives the disk a stable /dev/disk/by-id/virtio-VM1 (etc.) name in Linux; some installers (MiniOS) require one.
@@ -1605,35 +1587,11 @@ namespace XboxVmHost
         private bool OldQcow2Refused()
         {
             if (!DiskExists(DiskPath) || Qcow2Size(DiskPath) <= 0) return false;
+            ShowLog();
             ResetLog();
-            Log(VmName + " was made by version 1.2.73 (qcow2 type), and that type crashes QEMU on the Xbox, so Linux was not started.");
-            Log("Fix: Settings > \"Delete disk " + VmName + "\", then \"Create disk " + VmName + "\" again.");
+            Log(MachineTitle() + " was made by version 1.2.73 (qcow2 type), and that type crashes QEMU on the Xbox, so Linux was not started.");
+            Log("Fix: press \"Machine\", then \"Delete\", and make a new machine.");
             return true;
-        }
-
-        private async void DeleteDiskButton_Click(object sender, RoutedEventArgs e)
-        {
-            string path = DiskPath;
-            if (!File.Exists(path)) { SettingsMsg.Text = VmName + " has no disk to delete."; return; }
-            if (_qemuUsed) { SettingsMsg.Text = "Linux has run since the app opened. Close the app and open it again, then delete the disk."; return; }
-            var dlg = new ContentDialog
-            {
-                Title = "Delete disk " + VmName + "?",
-                Content = "Everything installed on " + VmName + " (" + SizeText(path) + ") is deleted for good. Other disks are not touched.",
-                PrimaryButtonText = "Delete " + VmName,
-                CloseButtonText = "Cancel"
-            };
-            ContentDialogResult r = ContentDialogResult.None;
-            try { r = await dlg.ShowAsync(); } catch { return; }
-            if (r != ContentDialogResult.Primary) return;
-            try
-            {
-                File.Delete(path);
-                DeleteState();   // a saved state belongs to this disk, so it goes too
-                SettingsMsg.Text = VmName + " deleted. Free space for the app: " + FreeText() + ".";
-            }
-            catch (Exception ex) { SettingsMsg.Text = "Could not delete " + VmName + ": " + ex.Message; }
-            RefreshStatus();
         }
 
         private void AddMedia(List<string> extra)
@@ -1684,6 +1642,7 @@ namespace XboxVmHost
 
         private void StartVm(string title, string memoryMb, string[] extra)
         {
+            ShowLog();
             ResetLog();
             Log("=== " + title + " ===");
             if (_qemuUsed)
@@ -1810,7 +1769,11 @@ namespace XboxVmHost
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
+                SetEnvVar("UWP_GPU_THREAD", GpuThreadOn ? "1" : "0");
+                SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
+                SetEnvVar("UWP_GPU_VIDEO", VideoOn ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
+                SetEnvVar("UWP_DIRECT", DirectOn ? null : "0");
                 SetEnvVar("UWP_FLAT_MARK", FastMemMarkPath);
                 if (ShaderCacheOn) { Directory.CreateDirectory(ShaderCacheDir); SetEnvVar("UWP_SHADER_CACHE", ShaderCacheDir); }
                 else SetEnvVar("UWP_SHADER_CACHE", null);
@@ -1841,6 +1804,7 @@ namespace XboxVmHost
             _bitmap = null;
             _gotFrame = false;
             _stopAsked = false;
+            _safeStop = false;
             _mouseButtons = 0;
             _vmDone = false;
             _vmResult = -999;
@@ -2097,6 +2061,54 @@ namespace XboxVmHost
             else _resuming = false;
         }
 
+        // ---- Keys that Linux's kernel listens to even if the desktop hangs ("magic SysRq") ----
+
+        // The person still holds Ctrl, Alt and Shift: Linux should not see them.
+        private static void ReleaseModifiers()
+        {
+            foreach (int n in new[] { 0x1D, 0x38, 0x2A, 0x9D, 0xB8, 0x36 }) qemu_dll_key(n, 0);
+        }
+
+        // Ctrl + Alt + Shift + Q: Linux writes its files to the disk (S), makes the disk read-only (U) and switches itself
+        // off (O). If that does not work, or if the keys are pressed again, the virtual PC stops at once.
+        private async void SafeStop()
+        {
+            if (_stopAsked) return;
+            if (_safeStop || !_gotFrame || _saving || _resuming) { StopVm(); return; }
+            _safeStop = true;
+            VmStatus.Text = "Linux saves its files and switches off... (press the keys again to stop at once)";
+            Log("Stop: Linux was asked to save its files and to switch off.");
+            ReleaseModifiers();
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                foreach (string k in new[] { "s", "u", "o" })
+                {
+                    if (_vmDone || _stopAsked) return;
+                    try { if (Hmp("sendkey alt-sysrq-" + k, 3000) == null) return; } catch { return; }
+                    System.Threading.Thread.Sleep(k == "s" ? 1000 : k == "u" ? 1200 : 0);
+                }
+                for (int i = 0; i < 70 && !_vmDone && !_stopAsked; i++) System.Threading.Thread.Sleep(100);
+            });
+            if (!_vmDone) StopVm();
+        }
+
+        // Ctrl + Alt + Shift + K: Linux ends everything on the current screen, also a program that hangs. The login screen comes back.
+        private async void RestartDesktop()
+        {
+            if (_stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
+            ReleaseModifiers();
+            ShowVmNote("The desktop starts again...");
+            await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
+        }
+
+        // Ctrl + Alt + Shift + B: two tones straight to the Xbox, not through Linux. If they can be heard, the Xbox plays sound.
+        private void SoundTest()
+        {
+            if (!SoundOn) { ShowVmNote("Sound is off. Turn it on in Settings (button Sound), then start Linux again."); return; }
+            ShowVmNote("Sound test: you should hear two tones now.");
+            try { qemu_dll_sound_test(); } catch (Exception ex) { Log("Sound test: " + ex.Message); }
+        }
+
         private void StopVm()
         {
             if (_stopAsked) return;
@@ -2193,10 +2205,11 @@ namespace XboxVmHost
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
             if (_padActive) { try { PollPad(); } catch { } }
-            if (_tablet) FlushAbs();
+            if (_tablet) FlushAbs(); else FlushRel();
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
                 _lastPeakSample = DateTime.UtcNow;
+                WatchSpace();
                 try
                 {
                     long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576);
@@ -2304,12 +2317,36 @@ namespace XboxVmHost
             // so these are kept away from the on-screen controls behind the virtual screen.
             if (vk >= 195 && vk <= 218) { if (_padActive) e.Handled = true; return; }
             CoreWindow w = Window.Current.CoreWindow;
-            // Emergency stop from a real keyboard: Ctrl + Alt + Shift + Q
+            // Stop from a real keyboard: Ctrl + Alt + Shift + Q
             if (down && e.VirtualKey == VirtualKey.Q && KeyDownNow(w, VirtualKey.Control) &&
                 KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
             {
                 e.Handled = true;
-                StopVm();
+                if (!e.KeyStatus.WasKeyDown) SafeStop();
+                return;
+            }
+            // Start a frozen desktop again: Ctrl + Alt + Shift + K
+            if (down && e.VirtualKey == VirtualKey.K && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) RestartDesktop();
+                return;
+            }
+            // Mouse for games on and off: Ctrl + Alt + Shift + M
+            if (down && e.VirtualKey == VirtualKey.M && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) ToggleGameMouse();
+                return;
+            }
+            // Sound test: Ctrl + Alt + Shift + B
+            if (down && e.VirtualKey == VirtualKey.B && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) SoundTest();
                 return;
             }
             // Show or hide the mouse counters: Ctrl + Alt + Shift + D
@@ -2445,9 +2482,51 @@ namespace XboxVmHost
             if (VmStatus.Text == text) VmStatus.Text = "";
         }
 
+        // ---- mouse for games ----
+        // Normally Linux gets the place of the pointer. That ends at the edge of the screen, so in a 3D game one cannot
+        // turn around any further. Here Linux gets how far the mouse moved instead (to the PS/2 mouse that every PC has),
+        // the arrow of the Xbox is hidden and Linux draws its own if the program shows one.
+        private int _relX, _relY;
+        private DateTime _relSent;
+        private void ToggleGameMouse()
+        {
+            if (!MouseOn) return;
+            try
+            {
+                FlushRel();
+                PadReleaseAll();
+                _mouseButtons = 0; _padMouseBits = 0;
+                if (_tablet) qemu_dll_abs(_absX, _absY, 0, 0); else qemu_dll_mouse(0, 0, 0, 0);
+                _tablet = !_tablet;
+                _havePos = false; _havePosX = false; _absDirty = false; _relX = 0; _relY = 0;
+                if (_tablet) { ShowCursor(); SetDrawPointer(false, true); }
+                else { HideCursor(); SetDrawPointer(true, true); }
+                string t = _tablet ? "Normal mouse" : "Mouse for games";
+                ShowVmNote(_tablet ? "Normal mouse again" : "Mouse for games. Back to the normal one: Ctrl + Alt + Shift + M");
+                try { File.AppendAllText(LogPath, t + " " + DateTime.Now.ToString("HH:mm:ss") + " (raw mouse moves so far: " + _dbgMouse + ")\n"); } catch { }
+            }
+            catch { }
+        }
+
+        // Movements are collected for a few milliseconds: a mouse can report 1000 of them a second.
+        private void AddRel(int dx, int dy)
+        {
+            _relX += dx; _relY += dy;
+            if ((DateTime.UtcNow - _relSent).TotalMilliseconds >= 7) FlushRel();
+        }
+
+        private void FlushRel()
+        {
+            if (_relX == 0 && _relY == 0) return;
+            int x = _relX, y = _relY;
+            _relX = 0; _relY = 0; _relSent = DateTime.UtcNow;
+            qemu_dll_mouse(x, y, 0, _mouseButtons);
+        }
+
         // ---- real mouse ----
         private void SendMouse(int dx, int dy, int wheel)
         {
+            FlushRel();
             qemu_dll_mouse(dx, dy, wheel, _mouseButtons);
         }
 
@@ -2474,7 +2553,19 @@ namespace XboxVmHost
                 double k = 1.0;
                 try { k = Windows.Graphics.Display.DisplayInformation.GetForCurrentView().RawPixelsPerViewPixel; } catch { }
                 int dx = (int)Math.Round((p.X - _lastPos.X) * k), dy = (int)Math.Round((p.Y - _lastPos.Y) * k);
-                if (dx != 0 || dy != 0) SendMouse(dx, dy, 0);
+                if (dx != 0 || dy != 0) AddRel(dx, dy);
+                // only positions here: back to the middle when the pointer is at an edge
+                try
+                {
+                    Windows.Foundation.Rect r = sender.Bounds;
+                    if (p.X < 3 || p.Y < 3 || p.X > r.Width - 4 || p.Y > r.Height - 4)
+                    {
+                        sender.PointerPosition = new Windows.Foundation.Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+                        _havePos = false;
+                        return;
+                    }
+                }
+                catch { }
             }
             _lastPos = p; _havePos = true;
         }
@@ -2483,10 +2574,10 @@ namespace XboxVmHost
         {
             if (!_vmActive) return;
             _gotRawMouse = true;
+            _dbgMouse++;
             if (_tablet) return;
             int dx = args.MouseDelta.X, dy = args.MouseDelta.Y;
-            _dbgMouse++;
-            if (dx != 0 || dy != 0) SendMouse(dx, dy, 0);
+            if (dx != 0 || dy != 0) AddRel(dx, dy);
         }
 
         private void VmPointerChanged(CoreWindow sender, PointerEventArgs e)
@@ -2587,8 +2678,8 @@ namespace XboxVmHost
             e.Handled = true;
         }
 
-        // ---- Button: pick ISO ----
-        private async void PickIsoButton_Click(object sender, RoutedEventArgs e)
+        // ---- copies an ISO file from a USB drive into the app's folder: its name, or null ----
+        private async Task<string> PickIso()
         {
             try
             {
@@ -2601,13 +2692,13 @@ namespace XboxVmHost
                 StorageFile file = await picker.PickSingleFileAsync();
                 if (file == null)
                 {
-                    SLog("ISO pick cancelled.");
-                    return;
+                    SLog("Nothing was picked.");
+                    return null;
                 }
 
                 var props = await file.GetBasicPropertiesAsync();
                 SLog("Picked: " + file.Name + "  (" + (props.Size / (1024 * 1024)) + " MB)");
-                SLog("Copying into the app's storage folder...");
+                SLog("Copying " + file.Name + " into the app's storage folder, this takes a while...");
 
                 Stopwatch sw = Stopwatch.StartNew();
                 StorageFolder local = ApplicationData.Current.LocalFolder;
@@ -2615,12 +2706,13 @@ namespace XboxVmHost
                 sw.Stop();
 
                 SLog("Copied OK in " + sw.Elapsed.TotalSeconds.ToString("F1") + " s");
-                SLog("Now at: " + copy.Path);
                 RefreshStatus();
+                return copy.Name;
             }
             catch (Exception ex)
             {
-                SLog("ISO pick/copy FAILED: " + ex.GetType().Name + ": " + ex.Message);
+                SLog("The ISO file could not be copied: " + ex.GetType().Name + ": " + ex.Message);
+                return null;
             }
         }
 
