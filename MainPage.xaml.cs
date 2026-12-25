@@ -183,6 +183,7 @@ namespace XboxVmHost
             this.InitializeComponent();
             // The engine is picked once, on the first call into qemu.dll, so it is set before anything else.
             try { var ce = CurrentEngine; SetEnvVar("UWP_ENGINE", ce != null ? ce[0] : "qemu_pgo"); } catch { }
+            NewMemoryDefaults();
             // The log box follows the newest line: whenever the text grows (after layout), jump to the bottom.
             LogText.SizeChanged += (s, e) =>
             {
@@ -614,7 +615,7 @@ namespace XboxVmHost
 
         // ---- status panel ----
         // Virtual RAM, chosen with the RAM button and remembered in ram.cfg. 640 is the safe default.
-        private static readonly int[] RamChoices = { 640, 1024, 2048, 3072, 3584, 3840, 4096 };
+        private static readonly int[] RamChoices = { 640, 1024, 2048, 2816, 3072, 3584, 3840, 4096 };
         private static string RamCfgPath { get { return OwnCfg("ram.cfg"); } }
         private static int VmRamMb
         {
@@ -627,8 +628,29 @@ namespace XboxVmHost
                         return (v > 640 && AppLimitMb() < 1500) ? 640 : v;   // big sizes only when the Xbox allows them
                 }
                 catch { }
-                return AppLimitMb() >= 4500 ? 3072 : 640;   // 3072 MB when the Xbox gives the app 5120 MB: with 3584 MB, Firefox needed all of it (1.2.102)
+                // With 5120 MB for the app: 2816 MB for Linux and 768 MB for translated code. Linux Mint 27 with Firefox 162 made
+                // its translations again and again in 512 MB, and with 3584 MB of RAM Firefox needed all of the app's memory (1.2.102).
+                return AppLimitMb() >= 4500 ? 2816 : 640;
             }
+        }
+
+        // 1.2.112 recommends 2816 MB of RAM and 768 MB for translated code instead of 3072 and 512. A file with the old numbers comes
+        // from pressing the button all the way round, so it goes once. Who chooses them again keeps them.
+        private static void NewMemoryDefaults()
+        {
+            try
+            {
+                string done = Local("defaults-112.cfg");
+                if (File.Exists(done) || AppLimitMb() < 4500) return;
+                if (File.Exists(TbCfgPath) && File.ReadAllText(TbCfgPath).Trim() == "512") File.Delete(TbCfgPath);
+                for (int slot = 1; slot <= MachinesMax; slot++)
+                {
+                    string f = OwnCfgOf("ram.cfg", slot);
+                    if (File.Exists(f) && File.ReadAllText(f).Trim() == "3072") File.Delete(f);
+                }
+                File.WriteAllText(done, "1");
+            }
+            catch { }
         }
 
         private void RamButton_Click(object sender, RoutedEventArgs e)
@@ -647,7 +669,7 @@ namespace XboxVmHost
         // Each is remembered in its own small file. Defaults are the settings that are known to work.
         // =====================================================================
         private static readonly string[] CpuChoices = { "qemu64", "Nehalem", "Haswell-noTSX", "max" };
-        private static readonly int[] TbChoices = { 64, 128, 256, 512, 1024 };
+        private static readonly int[] TbChoices = { 64, 128, 256, 512, 768, 1024 };
         private static readonly int[] CpuCountChoices = { 1, 2, 3, 4, 5, 6 };
         private static string CpuCfgPath { get { return OwnCfg("cpu.cfg"); } }
         private static string TbCfgPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "tb.cfg"); } }
@@ -680,9 +702,9 @@ namespace XboxVmHost
                     if (File.Exists(TbCfgPath) && int.TryParse(File.ReadAllText(TbCfgPath).Trim(), out v) && Array.IndexOf(TbChoices, v) >= 0) return v;
                 }
                 catch { }
-                // Firefox start test (1.2.61/62): 128 MB 27.2 s, 256 MB 21.2 s, 512 MB 15.6 s. 512 when the Xbox gives the app ~5 GB.
+                // Firefox start test (1.2.61/62): 128 MB 27.2 s, 256 MB 21.2 s, 512 MB 15.6 s. The other half of this: see VmRamMb.
                 long lim = AppLimitMb();
-                return lim >= 4500 ? 512 : (lim >= 1500 ? 256 : 128);
+                return lim >= 4500 ? (VmRamMb <= 2816 ? 768 : 512) : (lim >= 1500 ? 256 : 128);
             }
         }
 
