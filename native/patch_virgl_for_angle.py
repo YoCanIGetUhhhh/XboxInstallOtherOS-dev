@@ -1059,9 +1059,70 @@ rt = sub1(rt, r"\nstatic uint32_t vrend_renderer_get_video_memory\(void\)\n\{", 
 __declspec(dllimport) unsigned long __stdcall GetEnvironmentVariableA(const char *, char *, unsigned long);
 #endif
 \\g<0>""", "graphics memory 2")
-# ---- how many draws there are, for the log (see native/tcg/times.py) ----
+# ---- how many draws there are and what the work consists of, for the log (see native/tcg/times.py) ----
 rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", "\n/* UWP: for the log */\nvolatile unsigned uwp_draws;\n\\g<0>", "draws 1")
 rt = sub1(rt, r"(?s)(\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n.*?\n   if \(ctx->in_error\)\n      return ENOTRECOVERABLE;\n)", r"\1\n   uwp_draws++;\n", "draws 2")
+# A new program (two shaders together) is compiled by Direct3D and by the driver when it is made and when it draws for the
+# first time.  All of that is one command, which counts as the work "new program".
+rt = sub1(rt, r"(?s)(\nstatic struct vrend_linked_shader_program \*add_shader_program\(struct vrend_sub_context \*sub_ctx,.*?\n   if \(!sprog\)\n      return NULL;\n)",
+          r"\1\n   uwp_gl_cmd = UWP_GL_PROGRAM;\n", "programs 1")
+hp = "virgl-src/src/vrend/vrend_renderer.h"
+ht = open(hp, encoding="utf-8", errors="replace").read()
+ht = sub1(ht, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", """
+/* UWP: what this library works on, for the log: the number of the command + 1, or a new program */
+#define UWP_GL_PROGRAM  100
+extern volatile unsigned uwp_gl_cmd;
+/* new programs: how many, how long they took, the longest (microseconds) */
+extern volatile unsigned uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
+\\g<0>""", "programs 2")
+open(hp, "w", encoding="utf-8", newline="\n").write(ht)
+dt = open(dp, encoding="utf-8", errors="replace").read()
+dt = sub1(dt, r"\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \*ctx,\n", r"""
+volatile unsigned uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
+
+#ifdef _WIN32
+__declspec(dllimport) int __stdcall QueryPerformanceCounter(long long *);
+__declspec(dllimport) int __stdcall QueryPerformanceFrequency(long long *);
+
+static long long uwp_gl_clock(void)
+{
+   static long long f;
+   long long t;
+
+   if (!f)
+      QueryPerformanceFrequency(&f);
+   QueryPerformanceCounter(&t);
+   return t / f * 1000000 + t % f * 1000000 / f;
+}
+#else
+#include <time.h>
+static long long uwp_gl_clock(void)
+{
+   struct timespec t;
+
+   clock_gettime(CLOCK_MONOTONIC, &t);
+   return t.tv_sec * 1000000ll + t.tv_nsec / 1000;
+}
+#endif
+\g<0>""", "programs 3")
+dt = sub1(dt, r"\n      ret = decode_table\[cmd\]\(gdctx->grctx, buf, len\);\n", r"""
+      /* only these make programs */
+      const bool uwp_may = cmd == VIRGL_CCMD_DRAW_VBO || cmd == VIRGL_CCMD_LINK_SHADER;
+      const long long uwp_from = uwp_may ? uwp_gl_clock() : 0;
+
+      uwp_gl_cmd = cmd + 1;
+      ret = decode_table[cmd](gdctx->grctx, buf, len);
+      if (uwp_gl_cmd == UWP_GL_PROGRAM && uwp_may) {
+         const unsigned us = (unsigned)(uwp_gl_clock() - uwp_from);
+
+         uwp_gl_programs++;
+         uwp_gl_programs_us += us;
+         if (us > uwp_gl_program_max)
+            uwp_gl_program_max = us;
+      }
+      uwp_gl_cmd = 0;
+""", "programs 4")
+open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
 

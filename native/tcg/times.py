@@ -297,9 +297,10 @@ extern const void *volatile uwp_main_fn;
 extern unsigned cpu_times_pictures;
 extern volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 #ifdef _WIN32
-extern volatile unsigned uwp_draws;     /* in virglrenderer */
+/* in virglrenderer, see native/patch_virgl_for_angle.py */
+extern volatile unsigned uwp_draws, uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
 #else
-static volatile unsigned uwp_draws;
+static volatile unsigned uwp_draws, uwp_gl_cmd, uwp_gl_programs, uwp_gl_programs_us, uwp_gl_program_max;
 #endif
 #ifdef _WIN32
 extern char __ImageBase[];
@@ -361,6 +362,30 @@ static void cpu_where_add(CPUWhere *w, const char *name, const void *fn, unsigne
     w[i].n += n;
 }
 
+/* What the graphics library works on: @c is the number of a command of Linux + 1, 100: a new program */
+static void cpu_gl_add(CPUWhere *w, unsigned c)
+{
+    static const struct {
+        uint8_t c;
+        const char *name;
+    } names[] = {
+        { 0, "between" }, { 2, "new object" }, { 6, "framebuffer" }, { 7, "vertex buffers" }, { 8, "clear" }, { 9, "draw" },
+        { 10, "data" }, { 11, "textures" }, { 13, "constants" }, { 17, "blit" }, { 18, "copy" }, { 22, "answer" },
+        { 28, "uniforms" }, { 44, "upload" }, { 46, "upload" }, { 48, "clear" }, { 53, "link" }, { 59, "video" },
+        { 60, "video" }, { 62, "video" }, { 100, "new program" },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(names); i++) {
+        if (names[i].c == c) {
+            cpu_where_add(w, names[i].name, NULL, 0, 1);
+            return;
+        }
+    }
+    cpu_where_add(w, "command", (void *)(uintptr_t)(c - 1), 0, 1);
+}
+
+static unsigned cpu_where_min = 50;     /* so many looks are needed for a line */
+
 static void cpu_where_line(const char *what, CPUWhere *w)
 {
     unsigned all = 0;
@@ -370,7 +395,7 @@ static void cpu_where_line(const char *what, CPUWhere *w)
     for (int i = 0; i < CPU_WHERES; i++) {
         all += w[i].n;
     }
-    for (int k = 0; k < 7 && all >= 50 && pos < 300; k++) {
+    for (int k = 0; k < 7 && all >= cpu_where_min && pos < 300; k++) {
         int best = 0;
         const char *name;
 
@@ -400,9 +425,26 @@ static void cpu_where_line(const char *what, CPUWhere *w)
     memset(w, 0, CPU_WHERES * sizeof(*w));
 }
 
+/* A program of the graphics card is compiled when it is made and when it draws for the first time: pictures wait for that */
+static void cpu_programs_line(void)
+{
+    static unsigned n, us;
+    unsigned n1 = uwp_gl_programs, us1 = uwp_gl_programs_us;
+
+    if (n1 != n) {
+        fprintf(stderr, "graphics: %u new programs in %u ms, the longest %u ms\n", n1 - n, (us1 - us) / 1000,
+                uwp_gl_program_max / 1000);
+        fflush(stderr);
+    }
+    n = n1;
+    us = us1;
+    uwp_gl_program_max = 0;
+}
+
 static void *cpu_times_thread(void *opaque)
 {
     static CPUWhere main_does[CPU_WHERES], gpu_does[CPU_WHERES], lock_of[CPU_WHERES], main_lock[CPU_WHERES];
+    static CPUWhere gl_does[CPU_WHERES];
     CPUTimes first = { .clock = get_clock() }, last = first, now = first;
     int minute = 0;
 
@@ -442,6 +484,9 @@ static void *cpu_times_thread(void *opaque)
         if (gpu) {
             cpu_where_add(gpu_does, gpu == 1 ? "other" : "gpu", (void *)(uintptr_t)(gpu == 1 ? 0 : gpu), 0, 1);
         }
+        if (gpu == 0x207) {
+            cpu_gl_add(gl_does, uwp_gl_cmd);
+        }
         if (uwp_main_busy && !strcmp(in, "lock")) {
             cpu_where_add(main_lock, !file ? "nobody" : line < 0 ? "gpu" : file,
                           file && line < 0 ? (void *)(uintptr_t)gpu : NULL, file && line > 0 ? line : 0, 1);
@@ -470,6 +515,8 @@ static void *cpu_times_thread(void *opaque)
                 cpu_where_line("the main thread waited for", main_lock);
                 cpu_where_line("the main thread did", main_does);
                 cpu_where_line("the graphics thread did", gpu_does);
+                cpu_where_line("its drawing commands", gl_does);
+                cpu_programs_line();
             }
             last = now;
         }
@@ -478,6 +525,8 @@ static void *cpu_times_thread(void *opaque)
     cpu_where_line("last minute, the CPUs waited for", lock_of);
     cpu_where_line("last minute, the main thread did", main_does);
     cpu_where_line("last minute, the graphics thread did", gpu_does);
+    cpu_where_line("last minute, its drawing commands", gl_does);
+    cpu_programs_line();
     rcu_unregister_thread();
     return NULL;
 }

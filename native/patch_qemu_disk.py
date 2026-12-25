@@ -32,6 +32,7 @@ patch(p, """    case QEMU_AIO_WRITE:
             break;
         }
         count = handle_aiocb_rw(aiocb);
+        raw_wrote(aiocb->bs, aiocb->aio_offset, aiocb->aio_nbytes);
         if (count == aiocb->aio_nbytes) {
             ret = 0;
         } else {
@@ -61,19 +62,29 @@ patch(p, """static int aio_worker(void *arg)
     RawWin32AIOData *aiocb = arg;
 """, """#define RAW_ROOM_KEEP (64 * MiB)
 
+/* A sparse file grows in pieces of 64 KB. */
+static int64_t raw_cost(int64_t offset, int64_t bytes)
+{
+    return QEMU_ALIGN_UP(offset + bytes, 64 * KiB) - QEMU_ALIGN_DOWN(offset, 64 * KiB);
+}
+
 /*
  * UWP: is there room for this write?  Writes to a sparse file are accepted by the cache of Windows even if the storage is
- * full.  s->room is what may be written before somebody looks at the free space again.
+ * full.  s->room is what may be written before somebody looks at the free space again, s->writing what other threads are
+ * writing at the moment.
  */
 static bool raw_room(BlockDriverState *bs, int64_t offset, int64_t bytes)
 {
     BDRVRawState *s = bs->opaque;
     bool ok = true;
+    int64_t others;
 
-    /* a sparse file grows in pieces of 64 KB */
-    bytes = QEMU_ALIGN_UP(offset + bytes, 64 * KiB) - QEMU_ALIGN_DOWN(offset, 64 * KiB);
-
-    if (!s->sparse || qatomic_fetch_sub(&s->room, bytes) >= bytes) {
+    if (!s->sparse) {
+        return true;
+    }
+    bytes = raw_cost(offset, bytes);
+    others = qatomic_fetch_add(&s->writing, bytes);
+    if (qatomic_fetch_sub(&s->room, bytes) >= bytes) {
         return true;
     }
     qemu_mutex_lock(&s->room_lock);
@@ -86,8 +97,8 @@ static bool raw_room(BlockDriverState *bs, int64_t offset, int64_t bytes)
                 left = INT64_MAX;
                 break;
             }
-            /* what is in the cache of Windows has no place yet */
-            left = MIN(avail.QuadPart, INT64_MAX) - (i ? 0 : s->unflushed);
+            /* what is in the cache of Windows or on its way has no place yet */
+            left = MIN(avail.QuadPart, INT64_MAX) - (i ? 0 : s->unflushed) - others;
             if (left > 1 * GiB) {
                 break;
             }
@@ -106,7 +117,19 @@ static bool raw_room(BlockDriverState *bs, int64_t offset, int64_t bytes)
         }
     }
     qemu_mutex_unlock(&s->room_lock);
+    if (!ok) {
+        qatomic_sub(&s->writing, bytes);
+    }
     return ok;
+}
+
+static void raw_wrote(BlockDriverState *bs, int64_t offset, int64_t bytes)
+{
+    BDRVRawState *s = bs->opaque;
+
+    if (s->sparse) {
+        qatomic_sub(&s->writing, raw_cost(offset, bytes));
+    }
 }
 
 static void raw_flushed(BlockDriverState *bs)
@@ -197,7 +220,7 @@ patch(p, """    QEMUWin32AIOState *aio;
     /* UWP: see raw_room() */
     bool sparse;
     QemuMutex room_lock;
-    int64_t room, unflushed;
+    int64_t room, writing, unflushed;
     wchar_t *dir;
 } BDRVRawState;
 """, "field")
