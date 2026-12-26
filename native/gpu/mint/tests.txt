@@ -1,4 +1,6 @@
-# one line in /etc/environment for all Windows games in Steam (build 90)
+# settings that the app hands to Linux at the start (SMBIOS strings that systemd reads): with and without the one for Steam's memory
 # engine|seconds|script|variables|boot
-turbo|500|env1.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|600|env2.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
+turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
+turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
+turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
