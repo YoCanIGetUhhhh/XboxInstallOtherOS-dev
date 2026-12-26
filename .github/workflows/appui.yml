@@ -24,7 +24,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: env.MINT_RUN != ''
         with:
-          name: mint27-desk
+          name: mint27-games
           path: mint
           run-id: ${{ env.MINT_RUN }}
           github-token: ${{ github.token }}
