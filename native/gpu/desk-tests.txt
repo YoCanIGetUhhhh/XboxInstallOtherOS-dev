@@ -1,7 +1,5 @@
-# engine|angle suffix|smooth|variables for the engine|kernel arguments      (turbo = the finished package of build 89, quick = the engine of 1.2.116.0)
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
+# engine|angle suffix|smooth|variables for the engine|kernel arguments      (the main loop with the ticks of the clock, as on the Xbox = UWP_TIMER=2)
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 RST=1 TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/reboot.sh
+quick|_new|1|UWP_PANEL=1 SND=2 UWP_SHOT_EVERY=5 TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/aftergame.sh

@@ -1,4 +1,4 @@
-# the finished package of build 89: full memory, network, Steam up to its sign-in window
+# the main loop with the ticks of the clock, as on the Xbox (UWP_TIMER=2), and with the exact timer (1)
 # engine|seconds|script|variables|boot
-turbo|1200|valve.txt|TBS=768 MEM=2816 EVERY=20 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=2|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=1|c
