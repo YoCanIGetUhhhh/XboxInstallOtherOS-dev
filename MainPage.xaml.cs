@@ -1218,7 +1218,7 @@ namespace XboxVmHost
             try
             {
                 if (CodeStoreOn) { File.WriteAllText(CodeStoreOffFlagPath, "off"); SettingsMsg.Text = "Faster starts turned off: everything is translated again each time. Used the next time Linux starts."; }
-                else { File.Delete(CodeStoreOffFlagPath); SettingsMsg.Text = "Faster starts on: translated code is saved (up to 512 MB) and used again. Linux and programs start faster from the second time on (engine QEMU 10.0 Turbo)."; }
+                else { File.Delete(CodeStoreOffFlagPath); SettingsMsg.Text = "Faster starts on: translated code is saved (up to the size of the code cache) and used again. Linux and programs start faster from the second time on (engine QEMU 10.0 Turbo)."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1874,10 +1874,11 @@ namespace XboxVmHost
                     bool use = CodeStoreOn && ce != null && ce[0] == "qemu_turbo";
                     long free = 0;
                     try { free = FreeBytes(); } catch { }
-                    if (use && CodeStoreMb == 0 && free > 0 && free < 1024L * 1024 * 1024)
+                    // The file grows up to the size of the code cache
+                    if (use && free > 0 && free / 1048576 + CodeStoreMb < VmTbMb + 512)
                     {
                         use = false;
-                        Log("Faster starts: not used, less than 1 GB of storage is free for the app.");
+                        Log("Faster starts: not used, there is not enough free storage for the app.");
                     }
                     SetEnvVar("UWP_TB_STORE", use ? CodeStorePath : null);
                     if (use) Log("Faster starts: " + (CodeStoreMb > 0 ? CodeStoreMb + " MB of translated code saved so far." : "nothing saved yet, from the next start on it is used."));
