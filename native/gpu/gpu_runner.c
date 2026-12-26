@@ -408,6 +408,12 @@ static DWORD WINAPI app_thread(void *u)
     void (*absm)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_abs");
     static BYTE buf[2560 * 1600 * 4];
     void (*keyf)(int, int) = (void *)GetProcAddress(engine, "qemu_dll_key");
+    /* A hand on the mouse, and the arrow of the Xbox.  The file auto.txt (the guest can write it) has two numbers: the mouse changes by
+       itself like in the app (1) or is always the normal one (0); the hand moves to and fro all the time (1), a little every 20 s (2), not (0) */
+    void (*mousef)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_mouse");
+    int (*wish)(int) = (void *)GetProcAddress(engine, "qemu_dll_mouse_wish"), (*ptr)(int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer");
+    int (*ptrimg)(BYTE *, int, int *, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer_image");
+    int automode = 0, hand = 0, rel = 0, btn = 0, ptr_was = 0, ptr_shape = 0; double ax = 640, ay = 360; DWORD auto_at = 0;
     /* UWP_SCRIPT=<file>: lines "seconds abs x y buttons" (0..32767), "seconds click x y" (pixels of 1280 x 720), "seconds key number", "seconds shot name" */
     static struct { double t; char what[12]; int a, b, c; char n[40], line[200]; } sc[400]; int nsc = 0, isc = 0;
     if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); { char *q = strstr(l, sc[nsc].what) + strlen(sc[nsc].what) + 1; snprintf(sc[nsc].line, 200, "%s", q); sc[nsc].line[strcspn(sc[nsc].line, "\r\n")] = 0; } nsc++; } } if (f) fclose(f); }
@@ -429,8 +435,49 @@ static DWORD WINAPI app_thread(void *u)
             else if (!strcmp(sc[isc].what, "down") && keyf) keyf(sc[isc].a, 1);
             else if (!strcmp(sc[isc].what, "up") && keyf) keyf(sc[isc].a, 0);
             else if (!strcmp(sc[isc].what, "type") && keyf) type_text(keyf, sc[isc].line);
-            else if (!strcmp(sc[isc].what, "shot")) { if (panel && d && snap) snap(); Sleep(600); if (get) get(buf, sizeof buf, &w, &h, &seq); if (w > 0) save_bmp(sc[isc].n, buf, w, h); }
+            else if (!strcmp(sc[isc].what, "shot")) {
+                int x = 0, y = 0, sh = 0, pw, ph, hx, hy; static BYTE pic[256 * 256 * 4];
+                if (panel && d && snap) snap();
+                Sleep(600); if (get) get(buf, sizeof buf, &w, &h, &seq);
+                if (w > 0 && ptr && ptr(&x, &y, &sh) == 1 && ptrimg && ptrimg(pic, sizeof pic, &pw, &ph, &hx, &hy)) {      /* the pointer as the app draws it */
+                    for (int j = 0; j < ph; j++) for (int i = 0; i < pw; i++) {
+                        int X = x - hx + i, Y = y - hy + j; BYTE *q = pic + (j * pw + i) * 4, *o = buf + (Y * w + X) * 4;
+                        if (X >= 0 && Y >= 0 && X < w && Y < h) for (int k = 0; k < 3; k++) { int v = q[k] + o[k] * (255 - q[3]) / 255; o[k] = v > 255 ? 255 : v; }
+                    }
+                    printf("pointer picture %d: %dx%d, tip %d,%d, at %d,%d\n", sh, pw, ph, hx, hy, x, y);
+                }
+                if (w > 0) save_bmp(sc[isc].n, buf, w, h);
+            }
+            else if (!strcmp(sc[isc].what, "hand")) { FILE *f = fopen("auto.txt", "w"); if (f) { fprintf(f, "%d %d", sc[isc].a, sc[isc].b); fclose(f); } }
             printf("script %.1f %s %s\n", t / 1000.0, sc[isc].what, sc[isc].n); fflush(stdout); isc++;
+        }
+        if (t >= auto_at) {
+            FILE *f = fopen("auto.txt", "r"); int a = automode, b = hand;
+            if (f) { if (fscanf(f, "%d %d", &a, &b) == 2 && (a != automode || b != hand)) { printf("mouse %.1f: changes by itself %d, hand %d\n", t / 1000.0, a, b); fflush(stdout); } fclose(f); }
+            automode = a; hand = b; auto_at = t + 500;
+        }
+        if (ptr) {
+            int x = 0, y = 0, sh = 0, st = ptr(&x, &y, &sh);
+            if (st != ptr_was || (sh != ptr_shape && sh < 40)) { printf("mouse %.2f: pointer of Linux %s at %d,%d, picture %d\n", t / 1000.0, st == 1 ? "shown" : st == 2 ? "hidden" : "none", x, y, sh); fflush(stdout); }
+            ptr_was = st; ptr_shape = sh;
+            if (wish && rel != (automode ? wish(rel) : 0)) {
+                rel = !rel; if (!rel && st == 1) { ax = x; ay = y; }
+                printf("mouse %.2f: now %s\n", t / 1000.0, rel ? "FOR GAMES" : "NORMAL"); fflush(stdout);
+            }
+        }
+        if (hand && absm && mousef) {
+            /* one and a half seconds: 480 pixels to the right, a click, 480 back */
+            static DWORD last, cycle; static int moved; DWORD c = t % 1500; int dx = 0, b = c >= 560 && c < 640, act = hand == 1 || (hand == 2 && t % 21000 < 3000);
+            int steps = (t - last) / 16; if (steps > 6) steps = 6; if (steps) last = t;
+            if (t / 1500 != cycle && !moved) cycle = t / 1500;
+            if (act && t / 1500 == cycle && c < 700 && moved < 480) dx = moved + 24 * steps > 480 ? 480 - moved : 24 * steps;
+            else if (moved > 0 && (c >= 750 || t / 1500 != cycle)) dx = moved - 24 * steps < 0 ? -moved : -24 * steps;
+            moved += dx;
+            if (hand != 1) b = 0;
+            if (dx || b != btn) {
+                btn = b; ax += dx; if (ax < 0) ax = 0; if (ax > 1279) ax = 1279;
+                if (rel) mousef(dx, 0, 0, btn); else absm((int)(ax * 32767 / 1279), (int)(ay * 32767 / 719), 0, btn);
+            }
         }
         if (mouse && absm && t % 10000 < 2500 && tick % 3 == 0) absm(9000 + (t % 2500) * 6, 12000 + (t % 1250) * 8, 0, 0);
         if (t >= next - 400 && !asked && panel && d && snap) { snap(); asked = 1; }

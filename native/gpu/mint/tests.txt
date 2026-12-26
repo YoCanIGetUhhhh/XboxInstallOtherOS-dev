@@ -1,6 +1,3 @@
-# settings that the app hands to Linux at the start (SMBIOS strings that systemd reads): with and without the one for Steam's memory
+# the mouse that changes by itself: a program that reads it the ways games do, with Proton; then films in full screen
 # engine|seconds|script|variables|boot
-turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
-turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
-turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
-turbo|900|given.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
+quick|1300|mouse.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
