@@ -92,7 +92,7 @@ static void uwp_timer_init(void)
         }
         QueryPerformanceCounter(&b);
         ms = 100.0 * (b.QuadPart - a.QuadPart) / freq.QuadPart;
-        uwp_ticks = ok && ms < 1.3;
+        uwp_ticks = ok && ms < (mode == L'2' ? 4 : 1.3);      /* a test machine has ticks of 1.5 ms */
         fprintf(stderr, "timers: a tick comes every %.2f ms, %s\n", ms, uwp_ticks ? "so the exact timer is not needed" : "that is not enough");
     }
     fflush(stderr);
