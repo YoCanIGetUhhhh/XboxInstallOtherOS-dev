@@ -15,6 +15,11 @@ libs)
   rm -rf "$OUT" ffmpeg-src dav1d-src; mkdir -p "$OUT"
   git clone -q --depth 1 --branch $FF https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
   git clone -q --depth 1 --branch $DV https://github.com/videolan/dav1d.git dav1d-src
+  # Firefox gives up a decoder whose pictures come late: while Linux is busy, these threads go before the virtual CPUs.
+  P='    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);'
+  sed -i "s|^    pthread_t \*h = (pthread_t\*)arg;|&\n$P|" ffmpeg-src/compat/w32pthreads.h
+  sed -i "s|^    pthread_t \*const t = data;|&\n$P|" dav1d-src/src/win32/thread.c
+  grep -q ABOVE_NORMAL ffmpeg-src/compat/w32pthreads.h && grep -q ABOVE_NORMAL dav1d-src/src/win32/thread.c
   cd ffmpeg-src
   ./configure --prefix="$OUT" --disable-everything --disable-programs --disable-doc --disable-avdevice --disable-avformat --disable-swscale \
     --disable-swresample --disable-avfilter --disable-postproc --disable-network --disable-autodetect --disable-debug --enable-static --disable-shared \

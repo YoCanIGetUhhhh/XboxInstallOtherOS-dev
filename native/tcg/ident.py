@@ -10,6 +10,9 @@ then sets a bit in EFER that means nothing here).  Measured: switching between t
 load each of them twice.
 
 TOPOEXT is allowed (not switched on by itself): with it Linux sees which virtual CPUs are threads of the same core.
+
+Page tables with five levels are not offered: the tables of this engine are made for addresses of 48 bits, and five levels
+only make each walk longer.  (With "CPU tuning for emulation" switched off Linux used them, and the engine crashed.)
 """
 import sys
 
@@ -28,6 +31,8 @@ def sub(path, pairs):
 
 
 sub("target/i386/cpu.c", [
+    ("          CPUID_7_0_ECX_LA57 | CPUID_7_0_ECX_PKS | CPUID_7_0_ECX_VAES | \\\n",
+     "          CPUID_7_0_ECX_PKS | CPUID_7_0_ECX_VAES | \\\n"),
     ("          CPUID_EXT3_3DNOWPREFETCH | CPUID_EXT3_KERNEL_FEATURES)\n",
      "          CPUID_EXT3_3DNOWPREFETCH | CPUID_EXT3_TOPOEXT | \\\n          CPUID_EXT3_KERNEL_FEATURES)\n"),
     ("""        .cpuid = { .eax = 0x80000021, .reg = R_EAX, },

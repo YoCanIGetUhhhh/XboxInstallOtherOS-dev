@@ -74,6 +74,15 @@ static struct {
 
 static __thread bool gpu_self;
 
+#ifdef _WIN32
+/* In ui/egl-helpers.c, see native/patch_egl_for_angle.py */
+extern volatile int uwp_present_late;
+void uwp_present_rest(void);
+#else
+#define uwp_present_late        0
+#define uwp_present_rest()      do { } while (0)
+#endif
+
 /* What it does, for the log: the number of the command, 0: it waits, 1: something else; and a count of the commands */
 volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 
@@ -95,6 +104,7 @@ static void *gpu_thread_run(void *opaque)
     VirtIODevice *vdev = VIRTIO_DEVICE(g);
     VirtIOGPUClass *vgc = VIRTIO_GPU_GET_CLASS(g);
     bool begun = false;
+    unsigned late = 0;
 
     gpu_self = true;
     rcu_register_thread();
@@ -106,13 +116,26 @@ static void *gpu_thread_run(void *opaque)
         int64_t now = gpu.poll ? get_clock() : 0;
 
         if (!gpu.fn && !gpu.ctrl && !gpu.cursor && (!gpu.poll || now < gpu.poll)) {
+            int ms = gpu.poll ? MAX(1, (gpu.poll - now) / SCALE_MS) : 0;
+
             gpu.busy = false;
             uwp_gpu_in = 0;
             qemu_cond_broadcast(&gpu.done);
-            if (gpu.poll) {
-                qemu_cond_timedwait_bql(&gpu.wake, MAX(1, (gpu.poll - now) / SCALE_MS));
+            /* A picture that the screen was not ready for */
+            if (uwp_present_late) {
+                int soon = late++ < 250 ? 4 : 50;
+
+                ms = ms ? MIN(ms, soon) : soon;
+            } else {
+                late = 0;
+            }
+            if (ms) {
+                qemu_cond_timedwait_bql(&gpu.wake, ms);
             } else {
                 qemu_cond_wait_bql(&gpu.wake);
+            }
+            if (uwp_present_late && !gpu.fn && !gpu.ctrl) {
+                uwp_present_rest();
             }
             continue;
         }

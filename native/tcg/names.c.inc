@@ -11,7 +11,11 @@
  * do, which is called "swapper/" and the number of the CPU: each pointer behind
  * the GS base with this name somewhere behind it is a candidate.  Then the
  * candidates are asked for names while programs run, and the one with the most
- * names wins.  With another guest nothing is found, and nothing is written.
+ * names wins.  Since Linux 6.15 the GS base is not the start of the memory of
+ * the CPU any more, but its distance from where the variables are linked.  The
+ * first instructions of the system call tell where to look: they read the stack
+ * from a variable next to the pointer.  With another guest nothing is found,
+ * and nothing is written.
  */
 
 #include "qemu/units.h"
@@ -26,7 +30,8 @@
 #define TASK_SEARCHES   60
 
 typedef struct CPUTask {
-    uint32_t slot, name;                /* the offsets */
+    vaddr slot;                         /* the offsets */
+    uint32_t name;
     vaddr idle;                         /* the pointer when there was nothing to do */
     int good, bad;
     char last[TASK_NAME];
@@ -93,12 +98,35 @@ static vaddr cpu_task_area(CPUState *cs)
     return !(env->efer & MSR_EFER_LMA) ? 0 : cpu_task_pointer(now) ? now : cpu_task_pointer(other) ? other : 0;
 }
 
+/* Where the entry of the system call finds its stack, from the GS base: "mov %gs:x,%rsp" */
+static vaddr cpu_task_hint(CPUState *cs)
+{
+    vaddr at = cpu_env(cs)->lstar;
+    uint8_t c[96];
+    int32_t d;
+
+    if (!at || !cpu_task_read(cs, at, c, sizeof(c))) {
+        return 0;
+    }
+    for (int i = 0; i < sizeof(c) - 9; i++) {
+        if (c[i] == 0x65 && c[i + 1] == 0x48 && c[i + 2] == 0x8b && c[i + 3] == 0x25) {
+            memcpy(&d, c + i + 4, 4);
+            return at + i + 8 + d;
+        }
+        if (c[i] == 0x65 && c[i + 1] == 0x48 && c[i + 2] == 0x8b && c[i + 3] == 0x24 && c[i + 4] == 0x25) {
+            memcpy(&d, c + i + 5, 4);
+            return d;
+        }
+    }
+    return 0;
+}
+
 /* This CPU has nothing to do: look for the offsets, sometimes.  Called with the RCU lock. */
 static void cpu_task_search(CPUState *cs, int64_t now)
 {
     static int64_t next;
 
-    vaddr area = cpu_task_area(cs), *seen;
+    vaddr area = cpu_task_area(cs), hint, *seen;
     char want[TASK_NAME], *task;
     uint64_t *page;
 
@@ -111,15 +139,22 @@ static void cpu_task_search(CPUState *cs, int64_t now)
     page = g_malloc(TARGET_PAGE_SIZE);
     task = g_malloc(TASK_SIZE_MAX);
     seen = g_new0(vaddr, 4096);
-    for (uint32_t ofs = 0; ofs < TASK_AREA && cpu_nb_tasks < TASK_FOUND; ofs += TARGET_PAGE_SIZE) {
+    hint = (cpu_task_hint(cs) & TARGET_PAGE_MASK) - TARGET_PAGE_SIZE;
+    for (uint32_t k = 0; k < TASK_AREA / TARGET_PAGE_SIZE && cpu_nb_tasks < TASK_FOUND; k++) {
+        /* The pages next to the hint first, then all from the start */
+        vaddr ofs = k < 3 ? hint + k * TARGET_PAGE_SIZE : (k - 3) * TARGET_PAGE_SIZE;
+
         if (!cpu_task_read(cs, area + ofs, page, TARGET_PAGE_SIZE)) {
+            if (k < 3) {
+                continue;
+            }
             break;
         }
         for (int i = 0; i < TARGET_PAGE_SIZE / 8 && cpu_nb_tasks < TASK_FOUND; i++) {
             vaddr v = page[i];
             uint32_t name = 0, h = v * 0x9e3779b97f4a7c15ull >> 52;
 
-            if (!cpu_task_pointer(v) || v - area < TASK_AREA) {
+            if (!cpu_task_pointer(v) || v - area < TASK_AREA || v - area - hint < TASK_AREA) {
                 continue;
             }
             /* The same pointer is there many times. */

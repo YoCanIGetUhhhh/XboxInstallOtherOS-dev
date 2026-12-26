@@ -279,13 +279,15 @@ static void cpu_memory_line(void)
 static void *cpu_times_thread(void *opaque)
 {
 """),
-    ("""                cpu_where_line("the graphics thread did", gpu_does);
-""", """                cpu_where_line("the graphics thread did", gpu_does);
+    ("""                cpu_programs_line();
+""", """                cpu_programs_line();
                 cpu_memory_line();
 """),
-    ("""    cpu_where_line("last minute, the graphics thread did", gpu_does);
-""", """    cpu_where_line("last minute, the graphics thread did", gpu_does);
+    ("""    cpu_programs_line();
+    rcu_unregister_thread();
+""", """    cpu_programs_line();
     cpu_memory_line();
+    rcu_unregister_thread();
 """)])
 s = open(ROOT + p).read()
 s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#ifdef _WIN32\n#include <psapi.h>\n#endif\n', 1)

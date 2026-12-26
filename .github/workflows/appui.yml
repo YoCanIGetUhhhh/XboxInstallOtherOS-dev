@@ -40,6 +40,20 @@ jobs:
               if os.path.splitext(f)[1].lower() == ".msix" or (f.lower().endswith(".appx") and "XboxVmHost" in os.path.basename(f)):
                   z = zipfile.ZipFile(f); print(f, len(z.namelist())); print([m for m in z.namelist() if m.lower().endswith(".dll")]); dlls(z)
           print(sorted(glob.glob("*.dll")))
+      # ENGINE_RUN: the Turbo engine of a quick run in place of the one in the package, and the router of this source
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Quick engine
+        if: env.ENGINE_RUN != ''
+        shell: bash
+        run: |
+          ls -l quick qemu*.dll; cp quick/qemu.dll qemu_turbo.dll
+          gcc -shared -O2 -o router.dll native/uwp_router.c -lwindowsapp && mv router.dll qemu.dll; objdump -p qemu.dll | grep -i "dll name\|qemu_dll_pointer\|wish"
       - uses: microsoft/setup-msbuild@v2
       - name: Build and install
         shell: powershell

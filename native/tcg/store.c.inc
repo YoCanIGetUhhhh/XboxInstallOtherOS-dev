@@ -29,6 +29,12 @@
 #define STORE_MAGIC     0x3365726f74534254ull   /* TBStore3 */
 #define STORE_DATA      (128 * KiB)             /* where the code buffer begins in the file */
 #define STORE_REGIONS   256
+/*
+ * The file does not get larger than this, also when the buffer is: the rest of the buffer is not saved.  It should be all of it:
+ * what is loaded takes the first regions, so the code of a new program goes to the last ones, and was never saved when the file
+ * had 512 MB and the buffer 768 MB.
+ */
+#define STORE_BYTES     (1024 * (size_t)MiB)
 #define STORE_EXTERNS   4096
 #define STORE_DELETED   1
 /* If the program ended so many times within the first seconds, begin with a new file. */
@@ -450,6 +456,9 @@ static bool store_save_region(size_t r)
     int state;
     void *p, *q, *cold_copy;
 
+    if ((r + 1) * region.stride > STORE_BYTES) {
+        return false;
+    }
     qemu_mutex_lock(&store.lock);
     state = qatomic_load_acquire(&rb->state);
     if (state == REGION_EVICT || state == REGION_LOADING) {

@@ -128,6 +128,8 @@ static void cpu_long_line(CPUWhere *cpu_long, const char *who)
 
 static void *cpu_times_thread(void *opaque)
 {
+    static CPUWhere gl_run[CPU_WHERES], gl_long[CPU_WHERES];
+    unsigned gl_long_n = 0;
     unsigned seq = 0, gpu_seq = 0, gpu_done = 0, run = 0, gpu_run = 0, names_from = 0;
     int64_t gpu_since = 0;
     const char *names_env = getenv("UWP_NAMES");
@@ -160,6 +162,14 @@ static void *cpu_times_thread(void *opaque)
             gpu_run = uwp_gpu_seq == gpu_seq ? gpu_run + 1 : 1;
             gpu_seq = uwp_gpu_seq;
             cpu_long_add(cpu_long_gpu, "gpu", (void *)(uintptr_t)gpu, gpu_run);
+            if (gpu_run == 1) {
+                memset(gl_run, 0, sizeof(gl_run));
+            }
+            cpu_gl_add(gl_run, uwp_gl_cmd);
+            if (gpu_run > gl_long_n) {
+                gl_long_n = gpu_run;
+                memcpy(gl_long, gl_run, sizeof(gl_run));
+            }
         } else {
             gpu_run = 0;
         }
@@ -167,12 +177,16 @@ static void *cpu_times_thread(void *opaque)
             gpu_done = uwp_gpu_done;
             gpu_since = now.clock;
         }
-"""), ("""                cpu_where_line("the graphics thread did", gpu_does);
+"""), ("""                cpu_programs_line();
                 cpu_memory_line();
             }
-""", """                cpu_where_line("the graphics thread did", gpu_does);
+""", """                cpu_programs_line();
                 cpu_long_line(cpu_long_main, "main");
                 cpu_long_line(cpu_long_gpu, "graphics");
+                cpu_where_min = 15;
+                cpu_where_line("in this longest work", gl_long);
+                cpu_where_min = 50;
+                gl_long_n = 0;
                 cpu_task_line("the programs", now.steps - names_from);
                 if (now.clock - gpu_since > 3 * NANOSECONDS_PER_SECOND) {
                     fprintf(stderr, "graphics: %u commands have waited for %d s\\n", uwp_gpu_open,
@@ -181,11 +195,13 @@ static void *cpu_times_thread(void *opaque)
                 cpu_memory_line();
             }
             names_from = now.steps;
-"""), ("""    cpu_where_line("last minute, the graphics thread did", gpu_does);
+"""), ("""    cpu_programs_line();
     cpu_memory_line();
-""", """    cpu_where_line("last minute, the graphics thread did", gpu_does);
+    rcu_unregister_thread();
+""", """    cpu_programs_line();
     cpu_long_line(cpu_long_main, "main");
     cpu_long_line(cpu_long_gpu, "graphics");
     cpu_task_line("last minute, the programs", now.steps - names_from);
     cpu_memory_line();
+    rcu_unregister_thread();
 """)])

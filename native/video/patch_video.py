@@ -58,6 +58,10 @@ edit("src/vrend/vrend_video.c",
      (r"\s*profile >= PIPE_VIDEO_PROFILE_MAX\)", " profile >= 64)", "numbers"),
      (r"(\n    modify_picture_desc\(cdc, tgt, &desc\);)", r"\n    if (num_bs) uwp_video_open(cdc->codec, bs_buffers[0], bs_sizes[0]);\1", "open"),
      (r"(\nstruct vrend_video_plane \{\n)", r"\1    struct vrend_resource *pending;     /* texture that waits for the picture */\n", "plane"),
+     # Framebuffers belong to one OpenGL context. When a program ended, those of its video buffers were deleted while the context
+     # of the screen was in use: the numbers met the framebuffers of the screen, and the picture stood still. Nothing here needs them.
+     (r"\n        glGenFramebuffers\(1, &plane->framebuffer\);", "", "no framebuffer, 1"),
+     (r"\n        glDeleteFramebuffers\(1, &plane->framebuffer\);", "", "no framebuffer, 2"),
      (r"(\nstruct vrend_video_buffer \{\n)", r"\1    struct list_head pending;           /* in uwp_list, while is_pending */\n    bool is_pending;\n", "buffer"),
      (r"(\nstatic struct vrend_video_codec \*vrend_video_codec\()", r"""
 /* ---- Pictures that are decoded in the background (uwp_video.c) ---- */

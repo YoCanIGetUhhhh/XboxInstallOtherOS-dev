@@ -35,6 +35,12 @@ __declspec(dllexport) int qemu_dll_direct_info(int *w, int *h)
    Safe to call from a different thread than the one running qemu_dll_main. */
 __declspec(dllexport) void qemu_dll_stop(void) { qemu_system_shutdown_request(5); }
 
+/* What the Xbox says once a second: MB that the app uses, and how many it may use (see native/patch_qemu_memory.py) */
+#ifdef UWP_MEMORY
+extern void uwp_memory_from_app(int used, int limit);
+__declspec(dllexport) void qemu_dll_memory(int used, int limit) { uwp_memory_from_app(used, limit); }
+#endif
+
 /* Two tones, to hear whether the Xbox plays the sound at all (Ctrl + Alt + Shift + S): see native/qemu_sound.c */
 extern void uwp_sound_beep(void);
 __declspec(dllexport) void qemu_dll_sound_test(void) { uwp_sound_beep(); }

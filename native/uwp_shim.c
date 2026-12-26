@@ -19,7 +19,10 @@ __declspec(dllimport) DW  __stdcall GetEnvironmentVariableW(const unsigned short
 
 #define ERR_NOT_SUPPORTED 50UL
 
-PV __stdcall CreateFiber(SZ stack, PV fn, PV param) { return CreateFiberEx(stack, stack, 0, fn, param); }
+/* QEMU makes one of these for each access to a disk that is on its way, and keeps some hundred for later. The first number is
+   the memory that each one takes at once: up to 1.2.116.0 that was all of its 1 MB, so 400 to 650 MB were gone after a while.
+   The rest comes when it is needed. */
+PV __stdcall CreateFiber(SZ stack, PV fn, PV param) { return CreateFiberEx(stack < 65536 ? stack : 65536, stack, 0, fn, param); }
 PV __stdcall ConvertThreadToFiber(PV param) { return ConvertThreadToFiberEx(param, 0); }
 
 BOOL_ __stdcall CommConfigDialogA(const char *a, PV b, PV c) { (void)a; (void)b; (void)c; SetLastError(ERR_NOT_SUPPORTED); return 0; }
@@ -41,6 +44,26 @@ BOOL_ __stdcall PostMessageW(PV h, unsigned m, unsigned long long w, long long l
    Say "not supported" ourselves: the guest simply gets no reply to ping, everything else in networking is unchanged. */
 DW    __stdcall IcmpSendEcho2Ex(PV h, PV ev, PV apc, PV ctx, DW src, DW dst, PV req, unsigned short reqsz, PV opts, PV reply, DW replysz, DW timeout)
 { (void)h; (void)ev; (void)apc; (void)ctx; (void)src; (void)dst; (void)req; (void)reqsz; (void)opts; (void)reply; (void)replysz; (void)timeout; SetLastError(ERR_NOT_SUPPORTED); return 0; }
+/* -- send -- The network library finds out with a send() of 0 bytes whether a new connection has worked. If it was refused,
+   Windows only says "not connected" to that, the library waits on, and so does the program in Linux, for minutes. Windows
+   has the real reason, though, and with it the library tells Linux at once. (See uwp_net_fill() in patch_qemu_mainloop.py) */
+typedef struct { unsigned long len; char *buf; } UwpWsaBuf;
+__declspec(dllimport) int __stdcall WSASend(SZ, UwpWsaBuf *, DW, DW *, DW, PV, PV);
+__declspec(dllimport) int __stdcall getsockopt(SZ, int, int, char *, int *);
+__declspec(dllimport) void __stdcall WSASetLastError(int);
+int   __stdcall send(SZ s, const char *buf, int len, int flags)
+{
+    UwpWsaBuf b = { (unsigned long)len, (char *)buf };
+    DW n = 0;
+
+    if (len == 0) {
+        int why = 0, size = sizeof(why);
+        if (getsockopt(s, 0xffff /* SOL_SOCKET */, 0x1007 /* SO_ERROR */, (char *)&why, &size) == 0 && why) { WSASetLastError(why); return -1; }
+    }
+    return WSASend(s, &b, 1, &n, (DW)flags, 0, 0) ? -1 : (int)n;
+}
+PV __imp_send = (PV)send;
+/* -- end of send -- */
 /* winpthreads 13 (linked into qemu.dll) asks for the process's CPU groups; not allowed in an app either. */
 BOOL_ __stdcall GetProcessGroupAffinity(PV proc, unsigned short *count, unsigned short *groups) { (void)proc; (void)count; (void)groups; SetLastError(ERR_NOT_SUPPORTED); return 0; }
 BOOL_ __stdcall EnumResourceLanguagesA(PV m, const char *t, const char *n, PV f, long long p) { (void)m; (void)t; (void)n; (void)f; (void)p; return 0; }

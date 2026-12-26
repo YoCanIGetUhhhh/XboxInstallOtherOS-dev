@@ -33,6 +33,7 @@ static bool g_dirty;
 
 static QemuMutex g_frame_lock;
 static uint32_t *g_frame;       /* finished picture, tightly packed, BGRA, alpha forced to 255 */
+static size_t g_frame_bytes;
 static int g_frame_w, g_frame_h;
 static int g_frame_seq;         /* goes up every time the picture changes */
 static volatile int g_ready;    /* 1 once everything below is set up */
@@ -60,6 +61,10 @@ static bool g_pointer_changed;
 static int g_pointer_x, g_pointer_y;
 static bool g_pointer_on;
 static QEMUCursor *g_pointer;       /* a copy of its own; also its reference count belongs to g_change_lock */
+static int g_pointer_shape;         /* goes up with every new shape */
+static bool g_pointer_empty;        /* nothing to be seen in it: another way to hide the pointer */
+static int g_pointer_state;         /* 0 none was ever shown, 1 shown, 2 hidden */
+static int64_t g_pointer_since;     /* when that began, ms */
 
 /*
  * The mouse pointer of the virtual PC is not part of the picture with the cards that have their own (virtio).  With a
@@ -268,6 +273,29 @@ static void uwp_gfx_update(DisplayChangeListener *dcl, int x, int y, int w, int 
     g_dirty = true;
 }
 
+/*
+ * A game hides the pointer of the system, draws one itself (or none) and wants to know how far the mouse has moved.  On the
+ * desktop the pointer is there and what counts is its place.  So the app can choose the right kind of mouse by itself,
+ * see qemu_dll_mouse_wish().  Called with g_change_lock.
+ */
+static void pointer_look(void)
+{
+    static int said;
+    int state = g_pointer_on && !g_pointer_empty ? 1 : g_pointer_state ? 2 : 0;
+    int64_t now = g_get_monotonic_time() / 1000;
+
+    if (state == g_pointer_state) {
+        return;
+    }
+    if (g_pointer_state && now - g_pointer_since > 1000 && said < 60) {
+        said++;
+        fprintf(stderr, "pointer: %s after %.1f s\n", state == 1 ? "shown again" : "hidden by a program",
+                (now - g_pointer_since) / 1000.0);
+    }
+    g_pointer_state = state;
+    g_pointer_since = now;
+}
+
 static void uwp_mouse_set(DisplayChangeListener *dcl, int x, int y, bool on)
 {
     qemu_mutex_lock(&g_change_lock);
@@ -275,6 +303,7 @@ static void uwp_mouse_set(DisplayChangeListener *dcl, int x, int y, bool on)
     g_pointer_x = x;
     g_pointer_y = y;
     g_pointer_on = on;
+    pointer_look();
     if (g_pointer_changed) {
         qemu_cond_signal(&g_change_cond);
     }
@@ -284,6 +313,7 @@ static void uwp_mouse_set(DisplayChangeListener *dcl, int x, int y, bool on)
 static void uwp_cursor_define(DisplayChangeListener *dcl, QEMUCursor *cursor)
 {
     QEMUCursor *c = cursor_alloc(cursor->width, cursor->height);
+    bool empty = true;
 
     if (!c) {
         return;
@@ -291,9 +321,15 @@ static void uwp_cursor_define(DisplayChangeListener *dcl, QEMUCursor *cursor)
     c->hot_x = cursor->hot_x;
     c->hot_y = cursor->hot_y;
     memcpy(c->data, cursor->data, (size_t)c->width * c->height * 4);
+    for (int i = 0; i < c->width * c->height && empty; i++) {
+        empty = !(c->data[i] >> 24);
+    }
     qemu_mutex_lock(&g_change_lock);
     cursor_unref(g_pointer);
     g_pointer = c;
+    g_pointer_shape++;
+    g_pointer_empty = empty;
+    pointer_look();
     g_pointer_changed |= uwp_draw_pointer != 0;
     if (g_pointer_changed) {
         qemu_cond_signal(&g_change_cond);
@@ -342,6 +378,12 @@ static void uwp_refresh(DisplayChangeListener *dcl)
     src = surface_data(s);
 
     qemu_mutex_lock(&g_frame_lock);
+    if ((size_t)w * h * 4 > g_frame_bytes) {
+        /* Not before it is needed: in the other modes only a screenshot comes this way. */
+        g_free(g_frame);
+        g_frame_bytes = (size_t)w * h * 4;
+        g_frame = g_malloc0(g_frame_bytes);
+    }
     for (y = 0; y < h; y++) {
         const uint32_t *row = (const uint32_t *)(src + (size_t)y * stride);
         uint32_t *out = g_frame + (size_t)y * w;
@@ -367,11 +409,12 @@ static const DisplayChangeListenerOps g_dcl_ops = {
 
 /* ---------- keyboard and mouse ---------- */
 
-enum { EV_KEY = 1, EV_MOUSE = 2, EV_ABS = 3 };
+enum { EV_KEY = 1, EV_MOUSE = 2, EV_ABS = 3, EV_PAD = 4 };
 
 typedef struct UwpEvent {
     int type;
-    int a, b, c, d;   /* key: a = key number, b = down.  mouse: a = dx, b = dy, c = wheel, d = buttons */
+    int a, b, c, d;   /* key: a = key number, b = down.  mouse: a = dx, b = dy, c = wheel, d = buttons.
+                         gamepad: a = buttons, b and c = sticks (x low, y high half), d = triggers and D-pad */
 } UwpEvent;
 
 #define QUEUE_SIZE 2048
@@ -409,6 +452,8 @@ static void set_button(int mask, InputButton btn, int want)
     }
 }
 
+void uwp_pad_state(unsigned buttons, const int *axes);     /* in qemu_gamepad.c */
+
 /* Runs inside QEMU's own thread, so it is safe to talk to the input system here. */
 static void input_bh(void *opaque)
 {
@@ -442,6 +487,13 @@ static void input_bh(void *opaque)
                 qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, false);
             }
             qemu_input_event_sync();
+        } else if (ev.type == EV_PAD) {
+            const int axes[8] = {
+                (int16_t)ev.b, ev.b >> 16, (int16_t)ev.c, ev.c >> 16,
+                ev.d & 255, ev.d >> 8 & 255, (ev.d >> 16 & 3) - 1, (ev.d >> 18 & 3) - 1,
+            };
+
+            uwp_pad_state(ev.a, axes);
         } else if (ev.type == EV_MOUSE) {
             if (ev.a) {
                 qemu_input_queue_rel(NULL, INPUT_AXIS_X, ev.a);
@@ -472,7 +524,6 @@ void uwp_after_init(void)
 
     qemu_mutex_init(&g_frame_lock);
     qemu_mutex_init(&g_q_lock);
-    g_frame = g_malloc0((size_t)MAX_W * MAX_H * 4);
     g_q_head = g_q_tail = 0;
     g_buttons_down = 0;
     g_frame_seq = 0;
@@ -546,5 +597,76 @@ EXPORT void qemu_dll_mouse(int dx, int dy, int wheel, int buttons)
 EXPORT void qemu_dll_abs(int x, int y, int wheel, int buttons)
 {
     UwpEvent ev = { EV_ABS, x, y, wheel, buttons };
+    queue_push(&ev);
+}
+
+/* The pointer of Linux.  Returns 0: none was ever shown (a card without a pointer of its own), 1: shown, 2: hidden.
+   x, y: where its tip is, in pixels of the virtual screen.  shape: a new number for every new picture of it. */
+EXPORT int qemu_dll_pointer(int *x, int *y, int *shape)
+{
+    int state;
+
+    if (!g_ready) {
+        return 0;
+    }
+    qemu_mutex_lock(&g_change_lock);
+    state = g_pointer_state;
+    *x = g_pointer_x + (g_pointer ? g_pointer->hot_x : 0);
+    *y = g_pointer_y + (g_pointer ? g_pointer->hot_y : 0);
+    *shape = g_pointer_shape;
+    qemu_mutex_unlock(&g_change_lock);
+    return state;
+}
+
+/* The picture of the pointer (BGRA, colours multiplied with alpha) and where its tip is in it.  Returns 0 if there is none. */
+EXPORT int qemu_dll_pointer_image(uint8_t *dst, int cap_bytes, int *w, int *h, int *hot_x, int *hot_y)
+{
+    int result = 0;
+
+    if (!g_ready) {
+        return 0;
+    }
+    qemu_mutex_lock(&g_change_lock);
+    if (g_pointer && (size_t)g_pointer->width * g_pointer->height * 4 <= (size_t)cap_bytes) {
+        *w = g_pointer->width;
+        *h = g_pointer->height;
+        *hot_x = g_pointer->hot_x;
+        *hot_y = g_pointer->hot_y;
+        memcpy(dst, g_pointer->data, (size_t)*w * *h * 4);
+        result = 1;
+    }
+    qemu_mutex_unlock(&g_change_lock);
+    return result;
+}
+
+/* Which mouse fits now?  0: the place of the pointer (desktop), 1: how far the mouse has moved (games).  now: the one in use.
+   Not at once: a new shape of the pointer can hide it for a moment, and a game can show it for a moment. */
+EXPORT int qemu_dll_mouse_wish(int now)
+{
+    int64_t ms;
+    int state;
+
+    if (!g_ready) {
+        return 0;
+    }
+    qemu_mutex_lock(&g_change_lock);
+    state = g_pointer_state;
+    ms = g_get_monotonic_time() / 1000 - g_pointer_since;
+    qemu_mutex_unlock(&g_change_lock);
+    if (state == 2 && ms >= 80) {
+        return 1;
+    }
+    return state == 1 && ms < 200 ? now : state == 2 ? now : 0;
+}
+
+/* The Xbox controller as a gamepad of the virtual PC (-device virtio-gamepad-pci).
+   buttons: 1 A, 2 B, 4 X, 8 Y, 16 LB, 32 RB, 64 View, 128 Menu, 256 Xbox button, 512 left stick, 1024 right stick.
+   Sticks -32768..32767 (down and right are positive), triggers 0..255, D-pad -1..1. */
+EXPORT void qemu_dll_pad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt, int hx, int hy)
+{
+    UwpEvent ev = {
+        EV_PAD, buttons, (int)((lx & 0xffffu) | (unsigned)ly << 16), (int)((rx & 0xffffu) | (unsigned)ry << 16),
+        (lt & 255) | (rt & 255) << 8 | ((hx + 1) & 3) << 16 | ((hy + 1) & 3) << 18
+    };
     queue_push(&ev);
 }

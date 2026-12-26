@@ -3,7 +3,7 @@
 # FLAVOR = label shown in the app's log (normal / pgo). EXTRA_LINK = extra linker flags (the PGO training build).
 set -e
 cd qemu-src/build
-gcc -O2 -c -o uwp_entry.o ../../native/uwp_entry.c
+gcc -O2 $([ -f ../system/uwp-memory.c.inc ] && echo -DUWP_MEMORY) -c -o uwp_entry.o ../../native/uwp_entry.c
 gcc -O2 -c -o uwp_shim.o ../../native/uwp_shim.c
 gcc -O2 -DUWP_FLAVOR="\"${FLAVOR:-normal}\"" -c -o uwp_jit.o ../../native/uwp_jit.c
 gcc -O2 -c -o uwp_d3d.o ../../native/uwp_d3d.c

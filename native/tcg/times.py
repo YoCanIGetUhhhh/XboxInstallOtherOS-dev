@@ -147,19 +147,27 @@ s, n = re.subn(r'\n    ((?:g_poll_)?ret = qemu_poll_ns\([^;]*;)\n',
                r'\n    uwp_main_busy = 0;\n    \1\n    uwp_main_in = "lock";\n    uwp_main_busy = 1;\n', s)
 if n != 2:
     sys.exit("times.py: the waits of the main loop: found %d" % n)
-s, n = re.subn(r'(uwp_main_busy = 1;\n+    replay_mutex_lock\(\);\n+    bql_lock\(\);\n)', r'\1    uwp_main_in = "loop";\n', s)
+s, n = re.subn(r'(uwp_main_busy = 1;\n(?:    uwp_timer_done[^\n]*\n)?\n*    replay_mutex_lock\(\);\n+    bql_lock\(\);\n)', r'\1    uwp_main_in = "loop";\n', s)
 if n != 2:
     sys.exit("times.py: the lock of the main loop: found %d" % n)
 # Windows: the parts of the main loop, see native/patch_qemu_mainloop.py
 i = s.rindex("static int os_host_main_loop_wait(int64_t timeout)\n")
 for a, b in (("    g_main_context_prepare(context, &max_priority);\n", "    uwp_main_in = \"prepare\";\n%s"),
-             ("        select_ret = select(nfds + 1, &rfds, &wfds, &xfds, &tv0);\n", "        uwp_main_in = \"sockets\";\n%s"),
+             ("            select_ret = uwp_net_look();\n", "            uwp_main_in = \"sockets\";\n%s"),
+             ("    n_all = n_poll_fds + w->num;\n", "    uwp_main_in = \"timer\";\n%s"),
              ("    if (g_main_context_check(context, max_priority, poll_fds, n_poll_fds)) {\n", "    uwp_main_in = \"events\";\n%s"),
              ("        g_main_context_dispatch(context);\n    }\n", "%s    uwp_main_in = \"loop\";\n")):
     if s.count(a, i) != 1:
         sys.exit("times.py: the main loop of Windows: found %d matches for:\n%s" % (s.count(a, i), a))
     j = s.index(a, i)
     s = s[:j] + b % a + s[j + len(a):]
+i = s.rindex("static int os_host_main_loop_wait(int64_t timeout)\n")
+a = "    uwp_loop_rounds++;\n"
+if s.count(a, i) != 1:
+    sys.exit("times.py: the rounds of the main loop not found")
+j = s.index(a, i)
+s = s[:j] + a + "    uwp_main_cpu[GetCurrentProcessorNumber() & 31]++;\n    uwp_main_id = GetCurrentThreadId();\n" + s[j + len(a):]
+s = s.replace("unsigned uwp_loop_rounds,", "unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];\nunsigned long uwp_main_id, uwp_gpu_id;\nunsigned uwp_loop_rounds,", 1)
 a = "static int os_host_main_loop_wait(int64_t timeout)\n"
 i = s.index('#include "qemu/main-loop.h"\n') + len('#include "qemu/main-loop.h"\n')
 s = s[:i] + ("\n/* What the main thread does: see cpu_times_thread() */\nvolatile int uwp_main_busy;\n"
@@ -217,14 +225,12 @@ bool timerlist_run_timers(QEMUTimerList *timer_list)
 # The network of the guest
 sub("net/slirp.c", [("""    MainLoopPoll *poll = data;
     SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
-
-    switch (poll->state) {
-    case MAIN_LOOP_POLL_FILL:
 """, """    MainLoopPoll *poll = data;
     SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
     const char *was = uwp_main_in;
-
-    uwp_main_in = "network";
+"""), ("""    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+""", """    uwp_main_in = "network";
     switch (poll->state) {
     case MAIN_LOOP_POLL_FILL:
         uwp_main_in = "network list";
@@ -271,8 +277,12 @@ s = s[:j] + "    cpu_times_pictures++;\n" + s[j:]
 a = "    gpu_self = true;\n"
 if s.count(a) != 1:
     sys.exit("times.py: gpu_thread_run() not found")
-s = s.replace(a, a + "    uwp_thread_kind = -1;\n")
-s = s.replace("static __thread bool gpu_self;\n", "static __thread bool gpu_self;\nextern __thread int uwp_thread_kind;\n", 1)
+s = s.replace(a, a + "    uwp_thread_kind = -1;\n#ifdef _WIN32\n    uwp_gpu_id = GetCurrentThreadId();\n#endif\n")
+a = "        gpu.busy = true;\n        uwp_gpu_in = 1;\n"
+if s.count(a) != 1:
+    sys.exit("times.py: the start of a command not found")
+s = s.replace(a, a + "#ifdef _WIN32\n        uwp_gpu_cpu[GetCurrentProcessorNumber() & 31]++;\n#endif\n")
+s = s.replace("static __thread bool gpu_self;\n", "static __thread bool gpu_self;\nextern __thread int uwp_thread_kind;\nextern unsigned uwp_gpu_cpu[32];\nextern unsigned long uwp_gpu_id;\n", 1)
 open(ROOT + "hw/display/virtio-gpu.c", "w").write(s)
 print("times: pictures OK")
 
@@ -283,7 +293,7 @@ if not m:
 # behind the declarations of the function
 j = s.index("\n\n", m.end())
 s = s[:j] + "\n    CPU_TIME_GUARD(cs, CPU_TIME_PAGES);" + s[j:]
-for inc in ('#include "qemu/thread.h"\n', '#include "qemu/timer.h"\n', '#include "qemu/rcu.h"\n', '#include "system/runstate.h"\n'):
+for inc in ('#include "qemu/thread.h"\n', '#include "qemu/timer.h"\n', '#include "qemu/rcu.h"\n', '#include "system/runstate.h"\n', '#include "system/uwp-memory.h"\n'):
     if inc not in s:
         s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n' + inc, 1)
 s += r"""
@@ -297,9 +307,18 @@ extern const void *volatile uwp_main_fn;
 extern unsigned cpu_times_pictures;
 extern volatile unsigned uwp_gpu_in, uwp_gpu_seq;
 #ifdef _WIN32
-extern volatile unsigned uwp_draws;     /* in virglrenderer */
+/* in virglrenderer, see native/patch_virgl_for_angle.py */
+extern volatile unsigned uwp_draws, uwp_gl_cmd;
+extern struct uwp_gl_count {
+    unsigned n, us, max;
+} uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+extern unsigned uwp_present_early, uwp_present_again;    /* see native/patch_egl_for_angle.py */
 #else
-static volatile unsigned uwp_draws;
+static volatile unsigned uwp_draws, uwp_gl_cmd;
+static struct uwp_gl_count {
+    unsigned n, us, max;
+} uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+static unsigned uwp_present_early, uwp_present_again;
 #endif
 #ifdef _WIN32
 extern char __ImageBase[];
@@ -361,6 +380,30 @@ static void cpu_where_add(CPUWhere *w, const char *name, const void *fn, unsigne
     w[i].n += n;
 }
 
+/* What the graphics library works on: @c is the number of a command of Linux + 1, 100: a new program */
+static void cpu_gl_add(CPUWhere *w, unsigned c)
+{
+    static const struct {
+        uint8_t c;
+        const char *name;
+    } names[] = {
+        { 0, "between" }, { 2, "new object" }, { 6, "framebuffer" }, { 7, "vertex buffers" }, { 8, "clear" }, { 9, "draw" },
+        { 10, "data" }, { 11, "textures" }, { 13, "constants" }, { 17, "blit" }, { 18, "copy" }, { 22, "answer" },
+        { 28, "uniforms" }, { 44, "upload" }, { 46, "upload" }, { 48, "clear" }, { 53, "link" }, { 59, "video" },
+        { 60, "video" }, { 62, "video" }, { 100, "new program" }, { 101, "first draw" },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(names); i++) {
+        if (names[i].c == c) {
+            cpu_where_add(w, names[i].name, NULL, 0, 1);
+            return;
+        }
+    }
+    cpu_where_add(w, "command", (void *)(uintptr_t)(c - 1), 0, 1);
+}
+
+static unsigned cpu_where_min = 50;     /* so many looks are needed for a line */
+
 static void cpu_where_line(const char *what, CPUWhere *w)
 {
     unsigned all = 0;
@@ -370,7 +413,7 @@ static void cpu_where_line(const char *what, CPUWhere *w)
     for (int i = 0; i < CPU_WHERES; i++) {
         all += w[i].n;
     }
-    for (int k = 0; k < 7 && all >= 50 && pos < 300; k++) {
+    for (int k = 0; k < 7 && all >= cpu_where_min && pos < 300; k++) {
         int best = 0;
         const char *name;
 
@@ -400,13 +443,137 @@ static void cpu_where_line(const char *what, CPUWhere *w)
     memset(w, 0, CPU_WHERES * sizeof(*w));
 }
 
+/* The programs of the graphics card: pictures wait while one is made, and while it draws for the first time */
+static void cpu_programs_line(void)
+{
+    static struct uwp_gl_count made, first, slow;
+    static unsigned early, again;
+    struct uwp_gl_count m = uwp_gl_made, f = uwp_gl_first, l = uwp_gl_slow;
+    unsigned e = uwp_present_early, r = uwp_present_again;
+
+    if (m.n != made.n || f.n != first.n || l.n != slow.n) {
+        fprintf(stderr, "graphics: %u new programs in %u ms, the longest %u ms; %u drew for the first time in %u ms, "
+                "the longest %u ms; %u other draws took more than 3 ms, together %u ms, the longest %u ms\n",
+                m.n - made.n, (m.us - made.us) / 1000, m.max / 1000, f.n - first.n, (f.us - first.us) / 1000,
+                f.max / 1000, l.n - slow.n, (l.us - slow.us) / 1000, l.max / 1000);
+        fflush(stderr);
+    }
+    if (e != early) {
+        fprintf(stderr, "screen: %u pictures came before it was ready for the next one, %u of them were shown a little later\n",
+                e - early, r - again);
+        fflush(stderr);
+    }
+    early = e;
+    again = r;
+    made = m;
+    first = f;
+    slow = l;
+    uwp_gl_made.max = uwp_gl_first.max = uwp_gl_slow.max = 0;
+}
+
+#ifdef _WIN32
+/* In util/main-loop.c, see native/patch_qemu_mainloop.py */
+extern unsigned uwp_loop_rounds, uwp_tick_waits, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
+extern int64_t uwp_net_ns;
+/* How often these threads were seen on each CPU of the Xbox */
+extern unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];
+extern unsigned long uwp_main_id, uwp_gpu_id;
+
+/*
+ * The real work of the threads, as Windows counts it.  The looks of cpu_times_thread() come with the ticks of the clock,
+ * and most of the work of the main thread comes right after them, too: they find it at work more often than it is.
+ */
+static void cpu_real_line(bool print)
+{
+    static ULONG64 last[8], last_clock;
+    ULONG64 now[8] = { 0 }, clock = cpu_get_host_ticks();
+    DWORD id[8] = { uwp_main_id, uwp_gpu_id };
+    double all = clock - last_clock;
+    char text[120] = "";
+    int n = 2, len = 0;
+    CPUState *cs;
+
+    WITH_RCU_READ_LOCK_GUARD() {
+        CPU_FOREACH(cs) {
+            if (n < ARRAY_SIZE(id)) {
+                id[n++] = cs->thread_id;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        HANDLE h = id[i] ? OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id[i]) : NULL;
+
+        if (h) {
+            QueryThreadCycleTime(h, &now[i]);
+            CloseHandle(h);
+        }
+        if (i >= 2) {
+            len += snprintf(text + len, sizeof(text) - len, " %.0f%%", 100 * (now[i] - last[i]) / all);
+        }
+    }
+    if (print) {
+        fprintf(stderr, "time, as Windows counts it: main thread %.1f%%, graphics thread %.1f%%, virtual CPUs%s\n",
+                100 * (now[0] - last[0]) / all, 100 * (now[1] - last[1]) / all, text);
+    }
+    memcpy(last, now, sizeof(last));
+    last_clock = clock;
+}
+
+static void cpu_places(const char *what, unsigned *n, unsigned *last)
+{
+    unsigned all = 0;
+    char text[200];
+    int len = 0;
+
+    for (int i = 0; i < 32; i++) {
+        all += n[i] - last[i];
+    }
+    for (int i = 0; i < 32 && len < 180; i++) {
+        unsigned part = all ? (100ull * (n[i] - last[i]) + all / 2) / all : 0;
+
+        if (part) {
+            len += snprintf(text + len, sizeof(text) - len, " %d (%u%%)", i, part);
+        }
+        last[i] = n[i];
+    }
+    if (len) {
+        fprintf(stderr, "%s was on CPU%s\n", what, text);
+    }
+}
+
+static void cpu_net_line(double secs)
+{
+    static unsigned rounds, ticks, looks, why[6], main_last[32], gpu_last[32];
+    static int64_t ns;
+    unsigned r = uwp_loop_rounds, l = uwp_net_looks, k = uwp_tick_waits;
+    int64_t t = uwp_net_ns;
+
+    fprintf(stderr, "main loop: %.0f rounds/s, %.0f for a tick; network: %u connections (most %u), %.0f looks/s, %.1f us each "
+            "(rounds with it: news %u, more %u, guest %u, sending %u, time %u)\n",
+            (r - rounds) / secs, (k - ticks) / secs, uwp_net_count, uwp_net_most, (l - looks) / secs,
+            l != looks ? (t - ns) / 1000.0 / (l - looks) : 0, uwp_net_why[1] - why[1], uwp_net_why[2] - why[2],
+            uwp_net_why[3] - why[3], uwp_net_why[4] - why[4], uwp_net_why[5] - why[5]);
+    memcpy(why, uwp_net_why, sizeof(why));
+    cpu_places("main thread", uwp_main_cpu, main_last);
+    cpu_places("graphics thread", uwp_gpu_cpu, gpu_last);
+    rounds = r;
+    ticks = k;
+    looks = l;
+    ns = t;
+}
+#endif
+
 static void *cpu_times_thread(void *opaque)
 {
     static CPUWhere main_does[CPU_WHERES], gpu_does[CPU_WHERES], lock_of[CPU_WHERES], main_lock[CPU_WHERES];
+    static CPUWhere gl_does[CPU_WHERES];
     CPUTimes first = { .clock = get_clock() }, last = first, now = first;
     int minute = 0;
 
     rcu_register_thread();
+#ifdef _WIN32
+    cpu_real_line(false);
+#endif
     while (!qatomic_read(&cpu_times_quit)) {
         CPUState *cs;
         unsigned waiting = 0, gpu;
@@ -442,6 +609,9 @@ static void *cpu_times_thread(void *opaque)
         if (gpu) {
             cpu_where_add(gpu_does, gpu == 1 ? "other" : "gpu", (void *)(uintptr_t)(gpu == 1 ? 0 : gpu), 0, 1);
         }
+        if (gpu == 0x207) {
+            cpu_gl_add(gl_does, uwp_gl_cmd);
+        }
         if (uwp_main_busy && !strcmp(in, "lock")) {
             cpu_where_add(main_lock, !file ? "nobody" : line < 0 ? "gpu" : file,
                           file && line < 0 ? (void *)(uintptr_t)gpu : NULL, file && line > 0 ? line : 0, 1);
@@ -461,15 +631,22 @@ static void *cpu_times_thread(void *opaque)
         now.draws = uwp_draws;
         now.clock = get_clock();
         if (now.clock - last.clock >= 60 * NANOSECONDS_PER_SECOND) {
-            char what[24];
+            char what[24], text[80];
 
             snprintf(what, sizeof(what), "minute %d", ++minute);
             if (minute <= 120) {
+                fprintf(stderr, "memory: %s\n", uwp_memory_text(text, sizeof(text)));
                 cpu_times_line(what, &last, &now);
                 cpu_where_line("the CPUs waited for", lock_of);
                 cpu_where_line("the main thread waited for", main_lock);
                 cpu_where_line("the main thread did", main_does);
+#ifdef _WIN32
+                cpu_real_line(true);
+                cpu_net_line((now.clock - last.clock) / 1e9);
+#endif
                 cpu_where_line("the graphics thread did", gpu_does);
+                cpu_where_line("its drawing commands", gl_does);
+                cpu_programs_line();
             }
             last = now;
         }
@@ -477,7 +654,13 @@ static void *cpu_times_thread(void *opaque)
     cpu_times_line("all together", &first, &now);
     cpu_where_line("last minute, the CPUs waited for", lock_of);
     cpu_where_line("last minute, the main thread did", main_does);
+#ifdef _WIN32
+    cpu_real_line(true);
+    cpu_net_line(MAX(now.clock - last.clock, SCALE_MS) / 1e9);
+#endif
     cpu_where_line("last minute, the graphics thread did", gpu_does);
+    cpu_where_line("last minute, its drawing commands", gl_does);
+    cpu_programs_line();
     rcu_unregister_thread();
     return NULL;
 }
