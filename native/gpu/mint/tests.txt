@@ -1,4 +1,3 @@
-# the finished package of build 89: how long the Steam client needs for its start; without and with saved code of the time before
+# which code runs while the Steam client starts, and why is it translated again?
 # engine|seconds|script|variables|boot
-turbo|1800|steamstart.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=store.bin|c
-turbo|1800|steamstart.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=store.bin|c
+quick|1500|steamprof.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 PROF=1|c
