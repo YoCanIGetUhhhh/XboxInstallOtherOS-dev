@@ -2133,6 +2133,46 @@ namespace XboxVmHost
             await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
         }
 
+        // Ctrl + Alt + Shift + E, pressed twice: takes the ISO file out of the virtual drive and restarts, so that the system
+        // on the disk starts. For installers that end with "remove the installation medium".
+        private DateTime _ejectAsked;
+        private bool _ejecting;
+        private async void EjectIso()
+        {
+            if (_ejecting || _stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
+            if (_curArgs == null || Array.IndexOf(_curArgs, "-cdrom") < 0) { ShowVmNote("There is no ISO file in the drive."); return; }
+            if ((DateTime.UtcNow - _ejectAsked).TotalSeconds > 10)
+            {
+                _ejectAsked = DateTime.UtcNow;
+                ShowVmNote("Is the installation finished? Then press Ctrl + Alt + Shift + E again:\nthe ISO file is taken out and the installed system starts.");
+                return;
+            }
+            _ejecting = true;
+            ReleaseModifiers();
+            ShowVmNote("The ISO file is taken out, and the virtual PC restarts...");
+            string said = await System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    // Linux writes its files to the disk first
+                    foreach (string k in new[] { "s", "u" })
+                    {
+                        if (Hmp("sendkey alt-sysrq-" + k, 3000) == null) return "QEMU does not answer";
+                        System.Threading.Thread.Sleep(1500);
+                    }
+                    string r = Hmp("eject -f ide1-cd0", 5000);
+                    if (r == null) return "QEMU does not answer";
+                    if (r.Trim().Length > 0) return r.Trim();
+                    return Hmp("system_reset", 5000) == null ? "QEMU does not answer" : null;
+                }
+                catch (Exception ex) { return ex.Message; }
+            });
+            _ejecting = false;
+            _ejectAsked = DateTime.MinValue;
+            Log(said == null ? "The ISO file was taken out and the virtual PC restarted." : "The ISO file could not be taken out: " + said);
+            if (said != null) ShowVmNote("The ISO file could not be taken out: " + said);
+        }
+
         // Ctrl + Alt + Shift + B: two tones straight to the Xbox, not through Linux. If they can be heard, the Xbox plays sound.
         private void SoundTest()
         {
@@ -2363,6 +2403,14 @@ namespace XboxVmHost
             {
                 e.Handled = true;
                 if (!e.KeyStatus.WasKeyDown) RestartDesktop();
+                return;
+            }
+            // Take the ISO file out and restart: Ctrl + Alt + Shift + E
+            if (down && e.VirtualKey == VirtualKey.E && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) EjectIso();
                 return;
             }
             // Mouse for games on and off: Ctrl + Alt + Shift + M
