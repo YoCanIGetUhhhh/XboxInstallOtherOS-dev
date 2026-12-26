@@ -1,5 +1,7 @@
-# engine|angle suffix|smooth|variables for the engine|kernel arguments      (turbo = the engine of the finished package)
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=gltest,gltest32,d3d9test,d3d9test32,ddtest32 lim=150 shot=4
+# engine|angle suffix|smooth|variables for the engine|kernel arguments      (turbo = the finished package of build 89, quick = the engine of 1.2.116.0)
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
 turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
-turbo|_new|1|UWP_PANEL=1 RST=1 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/reboot.sh
-turbo|_new|1|UWP_PANEL=1 SND=2 UWP_SHOT_EVERY=5 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/aftergame.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816|script=http://10.0.2.2:8000/cmp.sh
+turbo|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/cmp.sh
