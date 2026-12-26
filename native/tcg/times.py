@@ -475,7 +475,7 @@ static void cpu_programs_line(void)
 
 #ifdef _WIN32
 /* In util/main-loop.c, see native/patch_qemu_mainloop.py */
-extern unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most;
+extern unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
 extern int64_t uwp_net_ns;
 /* How often these threads were seen on each CPU of the Xbox */
 extern unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];
@@ -504,14 +504,17 @@ static void cpu_places(const char *what, unsigned *n, unsigned *last)
 
 static void cpu_net_line(double secs)
 {
-    static unsigned rounds, looks, main_last[32], gpu_last[32];
+    static unsigned rounds, looks, why[6], main_last[32], gpu_last[32];
     static int64_t ns;
     unsigned r = uwp_loop_rounds, l = uwp_net_looks;
     int64_t t = uwp_net_ns;
 
-    fprintf(stderr, "main loop: %.0f rounds/s; network: %u connections (most %u), %.0f looks/s, %.1f us each\n",
+    fprintf(stderr, "main loop: %.0f rounds/s; network: %u connections (most %u), %.0f looks/s, %.1f us each "
+            "(news %u, more %u, new wish %u, sending %u, time %u)\n",
             (r - rounds) / secs, uwp_net_count, uwp_net_most, (l - looks) / secs,
-            l != looks ? (t - ns) / 1000.0 / (l - looks) : 0);
+            l != looks ? (t - ns) / 1000.0 / (l - looks) : 0, uwp_net_why[1] - why[1], uwp_net_why[2] - why[2],
+            uwp_net_why[3] - why[3], uwp_net_why[4] - why[4], uwp_net_why[5] - why[5]);
+    memcpy(why, uwp_net_why, sizeof(why));
     cpu_places("main thread", uwp_main_cpu, main_last);
     cpu_places("graphics thread", uwp_gpu_cpu, gpu_last);
     rounds = r;
@@ -607,6 +610,9 @@ static void *cpu_times_thread(void *opaque)
     cpu_times_line("all together", &first, &now);
     cpu_where_line("last minute, the CPUs waited for", lock_of);
     cpu_where_line("last minute, the main thread did", main_does);
+#ifdef _WIN32
+    cpu_net_line(MAX(now.clock - last.clock, SCALE_MS) / 1e9);
+#endif
     cpu_where_line("last minute, the graphics thread did", gpu_does);
     cpu_where_line("last minute, its drawing commands", gl_does);
     cpu_programs_line();

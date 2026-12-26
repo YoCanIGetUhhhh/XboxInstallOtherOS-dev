@@ -107,7 +107,10 @@ static int memory_process(void)
         info = k ? (void *)GetProcAddress(k, "K32GetProcessMemoryInfo") : NULL;
         qatomic_store_release(&known, true);
     }
-    return info && info(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&c, sizeof(c)) ? c.PrivateUsage >> 20 : 0;
+    if (!info || !info(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&c, sizeof(c))) {
+        return 0;
+    }
+    return (c.PrivateUsage ? c.PrivateUsage : c.WorkingSetSize) >> 20;      /* the second one is for Wine */
 #else
     /* only for tests */
     long all, here = 0;
@@ -488,8 +491,8 @@ static void valve_tick(void *opaque)
 {
     VirtIOBalloon *s = VIRTIO_BALLOON(opaque);
     VirtIODevice *vdev = VIRTIO_DEVICE(s);
-    static int64_t wait_until, moved, said;
-    static int last_lent, said_want;
+    static int64_t wait_until, moved, said, rest_until;
+    static int last_lent, said_want, lines;
     int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     int left = uwp_memory_left(), wanted = uwp_memory_wanted();
     int ram = get_current_ram_size() >> 20, most = MAX(MIN(ram / 3, ram - 1280), 0);
@@ -515,13 +518,14 @@ static void valve_tick(void *opaque)
         last_lent = lent;
         moved = now;
     }
-    /* What Linux has not given yet, unless it seems to have nothing more */
+    /* What Linux has not given yet.  If it has nothing more, it is left alone for a while. */
     coming = want > lent ? want - lent : 0;
-    if (coming && now - moved > 4000) {
+    if (coming && now - moved > 3000) {
         want = lent;
         coming = 0;
+        rest_until = now + (left < 100 ? 3000 : 10000);
     }
-    if (left + coming < VALVE_LOW || left + coming < wanted) {
+    if ((left + coming < VALVE_LOW || left + coming < wanted) && now >= rest_until) {
         want = MAX(want, lent) + QEMU_ALIGN_UP(MAX(VALVE_GOAL, wanted + 160) - left - coming, 32);
         want = MIN(want, most);
         wait_until = now + 20000;
@@ -534,7 +538,7 @@ static void valve_tick(void *opaque)
     }
     if (want != old) {
         virtio_balloon_to_target(s, (ram_addr_t)(ram - want) << 20);
-        if (abs(want - said_want) >= 64 || (!want && said_want) || now - said > 60000) {
+        if (now - said > (++lines <= 40 ? 0 : 60000) && (abs(want - said_want) >= 64 || (!want && said_want))) {
             fprintf(stderr, "memory valve: Linux lends %d MB (%s)\\n", want, uwp_memory_text(text, sizeof(text)));
             fflush(stderr);
             said_want = want;

@@ -57,7 +57,7 @@ static uint64_t uwp_net_interest;   /* a hash of what the last look was for */
 static int uwp_net_found = 1;       /* its result */
 static int64_t uwp_net_last;        /* its time */
 /* For the log: rounds of the main loop, looks at the network and how long they took, connections */
-unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most;
+unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
 int64_t uwp_net_ns;
 
 static void uwp_net_has_news(void *opaque)
@@ -110,13 +110,16 @@ static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
 }
 
 /*
- * Is there a reason to ask Windows?  It has no event for "there is room for more" if the last piece was only sent in
- * part, so it is asked every time as long as something waits to be sent.  The time is for the case that an event is lost.
+ * Is there a reason to ask Windows?  1: it has news (the event), 2: there was something the last time, 3: QEMU waits for
+ * something else than before, 4: something waits to be sent (Windows has no event for "there is room for more" if the
+ * last piece was only sent in part), 5: some time has passed, in case an event got lost, 0: no.
  */
-static bool uwp_net_wanted(uint64_t interest, int64_t now)
+static int uwp_net_reason(uint64_t interest, int64_t now)
 {
-    return !uwp_net_event || uwp_net_news || uwp_net_found || uwp_wr.n || interest != uwp_net_interest ||
-           now - uwp_net_last > 20 * SCALE_MS;
+    int64_t since = now - uwp_net_last;
+
+    return !uwp_net_event || uwp_net_news ? 1 : uwp_net_found ? 2 : interest != uwp_net_interest ? 3 :
+           uwp_wr.n && since > SCALE_MS ? 4 : since > 20 * SCALE_MS ? 5 : 0;
 }
 
 static int uwp_net_look(uint64_t interest, int64_t now)
@@ -181,8 +184,10 @@ k = s.index(b, j)
 s = s[:j] + a + """    /* Without the lock: see native/patch_qemu_mainloop.py */
     if (nfds) {
         int64_t now = get_clock();
+        int reason = uwp_net_reason(interest, now);
 
-        if (uwp_net_wanted(interest, now)) {
+        if (reason) {
+            uwp_net_why[reason]++;
             select_ret = uwp_net_look(interest, now);
         }
         poll_timeout_ns = select_ret ? 0 : qemu_soonest_timeout(poll_timeout_ns, (uwp_wr.n ? 5 : 100) * SCALE_MS);
