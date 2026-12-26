@@ -1,4 +1,3 @@
-# programs that fill the memory of the app: the engine of 1.2.116.0, and the new one with the memory valve
+# the first start of Valve's Steam client up to its sign-in window, with no more memory than on the Xbox
 # engine|seconds|script|variables|boot
-turbo|1500|valve.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
-quick|1500|valve.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+quick|3600|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c

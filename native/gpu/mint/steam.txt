@@ -6,3 +6,5 @@
 126 click 120 703
 145 type wget -qO- 10.0.2.2:8000/steam.sh | sh
 148 key 28
+330 key 28
+350 key 28
