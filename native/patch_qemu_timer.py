@@ -8,8 +8,8 @@ measures both ways and writes one line to the log.
 
 On the Xbox such a timer comes with the ticks of the clock, too (1 ms takes 2.0 ms with it and 1.8 ms without it, in all logs,
 and a tick comes every 2.00 ms), and every call into the system costs a lot there: 72 to 80 % of the times when a look at the
-main thread found it at work, it was setting this timer (log of 1.2.118.0). If it is no better, the timer is only set once and
-then comes with every tick by itself. The main loop waits for the next tick if something is due in less time than there is between
+main thread found it at work, it was setting this timer (log of 1.2.118.0; the same programs on a test machine: a tenth of that
+time). If it is no better, a normal timer is set once, which then comes with every tick by itself. The main loop waits for the next tick if something is due in less time than there is between
 two ticks, and otherwise with a time limit that is not too long. A virtual CPU that sets a timer (Linux does that all the time) only has to
 wake the main thread if that would not wake up with the next tick anyway."""
 
@@ -43,11 +43,47 @@ bool uwp_timer_needless(void)
     return uwp_main_self ? uwp_ticks : qatomic_read(&uwp_tick_wait);
 }
 
+/* Does this timer come by itself with every tick of the clock?  Returns the time between two ticks in ms, 0 if it does not work. */
+static double uwp_timer_every_tick(HANDLE timer)
+{
+    LARGE_INTEGER freq, a, b, due = { .QuadPart = -10000 };
+    bool ok = timer && SetWaitableTimer(timer, &due, 1, NULL, NULL, FALSE) && WaitForSingleObject(timer, 50) == WAIT_OBJECT_0;
+
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&a);
+    for (int i = 0; ok && i < 10; i++) {
+        ok = WaitForSingleObject(timer, 50) == WAIT_OBJECT_0;
+    }
+    QueryPerformanceCounter(&b);
+    return ok ? 100.0 * (b.QuadPart - a.QuadPart) / freq.QuadPart : 0;
+}
+
+/* What does it cost to set a timer?  In us. */
+static double uwp_timer_cost(HANDLE timer)
+{
+    LARGE_INTEGER freq, a, b, due = { .QuadPart = -100000 };
+    const int n = 20;
+
+    if (!timer) {
+        return 0;
+    }
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&a);
+    for (int i = 0; i < n; i++) {
+        due.QuadPart -= 1000;
+        SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE);
+    }
+    QueryPerformanceCounter(&b);
+    CancelWaitableTimer(timer);
+    return 1e6 * (b.QuadPart - a.QuadPart) / freq.QuadPart / n;
+}
+
 static void uwp_timer_init(void)
 {
     LARGE_INTEGER freq, a, b, due = { .QuadPart = -10000 };
     int64_t tick = 0, exact = 0;
     const int n = 4;
+    HANDLE normal;
     wchar_t off[8];
     wchar_t mode = GetEnvironmentVariableW(L"UWP_TIMER", off, ARRAY_SIZE(off)) == 1 ? off[0] : 0;
 
@@ -83,20 +119,31 @@ static void uwp_timer_init(void)
     } else {
         fprintf(stderr, "timers: 1 ms takes %.2f ms, there is no exact timer\n", 1000.0 * tick / freq.QuadPart / n);
     }
-    if (uwp_timer && (mode == L'2' || (mode != L'1' && exact * 10 > tick * 9)) &&
-        SetWaitableTimer(uwp_timer, &due, 1, NULL, NULL, FALSE)) {
-        bool ok = WaitForSingleObject(uwp_timer, 50) == WAIT_OBJECT_0;
-        double ms;
+    normal = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    fprintf(stderr, "timers: setting the exact timer takes %.1f us, a normal one %.1f us\n", uwp_timer_cost(uwp_timer), uwp_timer_cost(normal));
+    if (mode == L'2' || (mode != L'0' && mode != L'1' && (!uwp_timer || exact * 10 > tick * 9))) {
+        double most = mode == L'2' ? 4 : 2.6;       /* the tick of the Xbox comes every 2.0 ms */
+        double ms = uwp_timer_every_tick(normal);
+        const char *kind = "normal";
 
-        QueryPerformanceCounter(&a);
-        for (int i = 0; ok && i < 10; i++) {
-            ok = WaitForSingleObject(uwp_timer, 50) == WAIT_OBJECT_0;
+        uwp_ticks = ms > 0 && ms < most;
+        if (uwp_ticks) {
+            HANDLE h = uwp_timer;
+
+            uwp_timer = normal;
+            normal = h;
+        } else if (uwp_timer) {
+            fprintf(stderr, "timers: a normal timer comes every %.2f ms\n", ms);
+            ms = uwp_timer_every_tick(uwp_timer);
+            uwp_ticks = ms > 0 && ms < most;
+            kind = "exact";
         }
-        QueryPerformanceCounter(&b);
-        ms = 100.0 * (b.QuadPart - a.QuadPart) / freq.QuadPart;
-        uwp_ticks = ok && ms < (mode == L'2' ? 4 : 2.6);      /* Xbox: 2.0 */
         uwp_tick_ns = MAX((int64_t)(ms * SCALE_MS), SCALE_MS);
-        fprintf(stderr, "timers: a tick comes every %.2f ms, %s\n", ms, uwp_ticks ? "so the exact timer is not needed" : "that is not enough");
+        fprintf(stderr, "timers: a tick comes every %.2f ms (%s timer), %s\n", ms, kind,
+                uwp_ticks ? "so no timer has to be set" : "that is not enough");
+    }
+    if (normal) {
+        CloseHandle(normal);
     }
     fflush(stderr);
 }
