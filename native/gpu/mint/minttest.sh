@@ -29,4 +29,6 @@ for f in sorted(glob.glob("shots/*.bmp")):
     print("XFF 0 SHOTEND " + n)
 PY
 grep -a "script\|^memory\|returned" runner.txt | uniq | tail -80; grep -av "Supports readback\|Host feature\|egl: context\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; echo "--- in time order:"; grep -a "^time, \|^graphics\|gputime\|^video\|^memory\|^main \|^screen" out.txt | cut -c1-400; ls -las vm2.img; python -c "import ctypes;h=ctypes.c_ulong();f=ctypes.windll.kernel32.GetCompressedFileSizeW;f.restype=ctypes.c_ulong;l=f('vm2.img',ctypes.byref(h));print('space used by the disk file: %.2f GB'%(((h.value<<32)+l)/2**30))"
-[ -f prof.bin ] && { ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" 2>&1 | cut -c1-260 | head -400; }
+if [ -f prof.bin ]; then ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" 2>&1 | cut -c1-260 | head -400; fi
+python "$(dirname "$0")/../names.py" out.txt "app/qemu_$E.dll" 2>&1 | tail -12
+exit 0
