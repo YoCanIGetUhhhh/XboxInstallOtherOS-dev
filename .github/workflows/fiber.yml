@@ -1,0 +1,12 @@
+name: Small memory check
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/fiber/fib.c]
+jobs:
+  fiber:
+    runs-on: windows-latest
+    defaults: {run: {shell: bash}}
+    steps:
+      - uses: actions/checkout@v4
+      - run: gcc -O1 -o fib.exe native/gpu/fiber/fib.c -lpsapi -lws2_32 && ./fib.exe | tee out.txt && while read l; do echo "::notice::$l"; done < out.txt
