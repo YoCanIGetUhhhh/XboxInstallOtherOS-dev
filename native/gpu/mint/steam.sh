@@ -6,8 +6,10 @@ echo test | sudo -S true 2>/dev/null; (while sleep 40; do sudo -n true; done) &
 xset s off -dpms 2>/dev/null; pkill -f mintwelcome; pkill -f mintreport; pkill -f mintUpdate
 wget -qO many.py $H/many.py; python3 many.py > c.txt 2>&1; post c.txt connections
 # the network by itself: answers one after the other, down, up, with readers that are slow, and all together
-wget -qO gtool $H/gtool && chmod +x gtool && { ./gtool conn 40 9001; ./gtool conn 300 9001; ./gtool lat 3000 9001; ./gtool pat down 300 9001 0; ./gtool pat up 200 9001 0; ./gtool pat down 20 9001 5000; ./gtool pat up 20 9001 5000; ./gtool pat up 5 9001 60000
+wget -qO gtool $H/gtool && chmod +x gtool && { ./gtool ref 9001 9; ./gtool ref 9 40; ./gtool ref 1 40; ./gtool conn 40 9001; ./gtool conn 300 9001; ./gtool lat 3000 9001; ./gtool pat down 300 9001 0; ./gtool pat up 200 9001 0; ./gtool pat down 20 9001 5000; ./gtool pat up 20 9001 5000; ./gtool pat up 5 9001 60000
   ./gtool pat down 60 9001 2000 & ./gtool pat up 40 9001 2000 & ./gtool pat down 200 9001 0 & ./gtool pat up 100 9001 0 & wait; ./gtool lat 3000 9001; } > n.txt 2>&1; post n.txt network
+# how exact are sleeps, how much work gets done, and how many clock interrupts does that need?
+{ for us in 100 500 1000 3300 16600; do ./gtool nap $us 200; done; ./gtool busy 5; ./gtool busy 5 & ./gtool busy 5 & ./gtool busy 5 & wait; } > z.txt 2>&1; post z.txt timers
 if ! command -v steam > /dev/null; then
   { echo "start $(up)"; for u in https://repo.steampowered.com/steam/archive/stable/steam_latest.deb https://cdn.fastly.steamstatic.com/client/installer/steam.deb; do wget -q -O steam.deb $u && break; done; ls -l steam.deb
     sudo -n apt-get update 2>&1 | tail -1; sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y ./steam.deb libgl1-mesa-dri:i386 libgl1:i386 2>&1 | grep -i "newly installed\|need to get\|disk space\|^E:\|error" | cut -c1-200; echo "installed $(up)"; } > a.txt 2>&1; post a.txt steam-install

@@ -74,6 +74,24 @@ int main(int c, char **v) {
         { double t = now(); char b[8]; int x = dial(port, 0); struct timeval tv = { 10 }; setsockopt(x, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv); int r = write(x, "x\n", 2) == 2 ? read(x, b, 8) : -1; printf("conn: one more: %s after %.3f s\n", r > 0 ? "answer" : "NO ANSWER", now() - t); }
         return ok != n;
     }
+    if (c > 3 && !strcmp(v[1], "ref")) {                /* ref PORT seconds : how long until a refused connection is known? */
+        double t0 = now(); int s = dial(atoi(v[2]), 1), e = 0; socklen_t l = sizeof e; struct pollfd p = { s, POLLOUT };
+        int r = poll(&p, 1, atoi(v[3]) * 1000); getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &l);
+        printf("ref: port %s: %s after %.2f s\n", v[2], r <= 0 ? "NOTHING" : e ? strerror(e) : "connected", now() - t0); return 0;
+    }
+    if (c > 3 && !strcmp(v[1], "nap")) {                /* nap us times : how late does a sleep end? */
+        int us = atoi(v[2]), n = atoi(v[3]); double all = 0, most = 0, t0 = now(); static double d[100000];
+        for (int i = 0; i < n; i++) { struct timespec t = { us / 1000000, us % 1000000 * 1000 }; double a = now(); clock_nanosleep(CLOCK_MONOTONIC, 0, &t, 0); d[i] = (now() - a) * 1e3 - us / 1e3; all += d[i]; if (d[i] > most) most = d[i]; }
+        for (int i = 0; i < n; i++) for (int j = i + 1; j < n && i <= n * 9 / 10; j++) if (d[j] < d[i]) { double x = d[i]; d[i] = d[j]; d[j] = x; }
+        printf("nap: %6.2f ms, late by %.2f ms on average, half of them %.2f, 90%% %.2f, most %.2f (%d in %.1f s)\n", us / 1e3, all / n, d[n / 2], d[n * 9 / 10], most, n, now() - t0); return 0;
+    }
+    if (c > 2 && !strcmp(v[1], "busy")) {                /* busy seconds : how much work gets done, how many clock interrupts? */
+        double end = now() + atof(v[2]), t0 = now(); unsigned long x = 1, k = 0; long a = 0, b = 0; char l[400]; FILE *f = fopen("/proc/interrupts", "r");
+        while (fgets(l, 400, f)) if (strstr(l, "LOC:")) sscanf(strstr(l, "LOC:") + 4, "%ld", &a), a += strtol(strstr(l, "LOC:") + 4 + 12, 0, 10); fclose(f);
+        while (now() < end) { for (int i = 0; i < 20000; i++) x = x * 6364136223846793005ul + (x >> 33); k++; }
+        f = fopen("/proc/interrupts", "r"); while (fgets(l, 400, f)) if (strstr(l, "LOC:")) sscanf(strstr(l, "LOC:") + 4, "%ld", &b), b += strtol(strstr(l, "LOC:") + 4 + 12, 0, 10); fclose(f);
+        printf("busy: %.0f units/s, %.0f clock interrupts/s%s\n", k / (now() - t0), (b - a) / (now() - t0), x ? "" : " "); return 0;
+    }
     if (c > 3 && !strcmp(v[1], "lat")) {                 /* lat N port */
         int n = atoi(v[2]), s = dial(atoi(v[3]), 0); char b[8]; double t0 = now();
         for (int i = 0; i < n; i++) { if (write(s, "y\n", 2) != 2 || read(s, b, 8) <= 0) { puts("lat: failed"); return 1; } }
