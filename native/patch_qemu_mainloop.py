@@ -13,6 +13,8 @@ Xbox half of the time that they waited for this lock, the main thread had it whi
   5. Windows: an fd_set has room for 64 sockets, and FD_SET forgets the rest without a word.  The virtual network has one
      for each connection and for each question to the name server, so from the 65th on some never got an answer: a browser
      or Steam has more.  Now there is room for 4096.
+     And if a connection was refused, Windows says so in a place where QEMU did not look, so a program in the guest waited
+     for minutes.  Now it knows at once (the other half of this is send() in uwp_shim.c).
   6. Windows: in every round, thousands of times per second, the main thread went through all of them and asked Windows for
      news (on the Xbox that took up to two thirds of its time).  But most rounds are for a timer of the guest.  Windows
      tells it with an event when there is something, so now the network is left out of a round unless that event has come,
@@ -58,7 +60,7 @@ static bool uwp_net_touched = true; /* the guest has sent something, or the netw
 static bool uwp_net_quiet;          /* the last time there was nothing */
 static int uwp_net_reason;          /* why it is part of this round: 1 news, 2 there was more, 3 touched, 4 sending, 5 time */
 static bool uwp_net_full;           /* the network is part of this round */
-static bool uwp_net_sending;        /* something waits until Windows has room for it */
+static int uwp_net_sending;         /* ms: something waits until Windows has room for it, or for a new connection */
 static int64_t uwp_net_until;       /* when it is part of a round again in any case */
 static uint64_t uwp_net_interest;   /* a hash of what the last look was for */
 static int uwp_net_found = 1;       /* its result */
@@ -128,7 +130,10 @@ static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
     uint64_t h = pollfds->len;
 
     uwp_rd.n = uwp_wr.n = uwp_ex.n = 0;
-    uwp_net_sending = false;
+    if (!uwp_net_full) {
+        return 0;
+    }
+    uwp_net_sending = 0;
     for (int i = 0; i < pollfds->len; i++) {
         GPollFD *p = &g_array_index(pollfds, GPollFD, i);
         SOCKET s = (SOCKET)p->fd;
@@ -139,23 +144,44 @@ static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
         if ((p->events & G_IO_OUT) && uwp_wr.n < UWP_SOCKETS) {
             uwp_wr.s[uwp_wr.n++] = s;
             /*
-             * Windows has an event for a new connection (this is what the library asks for then), but none for "there
-             * is room for more" if the last piece was only sent in part.
+             * Windows has no event for "there is room for more" if the last piece was only sent in part, so it is asked
+             * every ms.  Without G_IO_IN it is nearly always a new connection.  That has an event, and it can take long.
              */
-            uwp_net_sending |= (p->events & (G_IO_OUT | G_IO_IN | G_IO_HUP)) != (G_IO_OUT | G_IO_HUP);
+            uwp_net_sending = (p->events & G_IO_IN) || uwp_net_sending == 1 ? 1 : 10;
         }
-        if ((p->events & G_IO_PRI) && uwp_ex.n < UWP_SOCKETS) {
+        /* This is also where Windows says that a new connection was refused. */
+        if ((p->events & G_IO_PRI || (p->events & (G_IO_OUT | G_IO_IN)) == G_IO_OUT) && uwp_ex.n < UWP_SOCKETS) {
             uwp_ex.s[uwp_ex.n++] = s;
         }
         h = (h ^ ((uint64_t)s << 8 | (p->events & 255))) * 0x9e3779b97f4a7c15ull;
         h ^= h >> 29;
     }
     *interest = h;
-    if (uwp_net_full) {
-        uwp_net_count = pollfds->len;
-        uwp_net_most = MAX(uwp_net_most, uwp_net_count);
-    }
+    uwp_net_count = pollfds->len;
+    uwp_net_most = MAX(uwp_net_most, uwp_net_count);
     return uwp_rd.n + uwp_wr.n + uwp_ex.n;
+}
+
+/* What the last look has found */
+static void uwp_net_results(GArray *pollfds)
+{
+    for (int i = 0; i < pollfds->len; i++) {
+        GPollFD *p = &g_array_index(pollfds, GPollFD, i);
+        SOCKET s = (SOCKET)p->fd;
+        int revents = 0;
+
+        if (uwp_rd.n && FD_ISSET(s, (fd_set *)&uwp_rd)) {
+            revents |= G_IO_IN;
+        }
+        if (uwp_wr.n && FD_ISSET(s, (fd_set *)&uwp_wr)) {
+            revents |= G_IO_OUT;
+        }
+        if (uwp_ex.n && FD_ISSET(s, (fd_set *)&uwp_ex)) {
+            /* A new connection that was refused is ready, too: then the network library asks for the reason. */
+            revents |= p->events & G_IO_PRI ? G_IO_PRI : G_IO_OUT;
+        }
+        p->revents = revents & p->events;
+    }
 }
 
 static int uwp_net_look(void)
@@ -175,13 +201,16 @@ static int G_GNUC_UNUSED pollfds_fill(GArray *pollfds, fd_set *rfds, fd_set *wfd
                         fd_set *xfds)
 {
 """, "network connections, more than 64")
+patch(LOOP, """static void pollfds_poll(GArray *pollfds, int nfds, fd_set *rfds,
+""", """static void G_GNUC_UNUSED pollfds_poll(GArray *pollfds, int nfds, fd_set *rfds,
+""", "network connections, not used")
 patch(LOOP, """    static struct timeval tv0;
     fd_set rfds, wfds, xfds;
     int nfds;
 
     g_main_context_acquire(context);
 """, """    unsigned nfds;
-    uint64_t interest;
+    uint64_t interest = 0;
 
     uwp_loop_rounds++;
     g_main_context_acquire(context);
@@ -233,15 +262,15 @@ s = s[:j] + a + """    /* Without the lock: see native/patch_qemu_mainloop.py */
         if (select_ret) {
             poll_timeout_ns = 0;
         } else if (uwp_net_sending) {
-            uwp_net_until = MIN(uwp_net_until, get_clock() + SCALE_MS);
-            poll_timeout_ns = qemu_soonest_timeout(poll_timeout_ns, SCALE_MS);
+            uwp_net_until = MIN(uwp_net_until, get_clock() + uwp_net_sending * SCALE_MS);
+            poll_timeout_ns = qemu_soonest_timeout(poll_timeout_ns, uwp_net_sending * SCALE_MS);
         } else if (nfds) {
             poll_timeout_ns = qemu_soonest_timeout(poll_timeout_ns, 50 * SCALE_MS);
         }
     }
 
 """ + s[j + len(a):k] + b + """    if (select_ret > 0) {
-        pollfds_poll(gpollfds, 0, (fd_set *)&uwp_rd, (fd_set *)&uwp_wr, (fd_set *)&uwp_ex);
+        uwp_net_results(gpollfds);
     }
 """ + s[k + len(b):]
 open(root + LOOP, "w", encoding="utf-8", newline="\n").write(s)
