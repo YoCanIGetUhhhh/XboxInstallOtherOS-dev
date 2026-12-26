@@ -1,0 +1,8 @@
+# started in the installed Mint
+60 shot login
+61 type test
+62 key 28
+125 shot desktop
+126 click 120 703
+145 type wget -qO- 10.0.2.2:8000/proton.sh | sh
+148 key 28

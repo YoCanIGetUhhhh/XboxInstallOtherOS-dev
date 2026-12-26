@@ -4,6 +4,8 @@
 E=$1; T=$2; S=$3; V=$4; B=${5:-d}
 CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
 for x in $V; do case $x in EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; VALVE=*) VALVE="-device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11";; esac; done
+# PROF=1: a profile of the virtual CPUs (only with a quick engine)
+rm -f prof.bin; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$(cygpath -m "$PWD")/prof.bin";; esac
 cp -f gpu_runner.exe app/; rm -rf out.txt runner.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
 [ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s ${DISKGB:-40}G vm2.img; }
 CD="-cdrom $W/mint.iso -boot order=d,menu=on"; [ "$B" = c ] && CD="-boot order=c"
@@ -27,3 +29,4 @@ for f in sorted(glob.glob("shots/*.bmp")):
     print("XFF 0 SHOTEND " + n)
 PY
 grep -a "script\|^memory\|returned" runner.txt | uniq | tail -80; grep -av "Supports readback\|Host feature\|egl: context\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; echo "--- in time order:"; grep -a "^time, \|^graphics\|gputime\|^video\|^memory\|^main \|^screen" out.txt | cut -c1-400; ls -las vm2.img; python -c "import ctypes;h=ctypes.c_ulong();f=ctypes.windll.kernel32.GetCompressedFileSizeW;f.restype=ctypes.c_ulong;l=f('vm2.img',ctypes.byref(h));print('space used by the disk file: %.2f GB'%(((h.value<<32)+l)/2**30))"
+[ -f prof.bin ] && { ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" 2>&1 | cut -c1-260 | head -400; }
