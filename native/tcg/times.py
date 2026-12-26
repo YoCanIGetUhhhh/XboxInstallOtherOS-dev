@@ -473,7 +473,7 @@ static void cpu_programs_line(void)
 
 #ifdef _WIN32
 /* In util/main-loop.c, see native/patch_qemu_mainloop.py */
-extern unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
+extern unsigned uwp_loop_rounds, uwp_tick_waits, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
 extern int64_t uwp_net_ns;
 /* How often these threads were seen on each CPU of the Xbox */
 extern unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];
@@ -502,20 +502,21 @@ static void cpu_places(const char *what, unsigned *n, unsigned *last)
 
 static void cpu_net_line(double secs)
 {
-    static unsigned rounds, looks, why[6], main_last[32], gpu_last[32];
+    static unsigned rounds, ticks, looks, why[6], main_last[32], gpu_last[32];
     static int64_t ns;
-    unsigned r = uwp_loop_rounds, l = uwp_net_looks;
+    unsigned r = uwp_loop_rounds, l = uwp_net_looks, k = uwp_tick_waits;
     int64_t t = uwp_net_ns;
 
-    fprintf(stderr, "main loop: %.0f rounds/s; network: %u connections (most %u), %.0f looks/s, %.1f us each "
+    fprintf(stderr, "main loop: %.0f rounds/s, %.0f for a tick; network: %u connections (most %u), %.0f looks/s, %.1f us each "
             "(rounds with it: news %u, more %u, guest %u, sending %u, time %u)\n",
-            (r - rounds) / secs, uwp_net_count, uwp_net_most, (l - looks) / secs,
+            (r - rounds) / secs, (k - ticks) / secs, uwp_net_count, uwp_net_most, (l - looks) / secs,
             l != looks ? (t - ns) / 1000.0 / (l - looks) : 0, uwp_net_why[1] - why[1], uwp_net_why[2] - why[2],
             uwp_net_why[3] - why[3], uwp_net_why[4] - why[4], uwp_net_why[5] - why[5]);
     memcpy(why, uwp_net_why, sizeof(why));
     cpu_places("main thread", uwp_main_cpu, main_last);
     cpu_places("graphics thread", uwp_gpu_cpu, gpu_last);
     rounds = r;
+    ticks = k;
     looks = l;
     ns = t;
 }
