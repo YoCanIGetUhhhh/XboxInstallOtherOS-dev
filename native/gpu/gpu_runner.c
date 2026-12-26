@@ -413,7 +413,7 @@ static DWORD WINAPI app_thread(void *u)
     void (*mousef)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_mouse");
     int (*wish)(int) = (void *)GetProcAddress(engine, "qemu_dll_mouse_wish"), (*ptr)(int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer");
     int (*ptrimg)(BYTE *, int, int *, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer_image");
-    int automode = 0, hand = 0, rel = 0, btn = 0, ptr_was = 0, ptr_shape = 0; double ax = 640, ay = 360; DWORD auto_at = 0;
+    int automode = 0, hand = 0, rel = 0, btn = 0, ptr_was = 0, ptr_shape = 0; double ax = 640, ay = 360; DWORD auto_at = 0; FILE *mlog = fopen("mouse.txt", "w"); if (!mlog) mlog = stdout;
     /* UWP_SCRIPT=<file>: lines "seconds abs x y buttons" (0..32767), "seconds click x y" (pixels of 1280 x 720), "seconds key number", "seconds shot name" */
     static struct { double t; char what[12]; int a, b, c; char n[40], line[200]; } sc[400]; int nsc = 0, isc = 0;
     if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); { char *q = strstr(l, sc[nsc].what) + strlen(sc[nsc].what) + 1; snprintf(sc[nsc].line, 200, "%s", q); sc[nsc].line[strcspn(sc[nsc].line, "\r\n")] = 0; } nsc++; } } if (f) fclose(f); }
@@ -444,7 +444,7 @@ static DWORD WINAPI app_thread(void *u)
                         int X = x - hx + i, Y = y - hy + j; BYTE *q = pic + (j * pw + i) * 4, *o = buf + (Y * w + X) * 4;
                         if (X >= 0 && Y >= 0 && X < w && Y < h) for (int k = 0; k < 3; k++) { int v = q[k] + o[k] * (255 - q[3]) / 255; o[k] = v > 255 ? 255 : v; }
                     }
-                    printf("pointer picture %d: %dx%d, tip %d,%d, at %d,%d\n", sh, pw, ph, hx, hy, x, y);
+                    fprintf(mlog, "pointer picture %d: %dx%d, tip %d,%d, at %d,%d\n", sh, pw, ph, hx, hy, x, y); fflush(mlog);
                 }
                 if (w > 0) save_bmp(sc[isc].n, buf, w, h);
             }
@@ -453,16 +453,16 @@ static DWORD WINAPI app_thread(void *u)
         }
         if (t >= auto_at) {
             FILE *f = fopen("auto.txt", "r"); int a = automode, b = hand;
-            if (f) { if (fscanf(f, "%d %d", &a, &b) == 2 && (a != automode || b != hand)) { printf("mouse %.1f: changes by itself %d, hand %d\n", t / 1000.0, a, b); fflush(stdout); } fclose(f); }
+            if (f) { if (fscanf(f, "%d %d", &a, &b) == 2 && (a != automode || b != hand)) { fprintf(mlog, "mouse %.1f: changes by itself %d, hand %d\n", t / 1000.0, a, b); fflush(mlog); } fclose(f); }
             automode = a; hand = b; auto_at = t + 500;
         }
         if (ptr) {
             int x = 0, y = 0, sh = 0, st = ptr(&x, &y, &sh);
-            if (st != ptr_was || (sh != ptr_shape && sh < 40)) { printf("mouse %.2f: pointer of Linux %s at %d,%d, picture %d\n", t / 1000.0, st == 1 ? "shown" : st == 2 ? "hidden" : "none", x, y, sh); fflush(stdout); }
+            if (st != ptr_was || (sh != ptr_shape && sh < 40)) { fprintf(mlog, "mouse %.2f: pointer of Linux %s at %d,%d, picture %d\n", t / 1000.0, st == 1 ? "shown" : st == 2 ? "hidden" : "none", x, y, sh); fflush(mlog); }
             ptr_was = st; ptr_shape = sh;
             if (wish && rel != (automode ? wish(rel) : 0)) {
                 rel = !rel; if (!rel && st == 1) { ax = x; ay = y; }
-                printf("mouse %.2f: now %s\n", t / 1000.0, rel ? "FOR GAMES" : "NORMAL"); fflush(stdout);
+                fprintf(mlog, "mouse %.2f: now %s\n", t / 1000.0, rel ? "FOR GAMES" : "NORMAL"); fflush(mlog);
             }
         }
         if (hand && absm && mousef) {
