@@ -1,4 +1,4 @@
-# settings that the app hands to Linux at the start (SMBIOS strings that systemd reads): with and without the one for Steam's memory (small)
+# settings that the app hands to Linux at the start (SMBIOS strings that systemd reads): with and without the one for Steam's memory (full)
 # engine|seconds|script|variables|boot
-turbo|800|given.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
-turbo|800|given.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-small.txt|c
+turbo|800|given.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
+turbo|800|given.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
