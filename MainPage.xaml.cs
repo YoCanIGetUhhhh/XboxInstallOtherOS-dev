@@ -2181,7 +2181,7 @@ namespace XboxVmHost
             }
             _ejecting = true;
             ReleaseModifiers();
-            ShowVmNote("The ISO file is taken out, and the virtual PC restarts...");
+            ShowVmNote("The ISO file is taken out, and the virtual PC restarts...\nThe old picture can stay for a moment.", 15000);
             string said = await System.Threading.Tasks.Task.Run(() =>
             {
                 try
