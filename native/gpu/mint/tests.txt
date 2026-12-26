@@ -1,3 +1,4 @@
-# a program that draws like the wrapper of an old DirectDraw game, on the graphics card and with the software renderer (build 90)
+# one line in /etc/environment for all Windows games in Steam (build 90)
 # engine|seconds|script|variables|boot
-turbo|1500|wrap.txt|TBS=768 MEM=2816 EVERY=15 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|500|env1.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|600|env2.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
