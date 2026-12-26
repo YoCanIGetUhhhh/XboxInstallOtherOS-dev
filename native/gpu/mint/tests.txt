@@ -1,8 +1,3 @@
-# the finished package of build 90: the Steam client in the first and second start of Linux (with saved code), full memory, network,
-# and the steps for games as far as they go without an account
+# the old 32-bit client of Steam was started once: what does the normal start do afterwards, and what repairs it?
 # engine|seconds|script|variables|boot
-turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin|c
-turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin|c
-turbo|1200|valve.txt|TBS=768 MEM=2816 EVERY=20 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|3000|games.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|3600|steamold.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
