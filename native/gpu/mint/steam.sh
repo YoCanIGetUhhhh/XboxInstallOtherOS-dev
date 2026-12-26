@@ -6,8 +6,8 @@ echo test | sudo -S true 2>/dev/null; (while sleep 40; do sudo -n true; done) &
 xset s off -dpms 2>/dev/null; pkill -f mintwelcome; pkill -f mintreport; pkill -f mintUpdate
 wget -qO many.py $H/many.py; python3 many.py > c.txt 2>&1; post c.txt connections
 # the network by itself: answers one after the other, down, up, with readers that are slow, and all together
-wget -qO gtool $H/gtool && chmod +x gtool && { ./gtool ref 9001 9; ./gtool ref 9 40; ./gtool ref 1 40; ./gtool conn 40 9001; ./gtool conn 300 9001; ./gtool lat 3000 9001; ./gtool pat down 300 9001 0; ./gtool pat up 200 9001 0; ./gtool pat down 20 9001 5000; ./gtool pat up 20 9001 5000; ./gtool pat up 5 9001 60000
-  ./gtool pat down 60 9001 2000 & ./gtool pat up 40 9001 2000 & ./gtool pat down 200 9001 0 & ./gtool pat up 100 9001 0 & wait; ./gtool lat 3000 9001; } > n.txt 2>&1; post n.txt network
+wget -qO gtool.bin $H/gtool && printf '#!/bin/sh\nexec timeout 60 /tmp/gtool.bin "$@"\n' > gtool && chmod +x gtool gtool.bin && { ./gtool ref 8001 9; ./gtool ref 9 40; ./gtool ref 1 40; ./gtool conn 40 8001; ./gtool conn 300 8001; ./gtool lat 3000 8001; ./gtool pat down 300 8001 0; ./gtool pat up 200 8001 0; ./gtool pat down 20 8001 5000; ./gtool pat up 20 8001 5000; ./gtool pat up 5 8001 60000
+  ./gtool pat down 60 8001 2000 & ./gtool pat up 40 8001 2000 & ./gtool pat down 200 8001 0 & ./gtool pat up 100 8001 0 & wait; ./gtool lat 3000 8001; } > n.txt 2>&1; post n.txt network
 # how exact are sleeps, how much work gets done, and how many clock interrupts does that need?
 { for us in 100 500 1000 3300 16600; do ./gtool nap $us 200; done; ./gtool busy 5; ./gtool busy 5 & ./gtool busy 5 & ./gtool busy 5 & wait; } > z.txt 2>&1; post z.txt timers
 if ! command -v steam > /dev/null; then

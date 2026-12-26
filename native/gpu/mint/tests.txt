@@ -1,6 +1,6 @@
-# the network, timers, and the second start of the Steam client: the engine of 1.2.116.0, and the new one in two ways
+# the network, timers, and the second start of the Steam client: the engine of 1.2.116.0 and the new one, two times each
 # engine|seconds|script|variables|boot
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=1|c
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c

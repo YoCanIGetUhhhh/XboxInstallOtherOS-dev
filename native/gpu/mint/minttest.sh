@@ -10,7 +10,9 @@ cp -f gpu_runner.exe app/; rm -rf out.txt runner.txt shots; mkdir shots; W=$(cyg
 [ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s ${DISKGB:-40}G vm2.img; }
 CD="-cdrom $W/mint.iso -boot order=d,menu=on"; [ "$B" = c ] && CD="-boot order=c"
 rm -f posted.txt; python "$(dirname "$0")/serve.py" "$(cygpath -m "$(dirname "$0")")" "$W" > /dev/null 2>&1 & WEB=$!
-python "$(cygpath -m "$(dirname "$0")")/netserve.py" 9001 > /dev/null 2>&1 & WEB="$WEB $!"
+rm -f netserve.txt; python "$(dirname "$0")/netserve.py" 8001 > netserve.txt 2>&1 & WEB="$WEB $!"
+sleep 3; cat netserve.txt; python -c "
+import socket; s = socket.create_connection(('127.0.0.1', 8001), 5); s.sendall(b'hello\n'); print('net server:', s.recv(20))"
 echo "=== Mint: engine $E, $T s, $S, $V, boot $B"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env UWP_GPU_TIMING=1 $V ${S:+UWP_SCRIPT=$W/$S} UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=${TBS:-512} -cpu $CPU -smp 3 -m ${MEM:-3072} -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
