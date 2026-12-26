@@ -31,7 +31,21 @@ static void memory_peak(void)
         printf("memory: %d MB at the most\n", (int)(j.PeakJobMemoryUsed >> 20));
     fflush(stdout);
 }
-
+/* What the app does once a second: it tells the engine how much memory is in use */
+static DWORD WINAPI memory_teller(void *engine)
+{
+    void (*tell)(int, int) = (void *)GetProcAddress((HMODULE)engine, "qemu_dll_memory");
+    typedef struct { DWORD cb, pf; SIZE_T v[9]; } Counters;    /* PROCESS_MEMORY_COUNTERS_EX: the last one is PrivateUsage */
+    BOOL (WINAPI *info)(HANDLE, void *, DWORD) = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetProcessMemoryInfo");
+    const char *e = getenv("UWP_JOB_MB");
+    printf("memory: the engine %s the numbers of the app\n", tell ? "takes" : "does not take"); fflush(stdout);
+    while (tell && info && e) {
+        Counters c = { sizeof c };
+        if (info(GetCurrentProcess(), &c, sizeof c)) tell((int)(c.v[8] >> 20) + 60, atoi(e));
+        Sleep(1000);
+    }
+    return 0;
+}
 
 /* ---- Where does the time go in the graphics library?  UWP_GLPROF=<file>
    Every function of the graphics library that the engine asks for (and D3DCompile, which the library itself asks for) is
@@ -513,6 +527,7 @@ int main(int argc, char **argv)
     prof_start();
     if (prof) printf("measuring: %d lookups replaced\n", replace_import(h, "GetProcAddress", (void *)my_gpa));
     f = (qemu_main_fn)GetProcAddress(h, "qemu_dll_main");
+    if (h) CreateThread(NULL, 0, memory_teller, h, 0, NULL);
     if (!f) { printf("qemu_dll_main not found\n"); return 4; }
     app_start(h);
     fflush(stdout);
