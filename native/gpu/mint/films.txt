@@ -1,0 +1,11 @@
+# started in the installed Mint
+60 shot login
+61 type test
+62 key 28
+125 shot desktop
+126 click 120 703
+145 type wget -qO- 10.0.2.2:8000/films.sh | sh
+148 key 28
+303 type Hello, this is a text that is typed into a page.
+312 type And this is the second line of it, a little longer than the first one.
+330 shot written

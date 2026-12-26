@@ -1,0 +1,2 @@
+<title>film</title><body style="margin:0;background:#224"><video id=v width=640 loop muted autoplay controls><source src="vp9_1080p30.webm" type="video/webm"></video>
+<script>setTimeout(()=>v.requestFullscreen().catch(e=>{document.title="film "+e}),5000); setInterval(()=>{ if(!document.title.includes("rror")) document.title="film "+v.videoWidth+" "+v.currentTime.toFixed(0)+(document.fullscreenElement?" FULL":"")},1000)</script>
