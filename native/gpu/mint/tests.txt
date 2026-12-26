@@ -1,3 +1,6 @@
-# the old 32-bit client of Steam was started once: two ways to repair it with the package of the distribution
+# the main loop with the ticks of a normal timer (Xbox) against the exact timer, on one machine: network, timers, Steam, then five starts of Steam
 # engine|seconds|script|variables|boot
-turbo|3500|steamfix.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=2|c
+quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=1|c
+quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=t2.bin UWP_TIMER=2|c
+quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=t1.bin UWP_TIMER=1|c
