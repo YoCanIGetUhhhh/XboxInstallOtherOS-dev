@@ -1546,6 +1546,7 @@ namespace XboxVmHost
                 return;
             }
             if (OldQcow2Refused()) return;
+            if (NothingToStart(DiskPath) && !await StartWithoutLoader()) return;
             if (!await ConfirmDiscardState()) return;
             var extra = new List<string>();
             AddDisk(extra, DiskPath, 0, true);
@@ -1556,6 +1557,37 @@ namespace XboxVmHost
             AddPointer(extra);
             AddSound(extra);
             StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
+        }
+
+        // The first 440 bytes of a disk are the program that starts the system on it. With nothing there the BIOS hangs with
+        // "Booting from Hard Disk..." and a blinking cursor: nothing is installed yet, or the installer left out the boot loader.
+        private static bool NothingToStart(string path)
+        {
+            try
+            {
+                var b = new byte[4096];
+                int n = 0, got;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    while (n < b.Length && (got = fs.Read(b, n, b.Length - n)) > 0) n += got;
+                if (n < 512) return false;
+                for (int i = 0; i < 440; i++) if (b[i] != 0) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private async Task<bool> StartWithoutLoader()
+        {
+            string t = MachineTitle();
+            var dlg = new ContentDialog
+            {
+                Title = t + " has nothing to start yet",
+                Content = new TextBlock { Text = "There is no boot loader on its disk. Either no system is installed yet, or the boot loader (GRUB) was turned off in the installer.\n\nPress Cancel, then \"Machine\" and \"Boot from ISO\", and install the system. Leave the option to install GRUB turned on.", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "Start it anyway",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close
+            };
+            try { return await dlg.ShowAsync() == ContentDialogResult.Primary; } catch { return true; }
         }
 
         private static string MachineTitle() { Machine m = ChosenMachine(); return m == null ? VmName : m.Title; }
@@ -2133,6 +2165,46 @@ namespace XboxVmHost
             await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
         }
 
+        // Ctrl + Alt + Shift + E, pressed twice: takes the ISO file out of the virtual drive and restarts, so that the system
+        // on the disk starts. For installers that end with "remove the installation medium".
+        private DateTime _ejectAsked;
+        private bool _ejecting;
+        private async void EjectIso()
+        {
+            if (_ejecting || _stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
+            if (_curArgs == null || Array.IndexOf(_curArgs, "-cdrom") < 0) { ShowVmNote("There is no ISO file in the drive."); return; }
+            if ((DateTime.UtcNow - _ejectAsked).TotalSeconds > 10)
+            {
+                _ejectAsked = DateTime.UtcNow;
+                ShowVmNote("Is the installation finished? Then press Ctrl + Alt + Shift + E again:\nthe ISO file is taken out and the installed system starts.", 9000);
+                return;
+            }
+            _ejecting = true;
+            ReleaseModifiers();
+            ShowVmNote("The ISO file is taken out, and the virtual PC restarts...\nThe old picture can stay for a moment.", 15000);
+            string said = await System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    // Linux writes its files to the disk first
+                    foreach (string k in new[] { "s", "u" })
+                    {
+                        if (Hmp("sendkey alt-sysrq-" + k, 3000) == null) return "QEMU does not answer";
+                        System.Threading.Thread.Sleep(1500);
+                    }
+                    string r = Hmp("eject -f ide1-cd0", 5000);
+                    if (r == null) return "QEMU does not answer";
+                    if (r.Trim().Length > 0) return r.Trim();
+                    return Hmp("system_reset", 5000) == null ? "QEMU does not answer" : null;
+                }
+                catch (Exception ex) { return ex.Message; }
+            });
+            _ejecting = false;
+            _ejectAsked = DateTime.MinValue;
+            Log(said == null ? "The ISO file was taken out and the virtual PC restarted." : "The ISO file could not be taken out: " + said);
+            if (said != null) ShowVmNote("The ISO file could not be taken out: " + said);
+        }
+
         // Ctrl + Alt + Shift + B: two tones straight to the Xbox, not through Linux. If they can be heard, the Xbox plays sound.
         private void SoundTest()
         {
@@ -2365,6 +2437,14 @@ namespace XboxVmHost
                 if (!e.KeyStatus.WasKeyDown) RestartDesktop();
                 return;
             }
+            // Take the ISO file out and restart: Ctrl + Alt + Shift + E
+            if (down && e.VirtualKey == VirtualKey.E && KeyDownNow(w, VirtualKey.Control) &&
+                KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
+            {
+                e.Handled = true;
+                if (!e.KeyStatus.WasKeyDown) EjectIso();
+                return;
+            }
             // Mouse for games on and off: Ctrl + Alt + Shift + M
             if (down && e.VirtualKey == VirtualKey.M && KeyDownNow(w, VirtualKey.Control) &&
                 KeyDownNow(w, VirtualKey.Menu) && KeyDownNow(w, VirtualKey.Shift))
@@ -2507,10 +2587,10 @@ namespace XboxVmHost
             }
         }
 
-        private async void ShowVmNote(string text)
+        private async void ShowVmNote(string text, int ms = 2500)
         {
             VmStatus.Text = text;
-            await System.Threading.Tasks.Task.Delay(2500);
+            await System.Threading.Tasks.Task.Delay(ms);
             if (VmStatus.Text == text) VmStatus.Text = "";
         }
 
