@@ -1,0 +1,43 @@
+name: What is in the package
+on:
+  push:
+    branches: [appcheck]
+    paths: [.github/workflows/scan.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: 51865111971
+          github-token: ${{ github.token }}
+      - shell: python
+        run: |
+          import glob, io, re, zipfile, os, collections
+          W = [b"thomas", b"auckland", b"zealand", b"claude", b"anthropic", b"openai", b"/home/", b"\\users\\", b"ghp_", b"github_pat", b"private key-----", b"@gmail", b"@hotmail", b"@outlook", b"192.168."]
+          def look(name, d):
+              low = d.lower()
+              for w in W:
+                  for enc, x in (("a", w), ("w", w.decode().encode("utf-16le"))):
+                      at = [m.start() for m in re.finditer(re.escape(x), low)]
+                      c = collections.Counter()
+                      for p in at:
+                          s = d[max(0, p-60):p+110]
+                          if enc == "w": s = s[(0 if (min(p,60) % 2 == 0) else 1):].decode("utf-16le", "ignore")
+                          else: s = s.decode("latin1")
+                          k = [t for t in re.split(r"[^\x20-\x7e]+", s) if w.decode() in t.lower()]
+                          c[(k or ["?"])[0][:130]] += 1
+                      for t, n in c.most_common(6): print("HIT", name, w.decode(), n, "|", t)
+          for f in sorted(glob.glob("package/**/*", recursive=True)):
+              if not os.path.isfile(f): continue
+              d = open(f, "rb").read(); print("FILE", f, len(d))
+              if f.endswith(".msix") or f.endswith(".appx") and "XboxVmHost" in os.path.basename(f):
+                  z = zipfile.ZipFile(io.BytesIO(d))
+                  for m in z.infolist(): print("  IN", m.filename, m.file_size) if not m.filename.startswith("pc-bios") else None; look(m.filename, z.read(m))
+              elif f.endswith((".cer", ".ps1", ".txt", ".psd1")): look(f, d)
