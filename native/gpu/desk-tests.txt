@@ -1,6 +1,6 @@
-# engine|angle suffix|smooth|variables for the engine|kernel arguments      (the main loop with the exact timer = 1, with the ticks of the clock, as on the Xbox = 2; the first one only warms up)
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
+# engine|angle suffix|smooth|variables for the engine|kernel arguments      (what is thrown away when the translated code needs space: 0 = the oldest, 50 = any of the older half, 99 = any)
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_EVICT=0|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_EVICT=50|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_EVICT=0|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_EVICT=99|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_EVICT=50|script=http://10.0.2.2:8000/cmp.sh
