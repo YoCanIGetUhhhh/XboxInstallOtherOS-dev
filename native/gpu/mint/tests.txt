@@ -1,3 +1,8 @@
-# which code runs while a game is unpacked and checked, and while Proton makes its first start
+# the finished package of build 90: the Steam client in the first and second start of Linux (with saved code), full memory, network,
+# and the steps for games as far as they go without an account
 # engine|seconds|script|variables|boot
-quick|1800|gameprof.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_EVICT=0 PROF=1 BRIEF=1|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin|c
+turbo|1200|valve.txt|TBS=768 MEM=2816 EVERY=20 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|3000|games.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
