@@ -32,6 +32,6 @@ for f in sorted(glob.glob("shots/*.bmp")):
     print("XFF 0 SHOTEND " + n)
 PY
 grep -a "script\|^memory\|returned" runner.txt | uniq | tail -80; grep -av "Supports readback\|Host feature\|egl: context\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; echo "--- in time order:"; grep -a "^time, \|^graphics\|gputime\|^video\|^memory\|^main \|^screen\|^timers" out.txt | cut -c1-400; ls -las vm2.img; python -c "import ctypes;h=ctypes.c_ulong();f=ctypes.windll.kernel32.GetCompressedFileSizeW;f.restype=ctypes.c_ulong;l=f('vm2.img',ctypes.byref(h));print('space used by the disk file: %.2f GB'%(((h.value<<32)+l)/2**30))"
-if [ -f prof.bin ]; then ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" . 2>&1 | cut -c1-260 | head -900; fi
+if [ -f prof.bin ]; then ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" . > prof.txt 2>&1; case " $V " in *" BRIEF=1 "*) awk '/^PROF =====/{print "\n" $0; f=0} /^PROF ALL/{print} /^PROF --/{f=0} /work of the engine outside|helpers of the engine|programs of the guest and their|functions of Linux|new blocks:|main loop, with/{f=1; n=0} f && n<22 {print; n++}' prof.txt | cut -c1-170;; *) cut -c1-260 prof.txt | head -900;; esac; fi
 python "$(dirname "$0")/../names.py" out.txt "app/qemu_$E.dll" 2>&1 | tail -12
 exit 0

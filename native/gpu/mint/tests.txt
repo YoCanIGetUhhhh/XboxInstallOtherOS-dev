@@ -1,7 +1,3 @@
 # which code runs while a game is unpacked and checked, and while Proton makes its first start
 # engine|seconds|script|variables|boot
-quick|1800|gameprof.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_EVICT=0 PROF=1|c
-quick|1500|steamagain.txt|TBS=1024 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=big.bin UWP_EVICT=0|c
-quick|1500|steamagain.txt|TBS=1024 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=big.bin UWP_EVICT=0|c
-quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=small.bin UWP_EVICT=0|c
-quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=small.bin UWP_EVICT=0|c
+quick|1800|gameprof.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_EVICT=0 PROF=1 BRIEF=1|c
