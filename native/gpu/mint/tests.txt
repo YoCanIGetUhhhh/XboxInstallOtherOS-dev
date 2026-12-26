@@ -1,4 +1,5 @@
-# engine|seconds|script|variables|boot      turbo: the package of build 83, quick: the engine of build 82
-turbo|480|h264.txt|EVERY=60|c
-quick|480|h264.txt|EVERY=60|c
-turbo|900|h264c.txt|EVERY=60|c
+# a disk of 120 GB as on the Xbox: installation, then the start from the disk
+# engine|seconds|script|variables|boot
+turbo|7200|install.txt|DISKGB=120 TBS=768 MEM=2816 EVERY=60|d
+turbo|420|first.txt|TBS=768 MEM=2816 EVERY=5|c
+turbo|300|first.txt|TBS=768 MEM=2816 EVERY=5|c

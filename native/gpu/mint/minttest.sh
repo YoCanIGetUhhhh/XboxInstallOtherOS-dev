@@ -3,15 +3,15 @@
 # Usage, in a folder with app/, gpu_runner.exe, mint.iso:  minttest.sh <engine> <seconds> <script> "<VAR=value ...>" <boot: d or c>
 E=$1; T=$2; S=$3; V=$4; B=${5:-d}
 CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
-for x in $V; do case $x in EVERY=*) EVERY=${x#EVERY=};; esac; done
+for x in $V; do case $x in EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; esac; done
 cp -f gpu_runner.exe app/; rm -rf out.txt runner.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
-[ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s 40G vm2.img; }
+[ -f vm2.img ] || { : > vm2.img; fsutil sparse setflag vm2.img; truncate -s ${DISKGB:-40}G vm2.img; }
 CD="-cdrom $W/mint.iso -boot order=d,menu=on"; [ "$B" = c ] && CD="-boot order=c"
 rm -f posted.txt; python "$(dirname "$0")/serve.py" "$(cygpath -m "$(dirname "$0")")" "$W" > /dev/null 2>&1 & WEB=$!
 echo "=== Mint: engine $E, $T s, $S, $V, boot $B"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env UWP_GPU_TIMING=1 $V ${S:+UWP_SCRIPT=$W/$S} UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
-  -M pc,usb=off -accel tcg,thread=multi,tb-size=512 -cpu $CPU -smp 3 -m 3072 -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
-  -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
+  -M pc,usb=off -accel tcg,thread=multi,tb-size=${TBS:-512} -cpu $CPU -smp 3 -m ${MEM:-3072} -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
+  -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback,discard=unmap" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -no-reboot > runner.txt 2>&1
 echo "exit $?"; kill $WEB 2>/dev/null; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
 python - <<'PY'
