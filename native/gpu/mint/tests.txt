@@ -1,6 +1,3 @@
-# the main loop with the ticks of a normal timer (Xbox) against the exact timer, on one machine: network, timers, Steam, then five starts of Steam
+# a program that draws like the wrapper of an old DirectDraw game, on the graphics card and with the software renderer (build 90)
 # engine|seconds|script|variables|boot
-quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=2|c
-quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=1|c
-quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=t2.bin UWP_TIMER=2|c
-quick|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=t1.bin UWP_TIMER=1|c
+turbo|1500|wrap.txt|TBS=768 MEM=2816 EVERY=15 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
