@@ -9,6 +9,30 @@
 
 typedef int (*qemu_main_fn)(const char *, int, char **);
 
+/* UWP_JOB_MB=<n>: no more memory than an app gets on the Xbox (all memory of this process together) */
+static HANDLE mem_job;
+static void limit_memory(void)
+{
+    const char *e = getenv("UWP_JOB_MB");
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION j = { 0 };
+    if (!e || atoi(e) <= 0) return;
+    mem_job = CreateJobObjectW(NULL, NULL);
+    j.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_JOB_MEMORY;
+    j.JobMemoryLimit = (SIZE_T)atoi(e) << 20;
+    if (!SetInformationJobObject(mem_job, JobObjectExtendedLimitInformation, &j, sizeof j) || !AssignProcessToJobObject(mem_job, GetCurrentProcess()))
+        printf("memory limit: refused, error %lu\n", GetLastError());
+    else printf("memory limit: %s MB\n", e);
+    fflush(stdout);
+}
+static void memory_peak(void)
+{
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION j = { 0 };
+    if (mem_job && QueryInformationJobObject(mem_job, JobObjectExtendedLimitInformation, &j, sizeof j, NULL))
+        printf("memory: %d MB at the most\n", (int)(j.PeakJobMemoryUsed >> 20));
+    fflush(stdout);
+}
+
+
 /* ---- Where does the time go in the graphics library?  UWP_GLPROF=<file>
    Every function of the graphics library that the engine asks for (and D3DCompile, which the library itself asks for) is
    replaced by a small piece of code that measures the time of each call. It changes only the return address, so it works
@@ -404,6 +428,7 @@ static DWORD WINAPI app_thread(void *u)
         if (t >= rep) {
             if (prof) { EnterCriticalSection(&prof_lock); fprintf(prof, "%8.2f app: %d pictures by the normal way, %d direct (%dx%d)\n", now_s(), frames - last_frames, d - last_direct, dw, dh); fflush(prof); LeaveCriticalSection(&prof_lock); }
             last_frames = frames; last_direct = d; rep += 10000;
+            if (rep % 60000 == 0) memory_peak();
         }
     }
 }
@@ -476,6 +501,7 @@ int main(int argc, char **argv)
     wchar_t *s;
 
     if (argc < 4) { printf("usage: gpu_runner engine.dll out.txt qemu-system-x86_64 args...\n"); return 2; }
+    limit_memory();
     MultiByteToWideChar(CP_ACP, 0, argv[1], -1, dir, MAX_PATH);
     for (s = dir; *s; s++) if (*s == L'/') *s = L'\\';
     s = wcsrchr(dir, L'\\');
@@ -494,6 +520,7 @@ int main(int argc, char **argv)
     if (getenv("UWP_HEAP")) CreateThread(NULL, 0, heap_thread, NULL, 0, NULL);
     rc = f(argv[2], argc - 3, argv + 3);
     prof_total();
+    memory_peak();
     printf("qemu_dll_main returned %d after %.1f s\n", rc, (GetTickCount() - t0) / 1000.0);
     fflush(stdout);
     return rc;

@@ -1,5 +1,3 @@
-# a disk of 120 GB as on the Xbox: installation, then the start from the disk
+# many connections, then Valve's Steam client up to its sign-in window, with no more memory than on the Xbox
 # engine|seconds|script|variables|boot
-turbo|7200|install.txt|DISKGB=120 TBS=768 MEM=2816 EVERY=60|d
-turbo|420|first.txt|TBS=768 MEM=2816 EVERY=5|c
-turbo|300|first.txt|TBS=768 MEM=2816 EVERY=5|c
+turbo|3600|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
