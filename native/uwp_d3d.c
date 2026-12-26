@@ -15,6 +15,7 @@
 #include <stdio.h>
 
 static const IID UWP_IID_IDXGIDevice    = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
+static const IID UWP_IID_IDXGIDevice3   = {0x6007896c, 0x3244, 0x4afd, {0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}};
 static const IID UWP_IID_IDXGIDevice1   = {0x77db970f, 0x6276, 0x48ba, {0xba, 0x28, 0x07, 0x01, 0x43, 0xb4, 0x39, 0x2c}};
 static const IID UWP_IID_IDXGIFactory2  = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
 static const IID UWP_IID_ID3D11Texture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
@@ -187,6 +188,25 @@ static void uwp_d3d_look(ID3D11Device *a, IDXGIAdapter *adapter)
     if (b) ID3D11Device_Release(b);
 }
 
+/* The device of the graphics library, for uwp_d3d_trim() */
+static ID3D11Device *g_dev;
+
+/* The memory of the app is full: Direct3D and its driver give back what they only keep for later, and really delete what
+   has been deleted. Called by the thread that draws. */
+void uwp_d3d_trim(void)
+{
+    ID3D11DeviceContext *c = NULL;
+    IDXGIDevice3 *d = NULL;
+
+    if (!g_dev) return;
+    ID3D11Device_GetImmediateContext(g_dev, &c);
+    if (c) { ID3D11DeviceContext_Flush(c); ID3D11DeviceContext_Release(c); }
+    if (SUCCEEDED(ID3D11Device_QueryInterface(g_dev, &UWP_IID_IDXGIDevice3, (void **)&d)) && d) {
+        IDXGIDevice3_Trim(d);
+        IDXGIDevice3_Release(d);
+    }
+}
+
 /* Returns the back buffer texture (ID3D11Texture2D*) or NULL. Called on QEMU's main loop thread. */
 void *uwp_d3d_create(void *d3d11_device)
 {
@@ -198,6 +218,7 @@ void *uwp_d3d_create(void *d3d11_device)
     HRESULT hr;
 
     if (g_back) return g_back;
+    if (dev && !g_dev) { g_dev = dev; ID3D11Device_AddRef(dev); }
     if (!dev) { snprintf(g_err, sizeof g_err, "no Direct3D 11 device from the graphics library"); return NULL; }
     hr = ID3D11Device_QueryInterface(dev, &UWP_IID_IDXGIDevice, (void **)&dxdev);
     if (FAILED(hr)) { snprintf(g_err, sizeof g_err, "IDXGIDevice 0x%08lx", (unsigned long)hr); return NULL; }

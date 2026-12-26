@@ -33,6 +33,7 @@ static bool g_dirty;
 
 static QemuMutex g_frame_lock;
 static uint32_t *g_frame;       /* finished picture, tightly packed, BGRA, alpha forced to 255 */
+static size_t g_frame_bytes;
 static int g_frame_w, g_frame_h;
 static int g_frame_seq;         /* goes up every time the picture changes */
 static volatile int g_ready;    /* 1 once everything below is set up */
@@ -342,6 +343,12 @@ static void uwp_refresh(DisplayChangeListener *dcl)
     src = surface_data(s);
 
     qemu_mutex_lock(&g_frame_lock);
+    if ((size_t)w * h * 4 > g_frame_bytes) {
+        /* Not before it is needed: in the other modes only a screenshot comes this way. */
+        g_free(g_frame);
+        g_frame_bytes = (size_t)w * h * 4;
+        g_frame = g_malloc0(g_frame_bytes);
+    }
     for (y = 0; y < h; y++) {
         const uint32_t *row = (const uint32_t *)(src + (size_t)y * stride);
         uint32_t *out = g_frame + (size_t)y * w;
@@ -482,7 +489,6 @@ void uwp_after_init(void)
 
     qemu_mutex_init(&g_frame_lock);
     qemu_mutex_init(&g_q_lock);
-    g_frame = g_malloc0((size_t)MAX_W * MAX_H * 4);
     g_q_head = g_q_tail = 0;
     g_buttons_down = 0;
     g_frame_seq = 0;

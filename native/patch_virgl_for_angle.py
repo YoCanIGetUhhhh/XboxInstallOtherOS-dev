@@ -1171,6 +1171,18 @@ open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
 
+# ---- "out of memory" ----
+# The engine looks for some memory then: see uwp_no_graphics_memory() in native/patch_qemu_memory.py.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(\nbool vrend_check_no_error\(struct vrend_context \*ctx\)\n\{\n(?:.*\n)*?   while \(err != GL_NO_ERROR\) \{\n)", r"""
+/* Set by the engine */
+void (*uwp_graphics_short)(void);
+\1      if (err == GL_OUT_OF_MEMORY && uwp_graphics_short)
+         uwp_graphics_short();
+""", "out of memory")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("the engine is told when the graphics card has no memory")
+
 open("virgl-patch.txt", "w").write("\n".join(report) + "\n")
 print("\n".join(report))
 if changed == 0:

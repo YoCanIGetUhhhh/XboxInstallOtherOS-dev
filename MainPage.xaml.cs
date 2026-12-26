@@ -146,6 +146,13 @@ namespace XboxVmHost
         // Direct translation: the Turbo engine turns simple code of the guest straight into code of the Xbox (tcg/direct.py).
         private static string DirectOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "direct.off"); } }
         private static bool DirectOn { get { try { return !File.Exists(DirectOffFlagPath); } catch { return true; } } }
+        // Memory safety valve: when the memory of the app is nearly full, Linux gives some of its own back for a while (see
+        // native/patch_qemu_memory.py).  Linux has a driver for this device since 2008.
+        private static string MemValveOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "memvalve.off"); } }
+        private static bool MemValveOn { get { try { return !File.Exists(MemValveOffFlagPath); } catch { return true; } } }
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_memory")]
+        private static extern void qemu_dll_memory(int usedMb, int limitMb);
+        private bool _tellMemory = true;
         // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
         // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
         private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
@@ -173,7 +180,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on") + ", memory safety valve " + (MemValveOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -883,7 +890,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(MemValveOffFlagPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1065,6 +1072,7 @@ namespace XboxVmHost
                 GpuThreadButton.Content = GpuThreadOn ? "Graphics thread: ON (press to turn off)" : "Graphics thread: off (press to turn on)";
                 DirectButton.Content = DirectOn ? "Direct translation: ON (press to turn off)" : "Direct translation: off (press to turn on)";
                 FastMemButton.Content = !FastMemOn ? "Fast memory access: off (press to turn on)" : FastMemFailed ? "Fast memory access: off after 2 failed starts (press to try again)" : "Fast memory access: ON (press to turn off)";
+                MemValveButton.Content = MemValveOn ? "Memory safety valve: ON (press to turn off)" : "Memory safety valve: off (press to turn on)";
                 ShaderCacheButton.Content = ShaderCacheOn ? "Shader cache: ON (press to turn off)" : "Shader cache: off (press to turn on)";
                 CaptureButton.Content = CaptureOn ? "Capture everything: ON (press to turn off)" : "Capture everything: off (press to turn on)";
                 SoundButton.Content = SoundOn ? "Sound: ON (press to turn off)" : "Sound: off (press to turn on)";
@@ -1301,6 +1309,17 @@ namespace XboxVmHost
                 if (FastMemOn && FastMemFailed) { File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access is tried again the next time Linux starts."; }
                 else if (FastMemOn) { File.WriteAllText(FastMemOffFlagPath, "off"); SettingsMsg.Text = "Fast memory access turned off: the way of 1.2.99 and older. Used the next time Linux starts."; }
                 else { File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access on: shorter checks for each memory access (engine QEMU 10.0 Turbo). Used the next time Linux starts."; }
+            }
+            catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
+            RefreshStatus();
+        }
+
+        private void MemValveButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (MemValveOn) { File.WriteAllText(MemValveOffFlagPath, "off"); SettingsMsg.Text = "Memory safety valve turned off: Linux keeps all of its memory, as in 1.2.116 and older. Used the next time Linux starts."; }
+                else { File.Delete(MemValveOffFlagPath); SettingsMsg.Text = "Memory safety valve on: when the memory of the app is nearly full, Linux gives some of its own back for a while, so that the app is not closed. Used the next time Linux starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1556,6 +1575,7 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
+            AddMemValve(extra);
             StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
         }
 
@@ -1610,6 +1630,7 @@ namespace XboxVmHost
             AddNetwork(extra);
             AddPointer(extra);
             AddSound(extra);
+            AddMemValve(extra);
             StartVm("BOOT " + MachineTitle() + " FROM ISO (" + iso.Name + ", virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB" + (haveDisk ? ", with disk " + VmName : "") + ")",
                 VmRamMb.ToString(), extra.ToArray());
         }
@@ -1674,6 +1695,12 @@ namespace XboxVmHost
                 Log("PC access: port 2222 on this Xbox goes to port 22 (SSH) inside Linux.");
             }
             extra.AddRange(new string[] { "-netdev", nd, "-device", "virtio-net-pci,netdev=n0,romfile=,addr=0x10" });
+        }
+
+        private void AddMemValve(List<string> extra)
+        {
+            // addr=0x11: a fixed slot, so that the names of the other devices in Linux stay as they are.
+            if (MemValveOn && AppLimitMb() > 0) extra.AddRange(new string[] { "-device", "virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11" });
         }
 
         // Shared folder: QEMU's "vvfat" shows the folder as a read-only FAT disk (label SHARED).
@@ -1834,6 +1861,7 @@ namespace XboxVmHost
                 // How much graphics memory games see. Without a number Wine tells them 1024 MB, and a game of about 2010 that
                 // fills it needs more than the Xbox gives the app. 600 MB: the app, the engine's tables and the graphics library.
                 long limitMb = AppLimitMb(), videoMb = (limitMb - VmRamMb - VmTbMb - 600) * 7 / 10 / 128 * 128;
+                SetEnvVar("UWP_MEM_LIMIT", limitMb > 0 ? limitMb.ToString() : null);
                 SetEnvVar("UWP_VIDEO_MB", limitMb > 0 ? Math.Max(256, Math.Min(1024, videoMb)).ToString() : null);
                 SetEnvVar("UWP_GPU_VIDEO", VideoOn ? "1" : "0");
                 SetEnvVar("UWP_FLAT", FastMemOn ? null : "0");
@@ -2318,6 +2346,7 @@ namespace XboxVmHost
                 {
                     long m = (long)(Windows.System.MemoryManager.AppMemoryUsage / 1048576);
                     if (m > _peakMemMb) _peakMemMb = m;
+                    if (_tellMemory) { try { qemu_dll_memory((int)m, (int)AppLimitMb()); } catch { _tellMemory = false; } }
                     if (!CaptureOn && _peakMemMb >= _notedMemMb + 100)
                     {
                         _notedMemMb = _peakMemMb;
