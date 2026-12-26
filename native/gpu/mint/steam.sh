@@ -5,6 +5,9 @@ up() { cut -d' ' -f1 /proc/uptime; }
 echo test | sudo -S true 2>/dev/null; (while sleep 40; do sudo -n true; done) &
 xset s off -dpms 2>/dev/null; pkill -f mintwelcome; pkill -f mintreport; pkill -f mintUpdate
 wget -qO many.py $H/many.py; python3 many.py > c.txt 2>&1; post c.txt connections
+# the network by itself: answers one after the other, down, up, with readers that are slow, and all together
+wget -qO gtool $H/gtool && chmod +x gtool && { ./gtool conn 40 9001; ./gtool conn 300 9001; ./gtool lat 3000 9001; ./gtool pat down 300 9001 0; ./gtool pat up 200 9001 0; ./gtool pat down 20 9001 5000; ./gtool pat up 20 9001 5000; ./gtool pat up 5 9001 60000
+  ./gtool pat down 60 9001 2000 & ./gtool pat up 40 9001 2000 & ./gtool pat down 200 9001 0 & ./gtool pat up 100 9001 0 & wait; ./gtool lat 3000 9001; } > n.txt 2>&1; post n.txt network
 if ! command -v steam > /dev/null; then
   { echo "start $(up)"; for u in https://repo.steampowered.com/steam/archive/stable/steam_latest.deb https://cdn.fastly.steamstatic.com/client/installer/steam.deb; do wget -q -O steam.deb $u && break; done; ls -l steam.deb
     sudo -n apt-get update 2>&1 | tail -1; sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y ./steam.deb libgl1-mesa-dri:i386 libgl1:i386 2>&1 | grep -i "newly installed\|need to get\|disk space\|^E:\|error" | cut -c1-200; echo "installed $(up)"; } > a.txt 2>&1; post a.txt steam-install
@@ -25,4 +28,7 @@ while [ $n -lt ${MAX:-1500} ]; do sleep 1; n=$((n+1)); W=$(wins)
 done
 post s.txt steam-start; tail -c 6000 steamlog.txt | cut -c1-220 > t.txt; post t.txt steam-log
 { free -m; swapon --show; df -h / | tail -1; sudo -n dmesg | grep -i "virtio_gpu\|balloon\|segfault\|out of memory\|\*ERROR" | tail -12; dpkg -l libc6 | tail -1; ls ~/.steam/debian-installation 2>/dev/null | tr '\n' ' '; } > e.txt 2>&1; post e.txt end
-steam -shutdown > /dev/null 2>&1; sleep 15; sudo -n sync; sudo -n poweroff
+steam -shutdown > /dev/null 2>&1; sleep 15
+# Valve's small text client, as far as it goes without an account: it loads itself, shows its prompt and ends
+{ mkdir -p ~/steamcmd; cd ~/steamcmd; a=$(up); [ -f steamcmd.sh ] || wget -qO- https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar xz; timeout 300 ./steamcmd.sh +quit 2>&1 | tail -12 | cut -c1-200; echo "steamcmd: from $a to $(up)"; } > /tmp/k.txt 2>&1; cd /tmp; post k.txt steamcmd
+sudo -n sync; sudo -n poweroff
