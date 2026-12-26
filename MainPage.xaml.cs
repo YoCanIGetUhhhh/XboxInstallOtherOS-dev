@@ -1546,6 +1546,7 @@ namespace XboxVmHost
                 return;
             }
             if (OldQcow2Refused()) return;
+            if (NothingToStart(DiskPath) && !await StartWithoutLoader()) return;
             if (!await ConfirmDiscardState()) return;
             var extra = new List<string>();
             AddDisk(extra, DiskPath, 0, true);
@@ -1556,6 +1557,37 @@ namespace XboxVmHost
             AddPointer(extra);
             AddSound(extra);
             StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
+        }
+
+        // The first 440 bytes of a disk are the program that starts the system on it. With nothing there the BIOS hangs with
+        // "Booting from Hard Disk..." and a blinking cursor: nothing is installed yet, or the installer left out the boot loader.
+        private static bool NothingToStart(string path)
+        {
+            try
+            {
+                var b = new byte[4096];
+                int n = 0, got;
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    while (n < b.Length && (got = fs.Read(b, n, b.Length - n)) > 0) n += got;
+                if (n < 512) return false;
+                for (int i = 0; i < 440; i++) if (b[i] != 0) return false;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        private async Task<bool> StartWithoutLoader()
+        {
+            string t = MachineTitle();
+            var dlg = new ContentDialog
+            {
+                Title = t + " has nothing to start yet",
+                Content = new TextBlock { Text = "There is no boot loader on its disk. Either no system is installed yet, or the boot loader (GRUB) was turned off in the installer.\n\nPress Cancel, then \"Machine\" and \"Boot from ISO\", and install the system. Leave the option to install GRUB turned on.", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "Start it anyway",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close
+            };
+            try { return await dlg.ShowAsync() == ContentDialogResult.Primary; } catch { return true; }
         }
 
         private static string MachineTitle() { Machine m = ChosenMachine(); return m == null ? VmName : m.Title; }
@@ -2144,7 +2176,7 @@ namespace XboxVmHost
             if ((DateTime.UtcNow - _ejectAsked).TotalSeconds > 10)
             {
                 _ejectAsked = DateTime.UtcNow;
-                ShowVmNote("Is the installation finished? Then press Ctrl + Alt + Shift + E again:\nthe ISO file is taken out and the installed system starts.");
+                ShowVmNote("Is the installation finished? Then press Ctrl + Alt + Shift + E again:\nthe ISO file is taken out and the installed system starts.", 9000);
                 return;
             }
             _ejecting = true;
@@ -2555,10 +2587,10 @@ namespace XboxVmHost
             }
         }
 
-        private async void ShowVmNote(string text)
+        private async void ShowVmNote(string text, int ms = 2500)
         {
             VmStatus.Text = text;
-            await System.Threading.Tasks.Task.Delay(2500);
+            await System.Threading.Tasks.Task.Delay(ms);
             if (VmStatus.Text == text) VmStatus.Text = "";
         }
 

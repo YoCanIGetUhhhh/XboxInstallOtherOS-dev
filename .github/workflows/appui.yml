@@ -21,6 +21,13 @@ jobs:
           path: package
           run-id: ${{ env.RUN }}
           github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: env.MINT_RUN != ''
+        with:
+          name: mint27-desk
+          path: mint
+          run-id: ${{ env.MINT_RUN }}
+          github-token: ${{ github.token }}
       - name: Engines next to the app
         shell: python
         run: |
