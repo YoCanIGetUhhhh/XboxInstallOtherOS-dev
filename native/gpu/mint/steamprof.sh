@@ -2,7 +2,7 @@
 H=http://10.0.2.2:8000; cd /tmp
 post() { wget -qO- --post-file="$1" $H/$2 > /dev/null; }
 up() { cut -d' ' -f1 /proc/uptime; }
-mark() { wget -qO- "$H/mark/$1" > /dev/null; }
+mark() { wget -qO- --post-data=x "$H/mark/$1" > /dev/null; }
 echo test | sudo -S true 2>/dev/null; (while sleep 40; do sudo -n true; done) &
 xset s off -dpms 2>/dev/null; pkill -f mintwelcome; pkill -f mintreport; pkill -f mintUpdate
 echo 0 | sudo -n tee /proc/sys/kernel/randomize_va_space > /dev/null
