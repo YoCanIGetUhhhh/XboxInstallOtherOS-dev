@@ -19,7 +19,10 @@ __declspec(dllimport) DW  __stdcall GetEnvironmentVariableW(const unsigned short
 
 #define ERR_NOT_SUPPORTED 50UL
 
-PV __stdcall CreateFiber(SZ stack, PV fn, PV param) { return CreateFiberEx(stack, stack, 0, fn, param); }
+/* QEMU makes one of these for each access to a disk that is on its way, and keeps some hundred for later. The first number is
+   the memory that each one takes at once: up to 1.2.116.0 that was all of its 1 MB, so 400 to 650 MB were gone after a while.
+   The rest comes when it is needed. */
+PV __stdcall CreateFiber(SZ stack, PV fn, PV param) { return CreateFiberEx(stack < 65536 ? stack : 65536, stack, 0, fn, param); }
 PV __stdcall ConvertThreadToFiber(PV param) { return ConvertThreadToFiberEx(param, 0); }
 
 BOOL_ __stdcall CommConfigDialogA(const char *a, PV b, PV c) { (void)a; (void)b; (void)c; SetLastError(ERR_NOT_SUPPORTED); return 0; }

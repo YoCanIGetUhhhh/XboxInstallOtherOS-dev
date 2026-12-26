@@ -78,6 +78,7 @@ FWD(void *, qemu_dll_memtest_map, (const wchar16 *p, unsigned long long b), (p, 
 FWDV(qemu_dll_memtest_touch, (void *b, unsigned long long f0, unsigned long long t0), (b, f0, t0))
 FWDV(qemu_dll_memtest_close, (void *b), (b))
 FWDV(qemu_dll_sound_test, (void), ())
+FWDV(qemu_dll_memory, (int used, int limit), (used, limit))
 FWD(int, qemu_dll_crashlog_install, (const wchar16 *p), (p))
 FWD(const char *, qemu_dll_build_info, (void), ())
 

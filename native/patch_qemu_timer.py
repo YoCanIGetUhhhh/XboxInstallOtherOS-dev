@@ -17,6 +17,7 @@ p = "qemu-src/util/main-loop.c"
 patch(p, "/***********************************************************/\n/* Wait objects support */\n", r'''/***********************************************************/
 /* UWP: exact timers, see native/patch_qemu_timer.py */
 static HANDLE uwp_timer;
+static int64_t uwp_timer_armed;     /* the moment for which it is set */
 
 static void uwp_timer_init(void)
 {
@@ -60,6 +61,7 @@ static void uwp_timer_init(void)
 static int64_t uwp_timer_add(GPollFD *fds, int *n, int64_t timeout)
 {
     static bool started;
+    int64_t now;
     LARGE_INTEGER due;
 
     if (!started) {
@@ -69,9 +71,15 @@ static int64_t uwp_timer_add(GPollFD *fds, int *n, int64_t timeout)
     if (!uwp_timer || timeout <= 0 || timeout > NANOSECONDS_PER_SECOND || *n >= MAXIMUM_WAIT_OBJECTS - 1) {
         return timeout;
     }
-    due.QuadPart = -MAX(timeout / 100, 1);
-    if (!SetWaitableTimer(uwp_timer, &due, 0, NULL, NULL, FALSE)) {
-        return timeout;
+    /* Most rounds of the main loop wait for the same moment as the one before: then the timer is right already. */
+    now = get_clock();
+    if (uwp_timer_armed <= now || llabs(now + timeout - uwp_timer_armed) > 50 * SCALE_US) {
+        due.QuadPart = -MAX(timeout / 100, 1);
+        if (!SetWaitableTimer(uwp_timer, &due, 0, NULL, NULL, FALSE)) {
+            uwp_timer_armed = 0;
+            return timeout;
+        }
+        uwp_timer_armed = now + timeout;
     }
     fds[*n].fd = (DWORD_PTR)uwp_timer;
     fds[*n].events = G_IO_IN;
@@ -80,11 +88,20 @@ static int64_t uwp_timer_add(GPollFD *fds, int *n, int64_t timeout)
     return timeout + 20 * SCALE_MS;
 }
 
+/* After the wait: has it come?  Then it has to be set again, even if it was a little early. */
+static void uwp_timer_done(const GPollFD *fds, int before, int all)
+{
+    if (all > before && fds[all - 1].revents) {
+        uwp_timer_armed = 0;
+    }
+}
+
 /***********************************************************/
 /* Wait objects support */
 ''', "exact timers")
 patch(p, "    g_poll_ret = qemu_poll_ns(poll_fds, n_poll_fds + w->num, poll_timeout_ns);\n",
       "    n_all = n_poll_fds + w->num;\n    poll_timeout_ns = uwp_timer_add(poll_fds, &n_all, poll_timeout_ns);\n"
-      "    g_poll_ret = qemu_poll_ns(poll_fds, n_all, poll_timeout_ns);\n", "the wait of the main loop")
+      "    g_poll_ret = qemu_poll_ns(poll_fds, n_all, poll_timeout_ns);\n    uwp_timer_done(poll_fds, n_poll_fds + w->num, n_all);\n",
+      "the wait of the main loop")
 patch(p, "    int g_poll_ret, ret, i, n_poll_fds;\n    PollingEntry *pe;\n    WaitObjects *w = &wait_objects;\n",
       "    int g_poll_ret, ret, i, n_poll_fds, n_all;\n    PollingEntry *pe;\n    WaitObjects *w = &wait_objects;\n", "its variables")
