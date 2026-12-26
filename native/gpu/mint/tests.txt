@@ -1,3 +1,4 @@
-# the finished package of build 89: the steps for games with the Steam client, as far as they go without an account
+# the finished package of build 89: how long the Steam client needs for its start; without and with saved code of the time before
 # engine|seconds|script|variables|boot
-turbo|3600|games.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|1800|steamstart.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=store.bin|c
+turbo|1800|steamstart.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=store.bin|c
