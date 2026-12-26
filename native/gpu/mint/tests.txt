@@ -1,4 +1,3 @@
-# the main loop with the ticks of the clock, as on the Xbox (UWP_TIMER=2), and with the exact timer (1)
+# the finished package of build 89: the steps for games with the Steam client, as far as they go without an account
 # engine|seconds|script|variables|boot
-quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=2|c
-quick|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TIMER=1|c
+turbo|3600|games.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
