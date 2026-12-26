@@ -153,7 +153,7 @@ if n != 2:
 # Windows: the parts of the main loop, see native/patch_qemu_mainloop.py
 i = s.rindex("static int os_host_main_loop_wait(int64_t timeout)\n")
 for a, b in (("    g_main_context_prepare(context, &max_priority);\n", "    uwp_main_in = \"prepare\";\n%s"),
-             ("            select_ret = uwp_net_look(interest, now);\n", "            uwp_main_in = \"sockets\";\n%s"),
+             ("            select_ret = uwp_net_look();\n", "            uwp_main_in = \"sockets\";\n%s"),
              ("    n_all = n_poll_fds + w->num;\n", "    uwp_main_in = \"timer\";\n%s"),
              ("    if (g_main_context_check(context, max_priority, poll_fds, n_poll_fds)) {\n", "    uwp_main_in = \"events\";\n%s"),
              ("        g_main_context_dispatch(context);\n    }\n", "%s    uwp_main_in = \"loop\";\n")):
@@ -225,14 +225,12 @@ bool timerlist_run_timers(QEMUTimerList *timer_list)
 # The network of the guest
 sub("net/slirp.c", [("""    MainLoopPoll *poll = data;
     SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
-
-    switch (poll->state) {
-    case MAIN_LOOP_POLL_FILL:
 """, """    MainLoopPoll *poll = data;
     SlirpState *s = container_of(notifier, SlirpState, poll_notifier);
     const char *was = uwp_main_in;
-
-    uwp_main_in = "network";
+"""), ("""    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+""", """    uwp_main_in = "network";
     switch (poll->state) {
     case MAIN_LOOP_POLL_FILL:
         uwp_main_in = "network list";
@@ -510,7 +508,7 @@ static void cpu_net_line(double secs)
     int64_t t = uwp_net_ns;
 
     fprintf(stderr, "main loop: %.0f rounds/s; network: %u connections (most %u), %.0f looks/s, %.1f us each "
-            "(news %u, more %u, new wish %u, sending %u, time %u)\n",
+            "(rounds with it: news %u, more %u, guest %u, sending %u, time %u)\n",
             (r - rounds) / secs, uwp_net_count, uwp_net_most, (l - looks) / secs,
             l != looks ? (t - ns) / 1000.0 / (l - looks) : 0, uwp_net_why[1] - why[1], uwp_net_why[2] - why[2],
             uwp_net_why[3] - why[3], uwp_net_why[4] - why[4], uwp_net_why[5] - why[5]);

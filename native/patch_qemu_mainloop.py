@@ -13,9 +13,10 @@ Xbox half of the time that they waited for this lock, the main thread had it whi
   5. Windows: an fd_set has room for 64 sockets, and FD_SET forgets the rest without a word.  The virtual network has one
      for each connection and for each question to the name server, so from the 65th on some never got an answer: a browser
      or Steam has more.  Now there is room for 4096.
-  6. Windows: the main thread asked for news on all of them in every round, thousands of times per second (on the Xbox
-     that took up to two thirds of its time).  But Windows tells it with an event, so now it only asks if that has come,
-     if QEMU waits for something else than before, or if the last question had an answer.
+  6. Windows: in every round, thousands of times per second, the main thread went through all of them and asked Windows for
+     news (on the Xbox that took up to two thirds of its time).  But most rounds are for a timer of the guest.  Windows
+     tells it with an event when there is something, so now the network is left out of a round unless that event has come,
+     the guest has sent something, the last time was not quiet, or a timer of the network is due.
 
 usage: python3 patch_qemu_mainloop.py [folder with the QEMU sources, normally qemu-src]
 """
@@ -53,10 +54,15 @@ typedef struct UwpSockets {         /* an fd_set of Winsock for more than 64 soc
 static UwpSockets uwp_rd, uwp_wr, uwp_ex;
 static HANDLE uwp_net_event;
 static bool uwp_net_news = true;    /* the event has come since the last look */
+static bool uwp_net_touched = true; /* the guest has sent something, or the network library calls */
+static bool uwp_net_quiet;          /* the last time there was nothing */
+static int uwp_net_reason;          /* why it is part of this round: 1 news, 2 there was more, 3 touched, 4 sending, 5 time */
+static bool uwp_net_full;           /* the network is part of this round */
+static bool uwp_net_sending;        /* something waits until Windows has room for it */
+static int64_t uwp_net_until;       /* when it is part of a round again in any case */
 static uint64_t uwp_net_interest;   /* a hash of what the last look was for */
 static int uwp_net_found = 1;       /* its result */
-static int64_t uwp_net_last;        /* its time */
-/* For the log: rounds of the main loop, looks at the network and how long they took, connections */
+/* For the log: rounds of the main loop, those with the network and why, looks and how long they took, connections */
 unsigned uwp_loop_rounds, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
 int64_t uwp_net_ns;
 
@@ -81,12 +87,48 @@ void *uwp_net_event_handle(void)
     return uwp_net_event;
 }
 
+/* For net/slirp.c */
+void uwp_net_touch(void);
+void uwp_net_touch(void)
+{
+    uwp_net_touched = true;
+}
+
+/* At the start of a round: can the network be left out?  Then the round may take @timeout ms at the most. */
+bool uwp_net_skip(uint32_t *timeout);
+bool uwp_net_skip(uint32_t *timeout)
+{
+    int64_t now = get_clock();
+    int why = !uwp_net_event || uwp_net_news ? 1 : uwp_net_touched ? 3 : !uwp_net_quiet ? 2 :
+              now >= uwp_net_until ? (uwp_net_sending ? 4 : 5) : 0;
+
+    if (!why) {
+        if (uwp_net_until != INT64_MAX) {
+            *timeout = MIN(*timeout, (uwp_net_until - now) / SCALE_MS + 1);
+        }
+        return true;
+    }
+    uwp_net_reason = why;
+    uwp_net_why[why]++;
+    uwp_net_touched = false;
+    return false;
+}
+
+/* It is part of this round, and wants to be again after @timeout ms.  Once in a while it is in any case. */
+void uwp_net_filled(uint32_t timeout, unsigned connections);
+void uwp_net_filled(uint32_t timeout, unsigned connections)
+{
+    uwp_net_full = true;
+    uwp_net_until = !connections && timeout == UINT32_MAX ? INT64_MAX : get_clock() + MIN(timeout, 50) * SCALE_MS;
+}
+
 /* Returns the number of sockets, and a hash of what QEMU wants to know about them */
 static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
 {
     uint64_t h = pollfds->len;
 
     uwp_rd.n = uwp_wr.n = uwp_ex.n = 0;
+    uwp_net_sending = false;
     for (int i = 0; i < pollfds->len; i++) {
         GPollFD *p = &g_array_index(pollfds, GPollFD, i);
         SOCKET s = (SOCKET)p->fd;
@@ -96,6 +138,11 @@ static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
         }
         if ((p->events & G_IO_OUT) && uwp_wr.n < UWP_SOCKETS) {
             uwp_wr.s[uwp_wr.n++] = s;
+            /*
+             * Windows has an event for a new connection (this is what the library asks for then), but none for "there
+             * is room for more" if the last piece was only sent in part.
+             */
+            uwp_net_sending |= (p->events & (G_IO_OUT | G_IO_IN | G_IO_HUP)) != (G_IO_OUT | G_IO_HUP);
         }
         if ((p->events & G_IO_PRI) && uwp_ex.n < UWP_SOCKETS) {
             uwp_ex.s[uwp_ex.n++] = s;
@@ -104,31 +151,19 @@ static unsigned uwp_net_fill(GArray *pollfds, uint64_t *interest)
         h ^= h >> 29;
     }
     *interest = h;
-    uwp_net_count = pollfds->len;
-    uwp_net_most = MAX(uwp_net_most, uwp_net_count);
+    if (uwp_net_full) {
+        uwp_net_count = pollfds->len;
+        uwp_net_most = MAX(uwp_net_most, uwp_net_count);
+    }
     return uwp_rd.n + uwp_wr.n + uwp_ex.n;
 }
 
-/*
- * Is there a reason to ask Windows?  1: it has news (the event), 2: there was something the last time, 3: QEMU waits for
- * something else than before, 4: something waits to be sent (Windows has no event for "there is room for more" if the
- * last piece was only sent in part), 5: some time has passed, in case an event got lost, 0: no.
- */
-static int uwp_net_reason(uint64_t interest, int64_t now)
-{
-    int64_t since = now - uwp_net_last;
-
-    return !uwp_net_event || uwp_net_news ? 1 : uwp_net_found ? 2 : interest != uwp_net_interest ? 3 :
-           uwp_wr.n && since > SCALE_MS ? 4 : since > 20 * SCALE_MS ? 5 : 0;
-}
-
-static int uwp_net_look(uint64_t interest, int64_t now)
+static int uwp_net_look(void)
 {
     static const struct timeval tv0;
+    int64_t now = get_clock();
 
     uwp_net_news = false;           /* before the look, so that nothing is missed */
-    uwp_net_interest = interest;
-    uwp_net_last = now;
     uwp_net_found = select(0, uwp_rd.n ? (fd_set *)&uwp_rd : NULL, uwp_wr.n ? (fd_set *)&uwp_wr : NULL,
                            uwp_ex.n ? (fd_set *)&uwp_ex : NULL, &tv0);
     uwp_net_looks++;
@@ -182,15 +217,27 @@ b = """    replay_mutex_lock();
 j = s.index(a, i)
 k = s.index(b, j)
 s = s[:j] + a + """    /* Without the lock: see native/patch_qemu_mainloop.py */
-    if (nfds) {
-        int64_t now = get_clock();
-        int reason = uwp_net_reason(interest, now);
+    if (uwp_net_full) {
+        /* A new wish: there can be news that Windows has told already, when QEMU did not want to know it. */
+        bool changed = interest != uwp_net_interest;
 
-        if (reason) {
-            uwp_net_why[reason]++;
-            select_ret = uwp_net_look(interest, now);
+        uwp_net_full = false;
+        uwp_net_interest = interest;
+        if (!nfds) {
+            uwp_net_news = false;
+            uwp_net_found = 0;
+        } else if (uwp_net_reason != 3 || uwp_net_news || uwp_net_found || uwp_net_sending || changed) {
+            select_ret = uwp_net_look();
         }
-        poll_timeout_ns = select_ret ? 0 : qemu_soonest_timeout(poll_timeout_ns, (uwp_wr.n ? 5 : 100) * SCALE_MS);
+        uwp_net_quiet = !select_ret;
+        if (select_ret) {
+            poll_timeout_ns = 0;
+        } else if (uwp_net_sending) {
+            uwp_net_until = MIN(uwp_net_until, get_clock() + SCALE_MS);
+            poll_timeout_ns = qemu_soonest_timeout(poll_timeout_ns, SCALE_MS);
+        } else if (nfds) {
+            poll_timeout_ns = qemu_soonest_timeout(poll_timeout_ns, 50 * SCALE_MS);
+        }
     }
 
 """ + s[j + len(a):k] + b + """    if (select_ret > 0) {
@@ -221,6 +268,48 @@ patch("net/slirp.c", """    AioContext *ctxt = qemu_get_aio_context();
 
     if (WSAEventSelect(fd, event ? event : event_notifier_get_handle(&ctxt->notifier),
 """, "the event of the connections")
+patch("net/slirp.c", """    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+""", """#ifdef _WIN32
+    /* See native/patch_qemu_mainloop.py */
+    if (poll->state == MAIN_LOOP_POLL_FILL) {
+        s->left_out = uwp_net_skip(&poll->timeout);
+    }
+    if (s->left_out) {
+        return;
+    }
+#endif
+    switch (poll->state) {
+    case MAIN_LOOP_POLL_FILL:
+""", "rounds without the network")
+s = open(root + "net/slirp.c", encoding="utf-8").read()
+i = s.index("\nstatic void net_slirp_poll_notify(")
+j = s.index("        break;\n", i)
+s = s[:j] + """#ifdef _WIN32
+        uwp_net_filled(poll->timeout, poll->pollfds->len);
+#endif
+""" + s[j:]
+a = "    slirp_input(s->slirp, buf, size);\n"
+if s.count(a) != 1:
+    raise SystemExit("patch_qemu_mainloop: slirp_input: found %d" % s.count(a))
+s = s.replace(a, a + "#ifdef _WIN32\n    uwp_net_touch();\n#endif\n")
+a = "static void net_slirp_notify(void *opaque)\n{\n"
+if s.count(a) != 1:
+    raise SystemExit("patch_qemu_mainloop: net_slirp_notify: found %d" % s.count(a))
+s = s.replace(a, a + "#ifdef _WIN32\n    uwp_net_touch();\n#endif\n")
+a = "typedef struct SlirpState {\n    NetClientState nc;\n"
+if s.count(a) != 1:
+    raise SystemExit("patch_qemu_mainloop: SlirpState: found %d" % s.count(a))
+s = s.replace(a, """#ifdef _WIN32
+/* In util/main-loop.c, see native/patch_qemu_mainloop.py */
+bool uwp_net_skip(uint32_t *timeout);
+void uwp_net_filled(uint32_t timeout, unsigned connections);
+void uwp_net_touch(void);
+#endif
+
+""" + a + "    bool left_out;                  /* the network is not part of this round of the main loop */\n")
+open(root + "net/slirp.c", "w", encoding="utf-8", newline="\n").write(s)
+print("patch_qemu_mainloop: rounds without the network, calls OK")
 
 AIO = "util/aio-win32.c"
 patch(AIO, """    bool have_select_revents = false;
