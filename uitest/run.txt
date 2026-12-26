@@ -1,4 +1,4 @@
-RUN=51865111971
-PART=6
+RUN=51920523603
+PART=7
 MINT_RUN=51753307633
 ISO=https://mirrors.edge.kernel.org/linuxmint/stable/27/linuxmint-27-xfce-64bit.iso
