@@ -166,8 +166,8 @@ a = "    uwp_loop_rounds++;\n"
 if s.count(a, i) != 1:
     sys.exit("times.py: the rounds of the main loop not found")
 j = s.index(a, i)
-s = s[:j] + a + "    uwp_main_cpu[GetCurrentProcessorNumber() & 31]++;\n" + s[j + len(a):]
-s = s.replace("unsigned uwp_loop_rounds,", "unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];\nunsigned uwp_loop_rounds,", 1)
+s = s[:j] + a + "    uwp_main_cpu[GetCurrentProcessorNumber() & 31]++;\n    uwp_main_tid = GetCurrentThreadId();\n" + s[j + len(a):]
+s = s.replace("unsigned uwp_loop_rounds,", "unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];\nunsigned long uwp_main_tid, uwp_gpu_tid;\nunsigned uwp_loop_rounds,", 1)
 a = "static int os_host_main_loop_wait(int64_t timeout)\n"
 i = s.index('#include "qemu/main-loop.h"\n') + len('#include "qemu/main-loop.h"\n')
 s = s[:i] + ("\n/* What the main thread does: see cpu_times_thread() */\nvolatile int uwp_main_busy;\n"
@@ -277,12 +277,12 @@ s = s[:j] + "    cpu_times_pictures++;\n" + s[j:]
 a = "    gpu_self = true;\n"
 if s.count(a) != 1:
     sys.exit("times.py: gpu_thread_run() not found")
-s = s.replace(a, a + "    uwp_thread_kind = -1;\n")
+s = s.replace(a, a + "    uwp_thread_kind = -1;\n#ifdef _WIN32\n    uwp_gpu_tid = GetCurrentThreadId();\n#endif\n")
 a = "        gpu.busy = true;\n        uwp_gpu_in = 1;\n"
 if s.count(a) != 1:
     sys.exit("times.py: the start of a command not found")
 s = s.replace(a, a + "#ifdef _WIN32\n        uwp_gpu_cpu[GetCurrentProcessorNumber() & 31]++;\n#endif\n")
-s = s.replace("static __thread bool gpu_self;\n", "static __thread bool gpu_self;\nextern __thread int uwp_thread_kind;\nextern unsigned uwp_gpu_cpu[32];\n", 1)
+s = s.replace("static __thread bool gpu_self;\n", "static __thread bool gpu_self;\nextern __thread int uwp_thread_kind;\nextern unsigned uwp_gpu_cpu[32];\nextern unsigned long uwp_gpu_tid;\n", 1)
 open(ROOT + "hw/display/virtio-gpu.c", "w").write(s)
 print("times: pictures OK")
 
@@ -477,6 +477,47 @@ extern unsigned uwp_loop_rounds, uwp_tick_waits, uwp_net_looks, uwp_net_count, u
 extern int64_t uwp_net_ns;
 /* How often these threads were seen on each CPU of the Xbox */
 extern unsigned uwp_main_cpu[32], uwp_gpu_cpu[32];
+extern unsigned long uwp_main_tid, uwp_gpu_tid;
+
+/*
+ * The real work of the threads, as Windows counts it.  The looks of cpu_times_thread() come with the ticks of the clock,
+ * and most of the work of the main thread comes right after them, too: they find it at work more often than it is.
+ */
+static void cpu_real_line(bool print)
+{
+    static ULONG64 last[8], last_clock;
+    ULONG64 now[8] = { 0 }, clock = cpu_get_host_ticks();
+    DWORD id[8] = { uwp_main_tid, uwp_gpu_tid };
+    double all = clock - last_clock;
+    char text[120] = "";
+    int n = 2, len = 0;
+    CPUState *cs;
+
+    WITH_RCU_READ_LOCK_GUARD() {
+        CPU_FOREACH(cs) {
+            if (n < ARRAY_SIZE(id)) {
+                id[n++] = cs->thread_id;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        HANDLE h = id[i] ? OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, id[i]) : NULL;
+
+        if (h) {
+            QueryThreadCycleTime(h, &now[i]);
+            CloseHandle(h);
+        }
+        if (i >= 2) {
+            len += snprintf(text + len, sizeof(text) - len, " %.0f%%", 100 * (now[i] - last[i]) / all);
+        }
+    }
+    if (print) {
+        fprintf(stderr, "time, as Windows counts it: main thread %.1f%%, graphics thread %.1f%%, virtual CPUs%s\n",
+                100 * (now[0] - last[0]) / all, 100 * (now[1] - last[1]) / all, text);
+    }
+    memcpy(last, now, sizeof(last));
+    last_clock = clock;
+}
 
 static void cpu_places(const char *what, unsigned *n, unsigned *last)
 {
@@ -530,6 +571,9 @@ static void *cpu_times_thread(void *opaque)
     int minute = 0;
 
     rcu_register_thread();
+#ifdef _WIN32
+    cpu_real_line(false);
+#endif
     while (!qatomic_read(&cpu_times_quit)) {
         CPUState *cs;
         unsigned waiting = 0, gpu;
@@ -597,6 +641,7 @@ static void *cpu_times_thread(void *opaque)
                 cpu_where_line("the main thread waited for", main_lock);
                 cpu_where_line("the main thread did", main_does);
 #ifdef _WIN32
+                cpu_real_line(true);
                 cpu_net_line((now.clock - last.clock) / 1e9);
 #endif
                 cpu_where_line("the graphics thread did", gpu_does);
@@ -610,6 +655,7 @@ static void *cpu_times_thread(void *opaque)
     cpu_where_line("last minute, the CPUs waited for", lock_of);
     cpu_where_line("last minute, the main thread did", main_does);
 #ifdef _WIN32
+    cpu_real_line(true);
     cpu_net_line(MAX(now.clock - last.clock, SCALE_MS) / 1e9);
 #endif
     cpu_where_line("last minute, the graphics thread did", gpu_does);

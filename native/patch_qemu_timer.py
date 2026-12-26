@@ -6,11 +6,12 @@ programs that show 30 or 60 pictures per second, sound, and the clock tick of Li
 Now a high resolution timer (Windows 10 1803 and later) is one more thing that the main loop waits for. The first wait also
 measures both ways and writes one line to the log.
 
-On the Xbox such a timer comes with the ticks of the clock, too (1 ms takes 2.0 ms with it and 1.9 ms without it, in all logs),
-and every call into the system costs a lot there: setting the timer took a good part of the main thread's time. If it is no
-better, the timer is only set once and then comes with every tick by itself. The main loop waits for the next tick if something
-is due within a ms, and otherwise with a time limit that is not too long. A virtual CPU that sets a timer (Linux does that all
-the time) only has to wake the main thread if that would not wake up with the next tick anyway."""
+On the Xbox such a timer comes with the ticks of the clock, too (1 ms takes 2.0 ms with it and 1.8 ms without it, in all logs,
+and a tick comes every 2.00 ms), and every call into the system costs a lot there: 72 to 80 % of the times when a look at the
+main thread found it at work, it was setting this timer (log of 1.2.118.0). If it is no better, the timer is only set once and
+then comes with every tick by itself. The main loop waits for the next tick if something is due in less time than there is between
+two ticks, and otherwise with a time limit that is not too long. A virtual CPU that sets a timer (Linux does that all the time) only has to
+wake the main thread if that would not wake up with the next tick anyway."""
 
 def patch(path, old, new, what):
     s = open(path).read()
@@ -25,6 +26,7 @@ patch(p, "/***********************************************************/\n/* Wait
 static HANDLE uwp_timer;
 static int64_t uwp_timer_armed;     /* the moment for which it is set */
 static bool uwp_ticks;              /* it comes by itself with every tick of the clock */
+static int64_t uwp_tick_ns = SCALE_MS;  /* the time between two ticks */
 static bool uwp_tick_old;           /* it may have come when nobody waited for it */
 static int uwp_tick_wait;           /* the main thread waits for the next tick */
 static __thread bool uwp_main_self;
@@ -92,7 +94,8 @@ static void uwp_timer_init(void)
         }
         QueryPerformanceCounter(&b);
         ms = 100.0 * (b.QuadPart - a.QuadPart) / freq.QuadPart;
-        uwp_ticks = ok && ms < (mode == L'2' ? 4 : 1.3);      /* a test machine has ticks of 1.5 ms */
+        uwp_ticks = ok && ms < (mode == L'2' ? 4 : 2.6);      /* Xbox: 2.0 */
+        uwp_tick_ns = MAX((int64_t)(ms * SCALE_MS), SCALE_MS);
         fprintf(stderr, "timers: a tick comes every %.2f ms, %s\n", ms, uwp_ticks ? "so the exact timer is not needed" : "that is not enough");
     }
     fflush(stderr);
@@ -110,8 +113,11 @@ static int64_t uwp_timer_add(GPollFD *fds, int *n, int64_t timeout)
         uwp_timer_init();
     }
     if (uwp_ticks) {
-        if (timeout <= 0 || timeout >= SCALE_MS || *n >= MAXIMUM_WAIT_OBJECTS - 1) {
-            /* Not too long: this ends with the last tick before the moment, or with the right one. */
+        if (timeout <= 0 || timeout >= uwp_tick_ns || *n >= MAXIMUM_WAIT_OBJECTS - 1) {
+            /*
+             * Not too long: a wait ends with the first tick after its time limit, so this is the right tick or the one
+             * before it.  Then the next round waits for one more tick.
+             */
             uwp_tick_old = true;
             return timeout >= SCALE_MS ? timeout / SCALE_MS * SCALE_MS : timeout;
         }
@@ -125,7 +131,7 @@ static int64_t uwp_timer_add(GPollFD *fds, int *n, int64_t timeout)
         ++*n;
         uwp_tick_waits++;
         qatomic_set(&uwp_tick_wait, 1);
-        return 3 * SCALE_MS;
+        return uwp_tick_ns + 2 * SCALE_MS;
     }
     if (!uwp_timer || timeout <= 0 || timeout > NANOSECONDS_PER_SECOND || *n >= MAXIMUM_WAIT_OBJECTS - 1) {
         return timeout;
