@@ -19,6 +19,8 @@ case " $V " in *" SCR="*) K=${V#*SCR=}; V="$V UWP_SCRIPT=$(cygpath -m "$(dirname
 case " $V " in *" SC="*) mkdir -p sc; V="$V UWP_SHADER_CACHE=$W/sc"; echo "shader cache: $(ls sc | wc -l) files";; esac
 # MEM=2816 TBS=768: memory of Linux, and for translated code
 MEM=3072; TBS=512; for x in $V; do case $x in MEM=*) MEM=${x#MEM=};; TBS=*) TBS=${x#TBS=};; esac; done
+# SMB=smb-both.txt: settings for Linux in the SMBIOS tables, as the app hands them over
+SM=; for x in $V; do case $x in SMB=*) SM="-smbios type=11,value=$(tr -d '\r\n' < "$(dirname "$0")/mint/${x#SMB=}")";; esac; done
 # PROF=1: a profile of the virtual CPUs (only with a quick engine that has native/enginetest/prof.py)
 rm -f prof.bin marks.txt kallsyms maps-*; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$W/prof.bin"; A="$A prof=1 nokaslr norandmaps";; esac
 # TRACE=1: which blocks run in each half second (only with a quick engine that has native/enginetest/trace.py; TBS=1900 for this)
@@ -30,7 +32,7 @@ NB=-no-reboot; case " $V " in *" RST="*) NB=;; esac
 MONI=none; case " $V " in *" KILL="*) K=${V#*KILL=}; K=${K%% *}; MONI=tcp:127.0.0.1:4446,server=on,wait=off; python -c "import socket,time; time.sleep($K); s=socket.create_connection(('127.0.0.1',4446)); time.sleep(1); s.recv(4096); s.sendall(b'sendkey alt-sysrq-k\n'); time.sleep(3)" & ;; esac
 echo "=== Firefox: desktop, engine $E, ANGLE '${S:-old}', smooth $M, $V, $A"
 case " $V " in *" LIMIT="*) LIMIT=${V#*LIMIT=}; LIMIT=${LIMIT%% *};; esac; T0=$SECONDS; MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V UWP_SHOTS="$W/shots" UWP_MOUSE=1 UWP_GLPROF="$W/prof.txt" UWP_ANGLE_SUFFIX=$S UWP_GPU_SMOOTH=$M UWP_GPU_TIMING=1 timeout ${LIMIT:-600} app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
-  -M pc,usb=off -accel tcg,thread=multi,tb-size=$TBS -cpu $CPU -smp 3 -m $MEM -nodefaults -monitor $MONI -serial "file:$W/serial.txt" \
+  -M pc,usb=off $SM -accel tcg,thread=multi,tb-size=$TBS -cpu $CPU -smp 3 -m $MEM -nodefaults -monitor $MONI -serial "file:$W/serial.txt" \
   $VGA -kernel $D/vmlinuz -initrd $D/initrd.img \
   -drive "file=$W/$D/disk.img,format=raw,if=none,id=hd0,snapshot=on" -device virtio-blk-pci,drive=hd0 -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile= $VALVE -device virtio-tablet-pci $AUD \
   -append "root=/dev/vda rw console=ttyS0 console=tty0 ${LOGL:-loglevel=4} systemd.show_status=0 systemd.mask=serial-getty@ttyS0.service systemd.condition_needs_update=0 systemd.mask=fwupd-refresh.service panic=-1 $A" $NB > runner.txt 2>&1

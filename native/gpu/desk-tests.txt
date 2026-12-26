@@ -1,6 +1,3 @@
-# films in Mint with the exact timer (1) and with the ticks of a normal timer (2), in turns on one machine
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
+# Debian 13: settings that the app hands to Linux at the start, with them and without
+turbo|_new|1|UWP_PANEL=1 LIMIT=300 TBS=768 MEM=2816 VALVE=1 SMB=smb-both.txt|script=http://10.0.2.2:8000/given13.sh
+turbo|_new|1|UWP_PANEL=1 LIMIT=300 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/given13.sh
