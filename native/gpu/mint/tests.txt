@@ -1,3 +1,4 @@
-# does the Steam client start with another memory library?
+# the finished package of build 89: full memory, network, Steam up to its sign-in window
 # engine|seconds|script|variables|boot
-quick|2400|steamheap.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|1200|valve.txt|TBS=768 MEM=2816 EVERY=20 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
