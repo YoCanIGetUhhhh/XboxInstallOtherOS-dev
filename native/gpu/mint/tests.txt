@@ -1,7 +1,3 @@
-# the network, then the second start of the Steam client: the engine of 1.2.116.0, the new one, and a profile
+# Windows test programs with Proton 9, 10 and the newest, alone and in Steam's container; the results are in files
 # engine|seconds|script|variables|boot
-turbo|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120|c
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-quick|1200|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 PROF=1|c
+quick|3600|proton.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
