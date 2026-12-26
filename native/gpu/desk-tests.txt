@@ -1,5 +1,6 @@
-# engine|angle suffix|smooth|variables for the engine|kernel arguments      (the main loop with the ticks of the clock, as on the Xbox = UWP_TIMER=2)
+# engine|angle suffix|smooth|variables for the engine|kernel arguments      (the main loop with the exact timer = 1, with the ticks of the clock, as on the Xbox = 2; the first one only warms up)
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
 quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
 quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
-quick|_new|1|UWP_PANEL=1 RST=1 TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/reboot.sh
-quick|_new|1|UWP_PANEL=1 SND=2 UWP_SHOT_EVERY=5 TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/aftergame.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=2|script=http://10.0.2.2:8000/cmp.sh
+quick|_new|1|UWP_PANEL=1 SC=1 SND=1 LIMIT=800 OS=mint TBS=768 MEM=2816 VALVE=1 UWP_TIMER=1|script=http://10.0.2.2:8000/cmp.sh
