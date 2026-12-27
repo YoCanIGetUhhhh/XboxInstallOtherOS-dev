@@ -69,7 +69,9 @@ Measured on a Series X dev kit with Debian 13 + XFCE (glmark2, 800x600 window): 
 ### OpenGL and Windows games
 In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set.
 
-At every start the app also hands Linux a few settings for Steam and Proton, so there is nothing to type: `PROTON_USE_WINED3D=1` (Windows games use the graphics chip), `PROTON_USE_XALIA=0` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=65535` (Steam does not close at "Install"). This works in systems with systemd 252 or newer, such as Linux Mint 22 and 27, Ubuntu 24.04 and Debian 12 and 13. They are in memory only (`/run/xbox-vm`). What you set yourself in `~/.profile` wins.
+At every start the app also hands Linux a few settings for Steam and Proton, so there is nothing to type: `PROTON_USE_XALIA=0` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=65535` (Steam does not close at "Install"). This works in systems with systemd 252 or newer, such as Linux Mint 22 and 27, Ubuntu 24.04 and Debian 12 and 13. They are in memory only (`/run/xbox-vm`). What you set yourself in `~/.profile` wins.
+
+Windows games with Direct3D 8 or 9 use the graphics chip in Steam and Lutris, also without any setting: when Proton copies its own library for them, it gets a small one of the app, which loads the one of Wine (OpenGL). Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.
 
 - **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
   ```

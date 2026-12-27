@@ -1960,7 +1960,6 @@ namespace XboxVmHost
         {
             string[][] settings =
             {
-                new[] { "PROTON_USE_WINED3D", "1" },    // Windows games in Steam draw with OpenGL: the graphics chip has no Vulkan here
                 new[] { "PROTON_USE_XALIA", "0" },      // without Proton's helper for gamepads in menus: it keeps a processor busy
                 new[] { "GLIBC_TUNABLES", "glibc.malloc.tcache_count=65535" },  // or Steam closes at "Install" (steam-for-linux 13937)
             };
@@ -1971,7 +1970,16 @@ namespace XboxVmHost
                 env += x[0] + "=${" + x[0] + ":-" + x[1] + "}\n";
             }
             Func<string, string> b64 = t => Convert.ToBase64String(Encoding.UTF8.GetBytes(t));
-            return "io.systemd.credential.binary:tmpfiles.extra=" + b64(
+            // Direct3D 8 and 9 in Proton with the graphics chip (native/uwp_files.c, native/guest). The engine waits for the second file.
+            string files = "";
+            try
+            {
+                foreach (string bits in new[] { "64", "32" })
+                    files += "f+~ /dev/shm/xbox-vm-d3d" + bits + ".dll 0644 root root - " +
+                             Convert.ToBase64String(File.ReadAllBytes(Path.Combine(InstallDir, "Assets", "guest", "d3d" + bits + ".bin"))) + "\n";
+            }
+            catch (Exception) { files = ""; }
+            return "io.systemd.credential.binary:tmpfiles.extra=" + b64(files +
                 "f+~ /run/xbox-vm/profile.sh 0644 root root - " + b64(sh) + "\n" +
                 "f+~ /run/environment.d/90-xbox-vm.conf 0644 root root - " + b64(env) + "\n" +
                 "L+ /etc/profile.d/xbox-vm.sh - - - - /run/xbox-vm/profile.sh\n" +

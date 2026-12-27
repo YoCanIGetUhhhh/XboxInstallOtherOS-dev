@@ -90,6 +90,7 @@
   <ItemGroup>
     <Content Include="Assets\*.png" />
     <Content Include="Assets\*.mp4" />
+    <Content Include="Assets\guest\*.bin" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="*.dll" />
