@@ -413,7 +413,7 @@ static DWORD WINAPI app_thread(void *u)
     void (*mousef)(int, int, int, int) = (void *)GetProcAddress(engine, "qemu_dll_mouse");
     int (*wish)(int) = (void *)GetProcAddress(engine, "qemu_dll_mouse_wish"), (*ptr)(int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer");
     int (*ptrimg)(BYTE *, int, int *, int *, int *, int *) = (void *)GetProcAddress(engine, "qemu_dll_pointer_image");
-    int automode = 0, hand = 0, rel = 0, btn = 0, ptr_was = 0, ptr_shape = 0; double ax = 640, ay = 360; DWORD auto_at = 0; FILE *mlog = fopen("mouse.txt", "w"); if (!mlog) mlog = stdout;
+    int automode = 0, hand = 0, rel = 0, btn = 0, ptr_was = 0, ptr_shape = 0; double ax = 640, ay = 360; DWORD auto_at = 0; FILE *mlog = fopen("mouselog.txt", "w"); if (!mlog) mlog = stdout;
     /* UWP_SCRIPT=<file>: lines "seconds abs x y buttons" (0..32767), "seconds click x y" (pixels of 1280 x 720), "seconds key number", "seconds shot name" */
     static struct { double t; char what[12]; int a, b, c; char n[40], line[200]; } sc[400]; int nsc = 0, isc = 0;
     if (getenv("UWP_SCRIPT")) { FILE *f = fopen(getenv("UWP_SCRIPT"), "r"); char l[200]; while (f && nsc < 400 && fgets(l, sizeof l, f)) { char x[3][40] = { "", "", "" }; if (sscanf(l, "%lf %11s %39s %39s %39s", &sc[nsc].t, sc[nsc].what, x[0], x[1], x[2]) >= 3) { sc[nsc].a = atoi(x[0]); sc[nsc].b = atoi(x[1]); sc[nsc].c = atoi(x[2]); strcpy(sc[nsc].n, x[0]); { char *q = strstr(l, sc[nsc].what) + strlen(sc[nsc].what) + 1; snprintf(sc[nsc].line, 200, "%s", q); sc[nsc].line[strcspn(sc[nsc].line, "\r\n")] = 0; } nsc++; } } if (f) fclose(f); }

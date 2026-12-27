@@ -1,4 +1,2 @@
-# the finished package of build 91: full memory, network, and the steps for games as far as they go without an account
-turbo|1200|valve.txt|TBS=768 MEM=2816 EVERY=20 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
-turbo|900|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
-turbo|3000|games.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
+# the finished package of build 91: the mouse in games (Proton) and films.  The last try had no keys: the log of the test runner had the name of the script
+turbo|900|mouse.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
