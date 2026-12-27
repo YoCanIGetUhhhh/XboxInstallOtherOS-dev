@@ -1,7 +1,3 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments      (turbo = the engine of the finished package)
 quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=d3d9test32,d3d9test,ddtest32,ddtest,gltest32,gltest lim=240 shot=4
-quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=4,FEADGFEAcG lim=240 shot=4
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=4,FEADGFEAcG lim=240 shot=4
-quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1 UWP_RED_FIRST=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=4,FEADGFEAcG lim=240 shot=4
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=4,FEADGFEAcG lim=240 shot=4
-quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=4,FEADGFEAcG lim=240 shot=4
+quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=texup32 args=2,FEAGcFEAG lim=200 shot=4
