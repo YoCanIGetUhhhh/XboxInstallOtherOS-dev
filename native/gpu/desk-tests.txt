@@ -1,2 +1,2 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments      (turbo = the engine of the finished package)
-turbo|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=d3d9test32,d3d9test,texup32 args=1 lim=240 shot=4
+quick|_new|1|UWP_PANEL=1 SC=1 UWP_VIDEO_MB=640 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/win/wintest.sh progs=d3d9test32,d3d9test,ddtest32,gltest32 lim=240 shot=4
