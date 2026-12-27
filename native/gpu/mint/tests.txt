@@ -1,5 +1,2 @@
-# the finished package of build 92: Direct3D 9 with Proton, the mouse in games and films, the Steam client in the first and second start of Linux (with saved code)
-turbo|2400|texup.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
-turbo|900|mouse.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
-turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
-turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
+# what a Direct3D 11 program gets with Proton, with the setting of build 91 and without it
+turbo|1800|d11.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
