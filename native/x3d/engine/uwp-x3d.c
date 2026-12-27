@@ -9,6 +9,7 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/timer.h"
+#include <math.h>
 #include "qemu/error-report.h"
 #include "ui/egl-helpers.h"
 #include "ui/uwp-x3d.h"

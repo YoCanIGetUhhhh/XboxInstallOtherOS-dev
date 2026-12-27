@@ -3,7 +3,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <stdio.h>
-#include "../include/x3d-host.h"
+#include "x3d-host.h"
 
 __declspec(dllimport) HMODULE WINAPI LoadPackagedLibrary(LPCWSTR, DWORD);
 void uwp_x3d_say(const char *text);         /* into the log, in ui/uwp-x3d.c */

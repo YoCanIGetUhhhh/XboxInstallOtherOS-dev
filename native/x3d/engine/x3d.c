@@ -15,7 +15,7 @@
 #include "cpu.h"
 #include "exec/exec-all.h"
 #include "exec/cpu_ldst.h"
-#include "helper-tcg.h"
+#include "tcg/helper-tcg.h"
 #include "x3d-proto.h"
 #include "x3d-host.h"
 
