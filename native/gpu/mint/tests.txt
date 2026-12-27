@@ -1,3 +1,3 @@
-# who waits for whom in one picture
+# the log line with the libraries, for a program that shows its pictures like the wrapper of an old game
 # engine|seconds|script|variables|boot
-quick|700|trace.txt|TBS=768 MEM=2816 EVERY=90 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-full.txt|c
+quick|520|parts2.txt|TBS=768 MEM=2816 EVERY=90 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
