@@ -132,6 +132,9 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
     case X3D_HELLO:
         c.result[0] = X3D_ANSWER;
         c.result[1] = X3D_VERSION;
+        if (c.id) {             /* it only wants to know whether somebody is here */
+            break;
+        }
         c.result[2] = h->new_device();
         h->alive(c.result[2], qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
         if (!begun) {

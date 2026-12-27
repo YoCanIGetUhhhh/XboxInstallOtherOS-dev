@@ -7,7 +7,7 @@
 extern "C" void x3d_local(unsigned fn, X3DCall *c)
 {
     switch (fn) {
-    case X3D_HELLO: c->result[0] = x3dh_start(NULL) ? X3D_ANSWER : 0; c->result[1] = X3D_VERSION; c->result[2] = x3dh_new_device(); break;
+    case X3D_HELLO: c->result[0] = x3dh_start(NULL) ? X3D_ANSWER : 0; c->result[1] = X3D_VERSION; if (!c->id) c->result[2] = x3dh_new_device(); break;
     case X3D_SUBMIT: {
         uint32_t size = c->data ? c->row * c->rows * c->slices : 0; X3DBlock *b = x3dh_block(c->device, c->words, size); if (!b) break; memcpy(b->stream, (void *)(uintptr_t)c->stream, c->words * 4);
         uint8_t *o = b->data; const char *s = (const char *)(uintptr_t)c->data; if (size) for (unsigned z = 0; z < c->slices; z++) for (unsigned y = 0; y < c->rows; y++, o += c->row) memcpy(o, s + (size_t)z * c->slice_pitch + (size_t)y * c->pitch, c->row);

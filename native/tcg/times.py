@@ -486,6 +486,10 @@ static void cpu_programs_line(void)
     uwp_gl_made.max = uwp_gl_first.max = uwp_gl_slow.max = 0;
 }
 
+#ifdef _WIN32
+void uwp_x3d_line(void);        /* ui/uwp-x3d.c, see native/x3d */
+#endif
+
 /* What the programs give to the graphics card and read back, for each picture on the screen */
 static void cpu_moved_line(const CPUTimes *a, const CPUTimes *b)
 {
@@ -652,7 +656,7 @@ static void *cpu_times_thread(void *opaque)
         }
         now.gpu += gpu != 0;
         if (gpu) {
-            cpu_where_add(gpu_does, gpu == 1 ? "other" : "gpu", (void *)(uintptr_t)(gpu == 1 ? 0 : gpu), 0, 1);
+            cpu_where_add(gpu_does, gpu == 1 ? "other" : gpu == 2 ? "straight drawing" : "gpu", (void *)(uintptr_t)(gpu <= 2 ? 0 : gpu), 0, 1);
         }
         if (gpu == 0x207) {
             cpu_gl_add(gl_does, uwp_gl_cmd);
@@ -692,6 +696,9 @@ static void *cpu_times_thread(void *opaque)
                 cpu_where_line("the graphics thread did", gpu_does);
                 cpu_where_line("its drawing commands", gl_does);
                 cpu_moved_line(&last, &now);
+#ifdef _WIN32
+                uwp_x3d_line();
+#endif
                 cpu_programs_line();
             }
             last = now;

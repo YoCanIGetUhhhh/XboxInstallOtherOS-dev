@@ -10,7 +10,7 @@
 #define X3D_VERSION  1
 
 enum {                      /* calls */
-    X3D_HELLO,              /* result: [0] X3D_ANSWER, [1] version, [2] a number for a new device */
+    X3D_HELLO,              /* result: [0] X3D_ANSWER, [1] version, [2] a number for a new device (not if id is 1: then it is only a question) */
     X3D_SUBMIT,             /* commands; result: [0] pictures that wait, [1] pieces that wait */
     X3D_READ,               /* the answer to X3D_C_READ number id: into data (row bytes per line, pitch, rows, slices); result: [0] 1 done, 0 not yet */
     X3D_QUERY,              /* the answer to X3D_C_QUERY_END number id; result: [0] 1 done, 0 not yet, [1], [2] the number */

@@ -1428,7 +1428,7 @@ STDMETHODIMP D3D::CreateDevice(UINT a, D3DDEVTYPE t, HWND w, DWORD f, D3DPRESENT
 static bool here()      /* is this the virtual machine of the app? */
 {
     static int yes = -1; if (yes >= 0) return yes; char s[8]; log_on = GetEnvironmentVariableA("X3D_LOG", s, sizeof s) != 0;
-    X3DCall c; memset(&c, 0, sizeof c); host(X3D_HELLO, &c); yes = c.result[0] == X3D_ANSWER && c.result[1] >= X3D_VERSION; say(yes ? "the app draws" : "not in the virtual machine of the app"); return yes;
+    X3DCall c; memset(&c, 0, sizeof c); c.id = 1; host(X3D_HELLO, &c); yes = c.result[0] == X3D_ANSWER && c.result[1] >= X3D_VERSION; say(yes ? "the app draws" : "not in the virtual machine of the app"); return yes;
 }
 static FARPROC system_one(const char *name)
 {
