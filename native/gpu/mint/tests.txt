@@ -1,2 +1,2 @@
-# one colour for a whole piece (Direct3D 9), and what new textures and corners cost, on the engine of build 91
-turbo|1500|texup.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
+# several ways of drawing with Direct3D 9, on the engine of build 91: which one looks like the game in the log?
+turbo|2400|ways.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c

@@ -70,6 +70,34 @@ static void whole(int x, int y)
         sprintf(how, "%s, %d x %d", k == 0 ? "read" : k == 1 ? "given" : "read and given", x, y); end("picture", how, x * y * 4. / 1048576, bad); }
     IDirect3DSurface9_Release(rt); IDirect3DSurface9_Release(m); IDirect3DSurface9_Release(old);
 }
+/* One way of drawing for a long time: which one looks like a certain game in the log of the engine?  About 110 draws in each picture */
+static void draws(int n, IDirect3DTexture9 *t, int kind, IDirect3DVertexBuffer9 *vb, int size)
+{
+    static V v[64]; if (!v[0].c) for (int i = 0; i < 64; i++) v[i] = (V){ i * 3, i / 8 * 4 + (i & 1) * 4, .5f, 1, 0xffffffff, i & 1, 0 };
+    for (int i = 0; i < n; i++) {
+        if (kind & 1) { IDirect3DDevice9_SetTexture(dev, 0, i & 1 ? 0 : (IDirect3DBaseTexture9 *)t); IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, i & 1); IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHATESTENABLE, i >> 1 & 1); }
+        if (vb) { void *p; if (SUCCEEDED(IDirect3DVertexBuffer9_Lock(vb, 0, size, &p, D3DLOCK_DISCARD))) { memcpy(p, v, 8 * sizeof *v); IDirect3DVertexBuffer9_Unlock(vb); } IDirect3DDevice9_SetStreamSource(dev, 0, vb, 0, sizeof(V)); IDirect3DDevice9_DrawPrimitive(dev, D3DPT_TRIANGLEFAN, 0, 6); }
+        else IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLEFAN, 6, v, sizeof *v); }
+}
+static void one(char k)
+{
+    int x = k == 'B' || k == 'E' ? 1280 : 960, y = 720, bad = 0, vs = k == 'C' ? 65536 : 1 << 20; IDirect3DSurface9 *rt = 0, *m = 0, *old; IDirect3DTexture9 *t, *s[16], *q[16]; IDirect3DVertexBuffer9 *vb = 0; D3DLOCKED_RECT r;
+    IDirect3DDevice9_GetRenderTarget(dev, 0, &old); IDirect3DDevice9_CreateTexture(dev, 64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, 0); if (k == 'C' || k == 'H') IDirect3DDevice9_CreateVertexBuffer(dev, vs, D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, FVF_V, D3DPOOL_DEFAULT, &vb, 0);
+    IDirect3DDevice9_CreateRenderTarget(dev, x, y, D3DFMT_X8R8G8B8, 0, 0, k == 'G', &rt, 0); IDirect3DDevice9_CreateOffscreenPlainSurface(dev, x, y, D3DFMT_X8R8G8B8, D3DPOOL_SYSTEMMEM, &m, 0);
+    for (int i = 0; i < 16; i++) { IDirect3DDevice9_CreateTexture(dev, 256, 256, 1, 0, D3DFMT_A1R5G5B5, D3DPOOL_SYSTEMMEM, &s[i], 0); IDirect3DDevice9_CreateTexture(dev, 256, 256, 1, 0, D3DFMT_A1R5G5B5, D3DPOOL_DEFAULT, &q[i], 0); }
+    static const char *const name[] = { "A read and given 960 x 720", "B read and given 1280 x 720", "C 64 KB buffer, new each time", "D 16 textures A1R5G5B5", "E given 1280 x 720", "F only the draws", "G lockable picture 960 x 720", "H 1 MB buffer, new each time" };
+    begin(); do {
+        IDirect3DDevice9_SetRenderTarget(dev, 0, rt); IDirect3DDevice9_BeginScene(dev); IDirect3DDevice9_SetFVF(dev, FVF_V); IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, pics & 255, 1, 0);
+        if (k == 'D') for (int i = 0; i < 16; i++) { bad += FAILED(IDirect3DTexture9_LockRect(s[i], 0, &r, 0, 0)); memset(r.pBits, pics, 131072); IDirect3DTexture9_UnlockRect(s[i], 0); bad += FAILED(IDirect3DDevice9_UpdateTexture(dev, (IDirect3DBaseTexture9 *)s[i], (IDirect3DBaseTexture9 *)q[i])); small(i, q[i]); }
+        draws(110, t, 1, vb, k == 'C' || k == 'H' ? 0 : 0); IDirect3DDevice9_EndScene(dev);
+        if (k == 'A' || k == 'B') { bad += FAILED(IDirect3DDevice9_GetRenderTargetData(dev, rt, m)); bad += FAILED(IDirect3DSurface9_LockRect(m, &r, 0, 0)); memset(r.pBits, pics, 4000); IDirect3DSurface9_UnlockRect(m); bad += FAILED(IDirect3DDevice9_UpdateSurface(dev, m, 0, rt, 0)); }
+        if (k == 'E') { bad += FAILED(IDirect3DSurface9_LockRect(m, &r, 0, 0)); memset(r.pBits, pics, 4000); IDirect3DSurface9_UnlockRect(m); bad += FAILED(IDirect3DDevice9_UpdateSurface(dev, m, 0, rt, 0)); }
+        if (k == 'G') { bad += FAILED(IDirect3DSurface9_LockRect(rt, &r, 0, 0)); memset(r.pBits, pics, 4000); IDirect3DSurface9_UnlockRect(rt); }
+        IDirect3DDevice9_StretchRect(dev, rt, 0, old, 0, D3DTEXF_NONE); IDirect3DDevice9_SetRenderTarget(dev, 0, old); } while (go());
+    end("one way", name[k - 'A'], 0, bad); IDirect3DDevice9_SetTexture(dev, 0, 0); IDirect3DDevice9_SetStreamSource(dev, 0, 0, 0, 0);
+    IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, 0); IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHATESTENABLE, 0);
+    if (vb) IDirect3DVertexBuffer9_Release(vb); IDirect3DTexture9_Release(t); IDirect3DSurface9_Release(rt); IDirect3DSurface9_Release(m); IDirect3DSurface9_Release(old); for (int i = 0; i < 16; i++) { IDirect3DTexture9_Release(s[i]); IDirect3DTexture9_Release(q[i]); }
+}
 int main(int n, char **a)
 {
     if (n > 1) secs = atof(a[1]);
@@ -78,6 +106,6 @@ int main(int n, char **a)
     HRESULT hr = IDirect3D9_CreateDevice(d, 0, D3DDEVTYPE_HAL, w, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &p, &dev); if (FAILED(hr)) { printf("no device 0x%lx\n", hr); return 1; }
     IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, 0); IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, 0); IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE);
     begin(); while (go()) ; end("nothing", "only the picture", 0, 0);
-    const char *what = n > 2 ? a[2] : "tcw"; if (strchr(what, 't')) { textures(256); textures(64); } if (strchr(what, 'c')) corners(); if (strchr(what, 'w')) { whole(640, 480); whole(1280, 720); }
+    const char *what = n > 2 ? a[2] : "tcw"; if (strchr(what, 't')) { textures(256); textures(64); } if (strchr(what, 'c')) corners(); if (strchr(what, 'w')) { whole(640, 480); whole(1280, 720); } for (const char *c = what; *c; c++) if (*c >= 'A' && *c <= 'H') one(*c);
     printf("TEXUP END\n"); fflush(stdout); return 0;
 }
