@@ -1,2 +1,2 @@
-# the finished package of build 91: the mouse in games (Proton) and films.  The last try had no keys: the log of the test runner had the name of the script
-turbo|900|mouse.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
+# one colour for a whole piece (Direct3D 9), and what new textures and corners cost, on the engine of build 91
+turbo|1500|texup.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
