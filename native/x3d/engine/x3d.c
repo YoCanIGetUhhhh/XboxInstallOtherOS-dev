@@ -20,6 +20,7 @@
 #include "x3d-host.h"
 
 void gpu_thread_x3d(int ms);                       /* hw/display/virtio-gpu.c */
+void uwp_files_own_next(void);                      /* native/uwp_files.c */
 
 /* In native/uwp_x3d.c */
 const struct X3DHost *uwp_x3d_host(void);
@@ -105,6 +106,10 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
 
     if (!(env->hflags & HF_CS64_MASK)) {
         where = (uint32_t)where;
+    }
+    if (what == X3D_OWN) {
+        uwp_files_own_next();
+        return;
     }
     /* Its own structure: also written to, so no surprise is possible later */
     if (!look(&l, where, sizeof(c), MMU_DATA_STORE) || l.n > 2) {

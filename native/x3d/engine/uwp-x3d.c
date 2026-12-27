@@ -37,7 +37,7 @@ static ImageUse image_use;
 static EGLContext own = EGL_NO_CONTEXT;     /* a context of its own: nobody has to put anything back */
 static bool failed;
 static GLuint prog, vao, fbo;
-static GLint u_size, u_part, u_from, u_key, u_flip;
+static GLint u_size, u_part, u_area, u_from, u_key, u_flip;
 
 /* The textures of x3d.dll, as the graphics library knows them */
 static struct Known {
@@ -60,12 +60,13 @@ static const char vs_text[] =
 static const char fs_text[] =
     "#version 300 es\n"
     "precision highp float; precision highp int; precision highp sampler2D;\n"
-    "uniform sampler2D desk, pic; uniform vec2 size; uniform vec4 part, from; uniform vec3 key; uniform int flip;\n"
+    "uniform sampler2D desk, pic; uniform vec2 size; uniform vec4 area, from; uniform vec3 key; uniform int flip;\n"
     "in vec2 at; out vec4 o;\n"
     "void main() {\n"
     "    ivec2 p = ivec2(floor(at)); if (flip == 0) p.y = int(size.y) - 1 - p.y;\n"
     "    vec3 d = abs(texelFetch(desk, p, 0).rgb - key); if (max(d.x, max(d.y, d.z)) > 0.003) discard;\n"
-    "    o = vec4(texture(pic, mix(from.xy, from.zw, (at - part.xy) / (part.zw - part.xy))).rgb, 1.0);\n"
+    "    vec2 k = (at - area.xy) / (area.zw - area.xy);\n"
+    "    o = vec4(k == clamp(k, 0.0, 1.0) ? texture(pic, mix(from.xy, from.zw, k)).rgb : vec3(0.0), 1.0);\n"
     "}\n";
 
 void uwp_x3d_say(const char *text)
@@ -133,6 +134,7 @@ static bool use_own(EGLContext share)
     glUniform1i(glGetUniformLocation(prog, "pic"), 1);
     u_size = glGetUniformLocation(prog, "size");
     u_part = glGetUniformLocation(prog, "part");
+    u_area = glGetUniformLocation(prog, "area");
     u_from = glGetUniformLocation(prog, "from");
     u_key = glGetUniformLocation(prog, "key");
     u_flip = glGetUniformLocation(prog, "flip");
@@ -231,18 +233,19 @@ void uwp_x3d_over(egl_fb *out, egl_fb *desk, bool y_0_top)
         if (!t) {
             continue;
         }
-        if (p[i].full && (x1 - x0 != desk->width || y1 - y0 != desk->height)) {
-            /* The program believes that the screen has another size, and its window is shown larger or smaller (Proton) */
-            float s = MIN(desk->width / (x1 - x0), desk->height / (y1 - y0)), w = (x1 - x0) * s, d = (y1 - y0) * s;
+        glUniform4f(u_part, p[i].full ? 0 : x0, p[i].full ? 0 : y0, p[i].full ? desk->width : x1, p[i].full ? desk->height : y1);
+        if (p[i].full) {
+            /* The screen can have another size than the program believes (Proton), or than it wanted: as large as possible, and black around it */
+            float w = (p[i].u1 - p[i].u0) * p[i].w, d = (p[i].v1 - p[i].v0) * p[i].h, k = MIN(desk->width / w, desk->height / d);
 
-            x0 = floorf((desk->width - w) / 2);
-            y0 = floorf((desk->height - d) / 2);
-            x1 = x0 + w;
-            y1 = y0 + d;
+            x0 = floorf((desk->width - w * k) / 2);
+            y0 = floorf((desk->height - d * k) / 2);
+            x1 = x0 + w * k;
+            y1 = y0 + d * k;
         }
+        glUniform4f(u_area, x0, y0, x1, y1);
         glBindTexture(GL_TEXTURE_2D, t);
         glUniform3f(u_key, (p[i].key >> 16 & 255) / 255.0f, (p[i].key >> 8 & 255) / 255.0f, (p[i].key & 255) / 255.0f);
-        glUniform4f(u_part, x0, y0, x1, y1);
         glUniform4f(u_from, p[i].u0, p[i].v0, p[i].u1, p[i].v1);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         uwp_x3d_shown++;

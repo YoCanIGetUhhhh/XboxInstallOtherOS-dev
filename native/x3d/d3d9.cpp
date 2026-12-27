@@ -1228,7 +1228,7 @@ void Device::place_full()
 {
     DEVMODEA m; memset(&m, 0, sizeof m); m.dmSize = sizeof m; m.dmPelsWidth = fw; m.dmPelsHeight = fh; m.dmBitsPerPel = 32; m.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     if (GetSystemMetrics(SM_CXSCREEN) != (int)fw || GetSystemMetrics(SM_CYSCREEN) != (int)fh) ChangeDisplaySettingsExA(NULL, &m, NULL, CDS_FULLSCREEN, NULL);
-    SetWindowPos(win, HWND_TOPMOST, 0, 0, fw, fh, SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE); repaint = true;
+    SetWindowPos(win, HWND_TOPMOST, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE); repaint = true;      /* normally fw x fh */
 }
 void Device::go_full(D3DPRESENT_PARAMETERS *p)
 {

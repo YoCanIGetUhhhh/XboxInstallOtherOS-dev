@@ -1,12 +1,14 @@
 /*
- * A file of the app for Proton, instead of one of its own.
+ * Files of the app for Proton and Wine, instead of some of their own.
  *
  * Proton copies its libraries for Direct3D (DXVK) into the folder of a game each time that it starts one.  They need Vulkan, and Linux
  * in this virtual PC only has a Vulkan that the processor draws.  Direct3D 10 and 11 have nothing better, but for Direct3D 8 and 9
- * Wine's own libraries draw with OpenGL, so with the graphics card, and Proton only offers to use them for all versions at once.
+ * there is a better way (see native/guest/d3d.c).
  *
- * So at every start the app hands Linux two small libraries that load Wine's own ones (native/guest/d3d.c), as files that only live in
- * memory, and when Proton's script opens DXVK's d3d9.dll or d3d8.dll to copy it, the name that Linux gets to see is the one of ours.
+ * So at every start the app hands Linux four small libraries, as files that only live in memory, and there are two moments when a
+ * program gets to see one of them under another name:
+ *  - Proton's script opens DXVK's d3d9.dll or d3d8.dll to copy it,
+ *  - Wine opens its own d3d9.dll to load it (each kind of library needs its own marks, so there are two of each).
  * If Linux cannot open that (for example in a box without /dev/shm), the program opens its own file, as if nothing had been here.
  * Nothing on the disk of Linux is changed, and nothing has to be set for a game.
  *
@@ -20,19 +22,23 @@
 #include "exec/exec-all.h"
 #include "exec/cpu_ldst.h"
 
-#define OURS         "/dev/shm/xbox-vm-d3d%d.dll"
-#define OURS_LAST    "xbox-vm-d3d32.dll"        /* the last one that Linux writes, see GuestSettings() in MainPage.xaml.cs */
+#define FOR_PROTON   "/dev/shm/xbox-vm-d3d%d.dll"
+#define FOR_WINE     "/dev/shm/xbox-vm-wine%d.dll"
+#define LAST_ONE     "xbox-vm-wine32.dll"       /* that Linux writes, see GuestSettings() in MainPage.xaml.cs */
 
 #define SYS_OPEN     2                          /* numbers and flags of Linux, 64 bit */
 #define SYS_OPENAT   257
 #define OPEN_CREATE  0100
-#define OPEN_READ    02000000                   /* only to read, and not for programs that this one starts: what Python uses */
+#define OPEN_PYTHON  02000000                   /* only to read, and not for programs that this one starts: what Proton's script uses */
+#define OPEN_WINE    04000                      /* only to read, never wait: what Wine's server uses */
 
 void uwp_files_call(CPUX86State *env, uint64_t next, uintptr_t ra);
 void uwp_files_done(CPUX86State *env);
+void uwp_files_own_next(void);
 int uwp_files_open;                             /* calls that are on their way with another name */
 
 static bool ready;                              /* Linux has our files */
+static int own_next;                            /* our library looks for Wine's own one */
 static int lock;
 static struct Call {
     uint64_t memory, next, stack, name;
@@ -78,36 +84,72 @@ static int text(CPUX86State *env, vaddr at, char *to, int size, int mmu, uintptr
     return -1;
 }
 
+/* Our library is about to copy Wine's own one, which it needs if there is no better one: from x3d_call() */
+void uwp_files_own_next(void)
+{
+    qatomic_set(&own_next, 1);
+}
+
+/* Which of our files for this path?  NULL: none */
+static const char *which(const char *path, int n, uint32_t flags, int *bits)
+{
+    const char *dxvk;
+
+    if (n < 24 || (strcmp(path + n - 9, "/d3d9.dll") && strcmp(path + n - 9, "/d3d8.dll"))) {
+        return NULL;
+    }
+    dxvk = strstr(path, "/dxvk/");
+    if (flags == OPEN_PYTHON) {
+        if (!dxvk) {
+            return NULL;
+        }
+        if (strstr(dxvk, "/x86_64-windows/") || (!strstr(dxvk, "-windows/") && strstr(path, "/lib64/"))) {
+            *bits = 64;
+        } else if (strstr(dxvk, "/i386-windows/") || (!strstr(dxvk, "-windows/") && strstr(path, "/lib/"))) {
+            *bits = 32;
+        } else {
+            return NULL;
+        }
+        return FOR_PROTON;
+    }
+    if (dxvk || path[n - 5] != '9') {
+        return NULL;
+    }
+    if (!strcmp(path + n - 24, "/x86_64-windows/d3d9.dll")) {
+        *bits = 64;
+    } else if (!strcmp(path + n - 22, "/i386-windows/d3d9.dll")) {
+        *bits = 32;
+    } else {
+        return NULL;
+    }
+    return qatomic_xchg(&own_next, 0) ? NULL : FOR_WINE;
+}
+
 /* A 64 bit program calls Linux to open a file: from helper_syscall() */
 void uwp_files_call(CPUX86State *env, uint64_t next, uintptr_t ra)
 {
     int mmu = cpu_mmu_index(env_cpu(env), false), n, bits;
     uint32_t number = env->regs[R_EAX], flags = env->regs[number == SYS_OPENAT ? R_EDX : R_ESI];
     int name = number == SYS_OPENAT ? R_ESI : R_EDI;
-    char path[1024], ours[64], *dxvk;
+    char path[1024], ours[64];
+    const char *form;
     vaddr to;
     void *p = NULL;
     struct Call *c;
 
-    if (ready ? flags != OPEN_READ : !(flags & OPEN_CREATE)) {
+    if (ready ? flags != OPEN_PYTHON && flags != OPEN_WINE : !(flags & OPEN_CREATE)) {
         return;
     }
     n = text(env, env->regs[name], path, sizeof(path), mmu, ra);
     if (!ready) {
-        if (n >= (int)strlen(OURS_LAST) && !strcmp(path + n - strlen(OURS_LAST), OURS_LAST)) {
+        if (n >= (int)strlen(LAST_ONE) && !strcmp(path + n - strlen(LAST_ONE), LAST_ONE)) {
             ready = true;
             info_report("Linux has the libraries for Direct3D 8 and 9");
         }
         return;
     }
-    if (n < 16 || (strcmp(path + n - 9, "/d3d9.dll") && strcmp(path + n - 9, "/d3d8.dll")) || !(dxvk = strstr(path, "/dxvk/"))) {
-        return;
-    }
-    if (strstr(dxvk, "/x86_64-windows/") || (!strstr(dxvk, "-windows/") && strstr(path, "/lib64/"))) {
-        bits = 64;
-    } else if (strstr(dxvk, "/i386-windows/") || (!strstr(dxvk, "-windows/") && strstr(path, "/lib/"))) {
-        bits = 32;
-    } else {
+    form = n > 0 ? which(path, n, flags, &bits) : NULL;
+    if (!form) {
         return;
     }
 
@@ -126,7 +168,7 @@ void uwp_files_call(CPUX86State *env, uint64_t next, uintptr_t ra)
         }
     }
     /* The other name goes onto the stack of the program, far below what it uses */
-    snprintf(ours, sizeof(ours), OURS, bits);
+    snprintf(ours, sizeof(ours), form, bits);
     to = (env->regs[R_ESP] - 2048) & ~63ull;
     if (probe_access_flags(env, to, sizeof(ours), MMU_DATA_STORE, mmu, true, &p, ra) || !p) {
         goto out;
@@ -177,7 +219,7 @@ void uwp_files_done(CPUX86State *env)
             qatomic_dec(&uwp_files_open);
         }
         if (said++ < 4) {
-            info_report("Proton %s", result < 0 ? "keeps DXVK for Direct3D 8 and 9" : "gets Direct3D 8 and 9 that draw with the graphics card");
+            info_report("a game %s", result < 0 ? "keeps its own Direct3D 8 and 9" : "gets Direct3D 8 and 9 that draw with the graphics card");
         }
     }
     qatomic_store_release(&lock, 0);
