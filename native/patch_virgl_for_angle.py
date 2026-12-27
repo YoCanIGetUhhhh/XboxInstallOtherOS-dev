@@ -750,6 +750,186 @@ rt = sub1(rt, r"\n      if \(vrend_state\.use_gles\) \{\n         if \(state->fl
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("one colour for a whole piece: from the corner that the guest asks for")
 
+# ---- Fans ------------------------------------------------------------------------------------------------------------
+#
+# Direct3D 11 has no fans (a middle and a row of corners around it, old games draw nearly everything with them): ANGLE makes a
+# new list of single triangles for each draw, middle first.  With the colour of the first corner that is the wrong one: it is
+# the second corner of each triangle in OpenGL and Direct3D.  Here the list is made once, in the right order, for all fans.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", r"""
+#define UWP_FAN_CORNERS 4096
+
+static bool uwp_draw_fan(struct vrend_sub_context *sub_ctx, const struct pipe_draw_info *info, int start, int count)
+{
+   static GLuint fans;
+
+   if (!vrend_state.use_gles || info->mode != PIPE_PRIM_TRIANGLE_FAN || count < 3 || count > UWP_FAN_CORNERS ||
+       info->instance_count > 1 || info->start_instance || sub_ctx->current_so ||
+       (sub_ctx->rs_state.flatshade && !sub_ctx->rs_state.flatshade_first))
+      return false;
+   if (!fans) {
+      uint16_t *list = malloc((UWP_FAN_CORNERS - 2) * 3 * sizeof(*list));
+
+      if (!list)
+         return false;
+      for (int i = 0; i < UWP_FAN_CORNERS - 2; i++) {
+         list[3 * i] = i + 1;
+         list[3 * i + 1] = i + 2;
+         list[3 * i + 2] = 0;
+      }
+      glGenBuffers(1, &fans);
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, fans);
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (UWP_FAN_CORNERS - 2) * 3 * sizeof(*list), list, GL_STATIC_DRAW);
+      free(list);
+   } else {
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, fans);
+   }
+   if (start)
+      glDrawElementsBaseVertex(GL_TRIANGLES, (count - 2) * 3, GL_UNSIGNED_SHORT, NULL, start);
+   else
+      glDrawElements(GL_TRIANGLES, (count - 2) * 3, GL_UNSIGNED_SHORT, NULL);
+   return true;
+}
+
+/* A fan with a list of corners of its own: only needed for the colour, a rare case.  From the first one on, the lists of the
+   programs are also kept in memory (see vrend_renderer_transfer_write_iov()), reading them back would wait each time */
+static bool uwp_keep_lists;
+
+static bool uwp_draw_listed_fan(struct vrend_sub_context *sub_ctx, const struct pipe_draw_info *info)
+{
+   static GLuint buffer;
+   struct vrend_resource *res = (struct vrend_resource *)sub_ctx->ib.buffer;
+   const unsigned size = sub_ctx->ib.index_size, tris = info->count - 2;
+   const uint8_t *from;
+   uint32_t *list;
+
+   if (!vrend_state.use_gles || info->mode != PIPE_PRIM_TRIANGLE_FAN || info->count < 3 || info->instance_count > 1 ||
+       info->start_instance || info->primitive_restart || sub_ctx->current_so ||
+       !sub_ctx->rs_state.flatshade || !sub_ctx->rs_state.flatshade_first)
+      return false;
+   uwp_keep_lists = true;
+   if (!res->uwp_list) {
+      void *now;
+
+      res->uwp_list = malloc(res->base.width0);
+      if (!res->uwp_list)
+         return false;
+      glBindBuffer(GL_COPY_READ_BUFFER, res->gl_id);
+      now = glMapBufferRange(GL_COPY_READ_BUFFER, 0, res->base.width0, GL_MAP_READ_BIT);
+      if (now) {
+         memcpy(res->uwp_list, now, res->base.width0);
+         glUnmapBuffer(GL_COPY_READ_BUFFER);
+      }
+      glBindBuffer(GL_COPY_READ_BUFFER, 0);
+      if (!now) {
+         free(res->uwp_list);
+         res->uwp_list = NULL;
+         return false;
+      }
+   }
+   list = malloc(tris * 3 * sizeof(*list));
+   if (!list)
+      return false;
+   from = res->uwp_list + sub_ctx->ib.offset;
+#define UWP_CORNER(i) (size == 4 ? ((const uint32_t *)from)[i] : size == 2 ? ((const uint16_t *)from)[i] : from[i])
+   for (unsigned i = 0; i < tris; i++) {
+      list[3 * i] = UWP_CORNER(i + 1);
+      list[3 * i + 1] = UWP_CORNER(i + 2);
+      list[3 * i + 2] = UWP_CORNER(0);
+   }
+#undef UWP_CORNER
+   if (!buffer)
+      glGenBuffers(1, &buffer);
+   glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer);
+   glBufferData(GL_ELEMENT_ARRAY_BUFFER, tris * 3 * sizeof(*list), list, GL_STREAM_DRAW);
+   free(list);
+   if (info->index_bias)
+      glDrawElementsBaseVertex(GL_TRIANGLES, tris * 3, GL_UNSIGNED_INT, NULL, info->index_bias);
+   else
+      glDrawElements(GL_TRIANGLES, tris * 3, GL_UNSIGNED_INT, NULL);
+   return true;
+}
+\g<0>""", "fans 1")
+rt = sub1(rt, r"(\n      \} else if \(info->instance_count > 0\) \{\n)(         if \(info->start_instance > 0\)\n            glDrawArraysInstancedBaseInstance\(mode, start, count,)", r"""
+      } else if (uwp_draw_fan(sub_ctx, info, start, count)) {
+         /* done */\1\2""", "fans 2")
+rt = sub1(rt, r"(\n      \} else if \(info->index_bias\) \{\n)(         if \(info->instance_count > 0\) \{\n)", r"""
+      } else if (uwp_draw_listed_fan(sub_ctx, info)) {
+         /* done */\1\2""", "fans 3")
+rt = sub1(rt, r"(\n      glBindBufferARB\(res->target, res->gl_id\);\n)(      data = glMapBufferRange\(res->target, info->box->x, info->box->width, map_flags\);\n)", r"""
+      if (uwp_keep_lists && !res->uwp_list && res->base.bind & PIPE_BIND_INDEX_BUFFER && info->box->x == 0 &&
+          info->box->width == (int)res->base.width0)
+         res->uwp_list = malloc(res->base.width0);
+      if (res->uwp_list)
+         vrend_read_from_iovec(iov, num_iovs, info->offset, (char *)res->uwp_list + info->box->x, info->box->width);
+\1\2""", "fans 4")
+rt = sub1(rt, r"(\nvoid vrend_renderer_resource_destroy\(struct vrend_resource \*res\)\n\{\n)", r"\1   free(res->uwp_list);\n", "fans 5")
+rt = sub1(rt, r"(\n   glCopyBufferSubData\(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, srcx, dstx, width\);\n)", r"""
+   free(dst_res->uwp_list);
+   dst_res->uwp_list = NULL;\1""", "fans 6")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+hr = "virgl-src/src/vrend/vrend_renderer.h"
+hu = open(hr, encoding="utf-8", errors="replace").read()
+hu = sub1(hu, r"(\n   struct list_head head;\n   bool is_imported;\n)", r"\1   uint8_t *uwp_list;     /* a buffer with numbers of corners, see uwp_draw_listed_fan() */\n", "fans 7")
+open(hr, "w", encoding="utf-8", newline="\n").write(hu)
+report.append("fans: one list for all of them, in the right order")
+
+# ---- Pictures of Direct3D games in the order of colours that they have ------------------------------------------------
+#
+# Direct3D 9 has blue first, and Wine takes formats with sRGB numbers for its pictures.  Linux's driver took the one with red
+# first for them, because it is offered, and turned the colours of each dot on the emulated processor: up to 80 % of the work
+# of WineD3D's thread when a game changes or reads pictures.  So only the formats with blue first are offered for sRGB; nothing
+# else uses them much.  The turning is done here now, on the real processor, several dots at once.
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"(\n         if \(vrend_format_can_sample\(fmt\)\) \{\n)(            set_format_bit\(&caps->v1\.sampler, fmt\);\n)", r"""
+         if (vrend_state.use_gles &&
+             ((fmt == VIRGL_FORMAT_R8G8B8A8_SRGB && vrend_format_can_sample(VIRGL_FORMAT_B8G8R8A8_SRGB)) ||
+              (fmt == VIRGL_FORMAT_R8G8B8X8_SRGB && vrend_format_can_sample(VIRGL_FORMAT_B8G8R8X8_SRGB))))
+            continue;\1\2""", "blue first 1")
+rt = sub1(rt, r"(?s)\nstatic void vrend_swizzle_data_bgra\(uint64_t size, void \*data\) \{\n.*?\n\}\n", r"""
+static void vrend_swizzle_data_bgra(uint64_t size, void *data) {
+   uint32_t *dot = data;
+   const size_t dots = size / 4;
+
+   for (size_t i = 0; i < dots; i++)
+      dot[i] = (dot[i] & 0xff00ff00) | (dot[i] >> 16 & 0xff) | (dot[i] & 0xff) << 16;
+}
+
+/* Memory for one picture on its way.  Large pieces from malloc() are new pages of Windows each time */
+#define UWP_ON_THE_WAY (9u << 20)
+
+static void *uwp_way_get(uint64_t size)
+{
+   static void *kept;
+
+   if (size > UWP_ON_THE_WAY || size < 65536)
+      return NULL;
+   if (!kept)
+      kept = malloc(UWP_ON_THE_WAY);
+   return kept;
+}
+""", "blue first 2")
+rt = sub1(rt, r"(\n   \} else \{\n      GLenum glformat;\n      GLenum gltype;\n      int need_temp = 0;\n)", r"\1      void *uwp_way = NULL;\n", "way 1")
+rt = sub1(rt, r"\n         data = malloc\(send_size\);\n(         if \(!data\) \{\n            virgl_error\(\"Memory allocation failed for %\"PRIu64\"\\n\", send_size\);\n            return ENOMEM;\n         \}\n         read_transfer_data\()", r"""
+         uwp_way = uwp_way_get(send_size);
+         data = uwp_way ? uwp_way : malloc(send_size);
+\1""", "way 2")
+rt = sub1(rt, r"\n      if \(need_temp\)\n         free\(data\);\n   \}\n   return 0;\n\}\n", r"""
+      if (need_temp && !uwp_way)
+         free(data);
+   }
+   return 0;
+}
+""", "way 3")
+rt = sub1(rt, r"(\n   int row_stride = info->stride / elsize;\n   GLint old_fbo;\n)", r"\1   void *uwp_way = NULL;\n", "way 4")
+rt = sub1(rt, r"\n      data = malloc\(send_size\);\n(      if \(!data\) \{\n         virgl_error\(\"Memory allocation failed for %\"PRIu64\"\\n\", send_size\);\n         return ENOMEM;\n      \}\n   \} else \{\n      send_size = iov\[0\]\.iov_len - info->offset;\n)", r"""
+      uwp_way = uwp_way_get(send_size);
+      data = uwp_way ? uwp_way : malloc(send_size);
+\1""", "way 5")
+rt = sub1(rt, r"(                          separate_invert\);\n)      free\(data\);\n", r"\1      if (!uwp_way)\n         free(data);\n", "way 6")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("pictures of Direct3D games keep their order of colours")
+
 # ---- Colours with sRGB numbers -------------------------------------------------------------------------------------
 #
 # Wine gives nearly every picture of a Direct3D 9 game a format with sRGB numbers and says for each use whether they are
@@ -1208,16 +1388,64 @@ struct uwp_gl_moved {
    unsigned long long bytes;
 } uwp_gl_moved[3];
 unsigned uwp_gl_lists;
+/* the pictures among them: their kind and size */
+static struct uwp_gl_kind {
+   enum pipe_format format;
+   int w, h;
+   bool back;
+   struct uwp_gl_moved sum;
+} uwp_gl_kinds[48];
 
 static void uwp_moved(const struct vrend_resource *res, const struct pipe_box *box, bool back)
 {
    struct uwp_gl_moved *m = &uwp_gl_moved[back ? 2 : res && res->base.target != PIPE_BUFFER];
+   unsigned long long bytes;
 
    m->n++;
-   if (res)
-      m->bytes += res->base.target == PIPE_BUFFER ? (unsigned)box->width :
-                  (unsigned long long)util_format_get_2d_size(res->base.format, util_format_get_stride(res->base.format, box->width),
-                                                              box->height) * MAX2(box->depth, 1);
+   if (!res)
+      return;
+   if (res->base.target == PIPE_BUFFER) {
+      m->bytes += (unsigned)box->width;
+      return;
+   }
+   bytes = (unsigned long long)util_format_get_2d_size(res->base.format, util_format_get_stride(res->base.format, box->width),
+                                                       box->height) * MAX2(box->depth, 1);
+   m->bytes += bytes;
+   for (unsigned i = 0; i < ARRAY_SIZE(uwp_gl_kinds); i++) {
+      struct uwp_gl_kind *k = &uwp_gl_kinds[i];
+
+      if (!k->sum.n)
+         *k = (struct uwp_gl_kind){ res->base.format, box->width, box->height, back, { 0, 0 } };
+      else if (k->format != res->base.format || k->w != box->width || k->h != box->height || k->back != back)
+         continue;
+      k->sum.n++;
+      k->sum.bytes += bytes;
+      return;
+   }
+}
+
+/* The largest of them for the log, for each of so many pictures on the screen; starts again after that */
+void uwp_gl_kinds_text(char *s, int size, double pictures);
+void uwp_gl_kinds_text(char *s, int size, double pictures)
+{
+   unsigned long long all = 0;
+   int pos = 0;
+
+   *s = 0;
+   for (unsigned i = 0; i < ARRAY_SIZE(uwp_gl_kinds); i++)
+      all += uwp_gl_kinds[i].sum.bytes;
+   for (int n = 0; n < 6; n++) {
+      struct uwp_gl_kind *k = uwp_gl_kinds;
+
+      for (unsigned i = 1; i < ARRAY_SIZE(uwp_gl_kinds); i++)
+         k = uwp_gl_kinds[i].sum.bytes > k->sum.bytes ? &uwp_gl_kinds[i] : k;
+      if (k->sum.bytes * 25 < all || !k->sum.bytes || size - pos < 80)
+         break;
+      pos += snprintf(s + pos, size - pos, "%s %s%s %d x %d: %.1f", n ? "," : "", k->back ? "back " : "",
+                      util_format_short_name(k->format), k->w, k->h, k->sum.n / pictures);
+      k->sum.bytes = 0;
+   }
+   memset(uwp_gl_kinds, 0, sizeof(uwp_gl_kinds));
 }
 \g<0>""", "moved 1")
 dt = sub1(dt, r"(       transfer_mode != VIRGL_TRANSFER_FROM_HOST\)\n      return EINVAL;\n)(\n   return vrend_renderer_transfer_iov\(ctx, dst_handle, &info,\n)", r"""\1
