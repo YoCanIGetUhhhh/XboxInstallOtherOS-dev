@@ -1198,6 +1198,34 @@ dt = sub1(dt, r"\n      ret = decode_table\[cmd\]\(gdctx->grctx, buf, len\);\n",
       }
       uwp_gl_cmd = 0;
 """, "programs 7")
+# How much the programs give to the graphics card and read back: the log says which of it makes a game slow
+dt = sub1(dt, r"\nstatic int vrend_decode_transfer3d\(struct vrend_context \*ctx, const uint32_t \*buf, uint32_t length\)\n", r"""
+#include "util/u_format.h"
+
+/* UWP: for the log: buffers given, pictures given, anything read back */
+struct uwp_gl_moved {
+   unsigned n;
+   unsigned long long bytes;
+} uwp_gl_moved[3];
+unsigned uwp_gl_lists;
+
+static void uwp_moved(const struct vrend_resource *res, const struct pipe_box *box, bool back)
+{
+   struct uwp_gl_moved *m = &uwp_gl_moved[back ? 2 : res && res->base.target != PIPE_BUFFER];
+
+   m->n++;
+   if (res)
+      m->bytes += res->base.target == PIPE_BUFFER ? (unsigned)box->width :
+                  (unsigned long long)util_format_get_2d_size(res->base.format, util_format_get_stride(res->base.format, box->width),
+                                                              box->height) * MAX2(box->depth, 1);
+}
+\g<0>""", "moved 1")
+dt = sub1(dt, r"(       transfer_mode != VIRGL_TRANSFER_FROM_HOST\)\n      return EINVAL;\n)(\n   return vrend_renderer_transfer_iov\(ctx, dst_handle, &info,\n)", r"""\1
+   uwp_moved(vrend_renderer_ctx_res_lookup(ctx, dst_handle), &box, transfer_mode == VIRGL_TRANSFER_FROM_HOST);
+\2""", "moved 2")
+dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d_from_host\(ctx, dst_handle, src_handle, dst_res, src_res,\n)", r"\n      uwp_moved(src_res, &box, true);\1", "moved 3")
+dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d\(ctx, dst_handle, dst_res, src_res,\n)", r"\n      uwp_moved(dst_res, &box, false);\1", "moved 4")
+dt = sub1(dt, r"(?s)(\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \*ctx,\n.*?\n\{\n)", r"\1   uwp_gl_lists++;\n", "moved 5")
 open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
