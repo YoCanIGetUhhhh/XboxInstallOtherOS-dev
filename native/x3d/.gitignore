@@ -1,0 +1,6 @@
+o/
+*.dll
+*.a
+conv/ShaderConv/
+conv/ShaderBinary/
+conv/Inc/

@@ -8,9 +8,11 @@ gcc -O2 -c -o uwp_shim.o ../../native/uwp_shim.c
 gcc -O2 -DUWP_FLAVOR="\"${FLAVOR:-normal}\"" -c -o uwp_jit.o ../../native/uwp_jit.c
 gcc -O2 -c -o uwp_d3d.o ../../native/uwp_d3d.c
 gcc -O2 -c -o uwp_audio.o ../../native/uwp_audio.c
+gcc -O2 -I../include -c -o uwp_x3d.o ../../native/x3d/engine/uwp_x3d.c
 python ../../native/compile_like_qemu.py ../../native/uwp_display.c uwp_display.o
 # QEMU's own build left the egl-headless display out (no object file for it), so compile it here the same way.
 python ../../native/compile_like_qemu.py ../ui/egl-headless.c egl_headless.o || echo "NOTE: egl-headless.c did not compile"
+python ../../native/compile_like_qemu.py ../ui/uwp-x3d.c uwp_x3d_ui.o
 ls -l egl_headless.o || true
 rm -f qemu-system-x86_64.exe
 ninja -d keeprsp qemu-system-x86_64.exe || echo "NOTE: exe link failed again (expected); continuing with the DLL link"
@@ -19,7 +21,7 @@ echo "Start of the response file:"; head -c 1500 qemu-system-x86_64.exe.rsp; ech
 python - <<'PYEOF'
 import re, os
 s = open("qemu-system-x86_64.exe.rsp").read()
-s2, n = re.subn(r'(?:"-o"|-o)\s+"?qemu-system-x86_64\.exe"?', '-shared -o qemu.dll uwp_entry.o uwp_shim.o uwp_jit.o uwp_display.o uwp_d3d.o uwp_audio.o', s)
+s2, n = re.subn(r'(?:"-o"|-o)\s+"?qemu-system-x86_64\.exe"?', '-shared -o qemu.dll uwp_entry.o uwp_shim.o uwp_jit.o uwp_display.o uwp_d3d.o uwp_audio.o uwp_x3d.o uwp_x3d_ui.o', s)
 print("replacements:", n)
 if n != 1:
     raise SystemExit("could not find the -o option in the response file")
