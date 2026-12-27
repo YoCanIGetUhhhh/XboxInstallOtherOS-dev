@@ -47,8 +47,9 @@ Hold **Ctrl + Alt + Shift**, then press:
 - **S** take a screenshot (saved in LocalState\screenshots)
 - **Q** stop safely: Linux saves its files and switches itself off. Press it again to stop at once.
 - **K** start a frozen desktop again: Linux closes all programs and shows the login screen
+- **E** take the ISO file out and restart, for installers that end with "remove the installation medium" (press it twice)
 - **B** sound test: two tones straight to the Xbox, not through Linux
-- **M** mouse for games: Linux gets the movements of the mouse in place of the position of the pointer, so looking around in a 3D game does not end at the edge of the screen. Again for the normal mouse. On the controller: press both sticks; then the left stick is W A S D, the right stick looks around and the triggers are the mouse buttons
+- **M** the other kind of mouse, until you press it again. Normally you do not need it: when a game hides the pointer, the mouse changes to games by itself (Linux gets how far it moved, so looking around does not end at the edge of the screen), and back when there is a pointer again. On the controller: press both sticks; then the left stick is W A S D, the right stick looks around and the triggers are the mouse buttons
 - **D** show or hide the input counters
 
 ## Save state
@@ -68,6 +69,8 @@ Measured on a Series X dev kit with Debian 13 + XFCE (glmark2, 800x600 window): 
 ### OpenGL and Windows games
 In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set.
 
+At every start the app also hands Linux a few settings for Steam and Proton, so there is nothing to type: `PROTON_USE_WINED3D=1` (Windows games use the graphics chip), `PROTON_USE_XALIA=0` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=65535` (Steam does not close at "Install"). This works in systems with systemd 252 or newer, such as Linux Mint 22 and 27, Ubuntu 24.04 and Debian 12 and 13. They are in memory only (`/run/xbox-vm`). What you set yourself in `~/.profile` wins.
+
 - **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
   ```
   sudo sed -i '/^MESA_GL/d' /etc/environment
@@ -79,7 +82,7 @@ In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set
   sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install lutris wine wine64 wine32:i386
   ```
 - **DXVK must be off**, because the Xbox offers no Vulkan. In Lutris: right-click the game, **Configure**, tab **Runner options**, under **Graphics** switch **Enable DXVK** off, **Save**.
-- 3D games with mouse look: press Ctrl + Alt + Shift + M (see above).
+- The mouse changes to games by itself, see **M** above.
 
 ## Shared folder (copy files from your PC into Linux)
 1. In Settings press **Shared folder** so it says **ON**.
@@ -104,7 +107,7 @@ In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set
 - GPU drawing (Virgl through ANGLE) is experimental, see **GPU mode** above. Without it there is no GPU acceleration. The emulated CPU stays slow, so only light or old 3D is realistic.
 - If the app will not open after a GPU session, delete `qemu-out.txt`, `checks.log`, `crash.txt`, `running.flag` and `screen.cfg` in LocalState with the Device Portal file explorer (your virtual disk is not touched).
 - The Linux network card can change name when virtual devices change (for example `ens3` becomes `ens4`). If the network stops working after changing settings, look at `ip a` and fix the name in `/etc/network/interfaces`.
-- Memory limit is set by the Xbox. Four CPUs or very large RAM settings can crash the app.
+- The Xbox gives an app 5 GB of memory for everything together, so four CPUs or very large RAM settings can still crash the app. When the 5 GB are nearly full, Linux gives some of its memory back for a while (Settings > **Memory safety valve**, ON by default).
 - A disk file only takes the space that Linux has written to. `sudo fstrim -av` inside Linux gives the space of deleted files back to the Xbox. When the storage of the app is full, Linux pauses until you delete something in LocalState.
 
 ## Build it yourself

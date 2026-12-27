@@ -26,7 +26,7 @@ $web = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind',
 $hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1
 Press 'Machine: *'; Press '*, 40 GB*'; if (Find 'Back') { Press 'Back' }; Start-Sleep 1
 Press 'Start *'; Start-Sleep 75; [Win]::SetForegroundWindow($hw) | Out-Null; [Win]::Click(400, 300); Say ('arrow ' + [In]::Arrow()); [In]::Text('test'); [In]::Enter(); Start-Sleep 75; Shot 'desktop'
-[In]::Key(0x1B); [In]::Chord(0x11, 0x12, 0x54); Start-Sleep 14; [In]::Text('clear; env | grep "PROTON\|TUNA"; ls -l /etc/profile.d/x* /run/x*; python3 -c "$(wget -qO- 10.0.2.2:8000/g)"'); Shot 'typed'; [In]::Enter(); Start-Sleep 9; Shot 'game1'
+[In]::Key(0x1B); [In]::Chord(0x11, 0x12, 0x54); Start-Sleep 14; [In]::Text('clear; env | grep "PROTON\|TUNA"; ls -l /etc/profile.d/x* /etc/X11/Xsession.d/21*; python3 -c "$(wget -qO- 10.0.2.2:8000/g)"'); Shot 'typed'; [In]::Enter(); Start-Sleep 9; Shot 'game1'
 Say ('in the game: arrow ' + [In]::Arrow()); LogTail 'ouse|arrow' 6
 [In]::Move(9, 0, 40); Start-Sleep 1; [In]::Move(-9, 0, 40); Start-Sleep 1; [In]::Move(30, 0, 120); Start-Sleep 1; [In]::Move(-30, 0, 120); Start-Sleep 1; [In]::Button($true); [In]::Move(0, 5, 20); [In]::Button($false); Start-Sleep 1; Shot 'game2'; Say ('arrow ' + [In]::Arrow())
 # M: only a hint, M again: the normal mouse by hand, M again: by itself

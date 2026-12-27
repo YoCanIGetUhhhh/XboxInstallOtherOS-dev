@@ -1953,8 +1953,9 @@ namespace XboxVmHost
 
         // ---- settings for Linux ----
         // Handed over at every start, so that nobody has to type them: systemd (from version 252 on: Debian 12, Ubuntu 24.04, Mint 22,
-        // Fedora 37) reads "credentials" in the SMBIOS tables of a virtual PC, and this one makes the files below. They are in memory
-        // (/run). Only the link is on the disk, and it leads nowhere without the app. What is set already stays as it is.
+        // Fedora 38) reads "credentials" in the SMBIOS tables of a virtual PC, and this one makes the files below. They are in memory
+        // (/run). Only the links are on the disk, and they lead nowhere without the app. What is set already stays as it is.
+        // The login of Mint and Ubuntu reads the first link, the one of Debian the second.
         private static string GuestSettings()
         {
             string[][] settings =
@@ -1963,7 +1964,7 @@ namespace XboxVmHost
                 new[] { "PROTON_USE_XALIA", "0" },      // without Proton's helper for gamepads in menus: it keeps a processor busy
                 new[] { "GLIBC_TUNABLES", "glibc.malloc.tcache_count=65535" },  // or Steam closes at "Install" (steam-for-linux 13937)
             };
-            string sh = "# From the Xbox app \"Install Other OS\", new at each start of this virtual PC. Only a link to it is on the disk.\n", env = "";
+            string sh = "# From the Xbox app \"Install Other OS\", new at each start of this virtual PC. Only links to it are on the disk.\n", env = "";
             foreach (string[] x in settings)
             {
                 sh += "[ \"${" + x[0] + "+set}\" ] || export " + x[0] + "=" + x[1] + "\n";
@@ -1973,7 +1974,8 @@ namespace XboxVmHost
             return "io.systemd.credential.binary:tmpfiles.extra=" + b64(
                 "f+~ /run/xbox-vm/profile.sh 0644 root root - " + b64(sh) + "\n" +
                 "f+~ /run/environment.d/90-xbox-vm.conf 0644 root root - " + b64(env) + "\n" +
-                "L+ /etc/profile.d/xbox-vm.sh - - - - /run/xbox-vm/profile.sh\n");
+                "L+ /etc/profile.d/xbox-vm.sh - - - - /run/xbox-vm/profile.sh\n" +
+                "L+ /etc/X11/Xsession.d/21xbox-vm - - - - /run/xbox-vm/profile.sh\n");
         }
 
         // ---- save state / resume state ----
@@ -2744,8 +2746,8 @@ namespace XboxVmHost
             }
         }
 
-        // With the graphics card the pointer of Linux is not part of the picture, so it is laid over it here: for the
-        // controller, and while the arrow of the Xbox is hidden. (The fast screen draws it itself.)
+        // With the graphics card the pointer of Linux is not part of the picture, so it is laid over it here while the arrow
+        // of the Xbox is hidden and Linux shows one. (The fast screen draws it itself.)
         private bool _fastNow;
         private WriteableBitmap _ptrPicture;
         private byte[] _ptrBuf;
@@ -2756,7 +2758,7 @@ namespace XboxVmHost
             try
             {
                 int x = 0, y = 0, shape = 0;
-                if (!_drawPointer || _fastNow || _lastW <= 0 || _lastH <= 0 || qemu_dll_pointer(out x, out y, out shape) != 1)
+                if (_tablet || !_drawPointer || _fastNow || _lastW <= 0 || _lastH <= 0 || qemu_dll_pointer(out x, out y, out shape) != 1)
                 {
                     if (VmPointer.Visibility != Visibility.Collapsed) VmPointer.Visibility = Visibility.Collapsed;
                     return;

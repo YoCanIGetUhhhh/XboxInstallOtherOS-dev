@@ -5,18 +5,19 @@
  *
  * Each look of names.c.inc at a busy CPU also notes the page tables of the program and in which 64 KB it works (where its
  * last jump that is not fixed went, so calls of another library are always seen).  Once a minute the busiest threads get a
- * line: the libraries of these places, with their own names (the export table of a DLL, DT_SONAME of a library of Linux).
- * That tells whether a slow game waits for itself, for Direct3D, for OpenGL or for Linux.  The memory of the guest is only
- * read.
+ * line: the files that are mapped at these places, or the name in the export table of a DLL (Wine copies some of them into
+ * plain memory).  That tells whether a slow game waits for itself, for Direct3D, for OpenGL or for Linux.  The memory of the
+ * guest is only read, see waits.c.inc.
  */
 
-#define PARTS_ROOM      4096        /* places */
-#define PARTS_MODULES   64
+#define PARTS_ROOM      4096        /* places, 64 KB each */
+#define PARTS_MODULES   80
 #define PARTS_SUMS      32
 
 typedef struct CPUPart {
     uint64_t top;                   /* page tables, 0: free */
-    uint64_t place;
+    uint64_t at;                    /* the first address that was seen in this place */
+    uint64_t task;                  /* struct task_struct of the thread */
     unsigned n;
     int name;                       /* in cpu_task_names */
 } CPUPart;
@@ -28,12 +29,14 @@ typedef struct CPUPartModule {
 
 static CPUPart cpu_parts[PARTS_ROOM];
 static unsigned cpu_parts_linux[TASK_NAMES], cpu_parts_lost[TASK_NAMES];
+static Waits *cpu_parts_waits;      /* where the fields of the kernel are */
+static bool cpu_parts_files;        /* they are known */
 
 /* This CPU works for this program.  Called with the RCU lock. */
-static void cpu_part_add(CPUState *cs, int name)
+static void cpu_part_add(CPUState *cs, int name, vaddr task)
 {
     CPUX86State *env = cpu_env(cs);
-    uint64_t top = env->cr[3] & 0x000ffffffffff000ull, place = env->eip >> 16;
+    uint64_t top = env->cr[3] & 0x000ffffffffff000ull, at = env->eip;
     unsigned h;
 
     if (!(env->hflags & HF_CPL_MASK)) {
@@ -41,17 +44,17 @@ static void cpu_part_add(CPUState *cs, int name)
         return;
     }
     if (!(env->hflags & HF_CS64_MASK)) {
-        place = (uint32_t)(env->eip + env->segs[R_CS].base) >> 16;
+        at = (uint32_t)(at + env->segs[R_CS].base);
     }
-    h = ((top >> 12) * 31 + place * 0x9e3779b1u + name * 7) % PARTS_ROOM;
+    h = ((top >> 12) * 31 + (at >> 16) * 0x9e3779b1u + name * 7) % PARTS_ROOM;
     for (int i = 0; i < 16; i++, h = (h + 1) % PARTS_ROOM) {
         CPUPart *p = &cpu_parts[h];
 
         if (!p->top) {
-            *p = (CPUPart) { .top = top, .place = place, .n = 1, .name = name };
+            *p = (CPUPart) { .top = top, .at = at, .task = task, .n = 1, .name = name };
             return;
         }
-        if (p->top == top && p->place == place && p->name == name) {
+        if (p->top == top && p->at >> 16 == at >> 16 && p->name == name) {
             p->n++;
             return;
         }
@@ -87,63 +90,19 @@ static bool cpu_part_dll(Waits *w, uint64_t addr, CPUPartModule *m)
     return false;
 }
 
-/* The same for a library of Linux */
-static bool cpu_part_so(Waits *w, uint64_t addr, CPUPartModule *m)
+/* The file that is mapped at this address */
+static bool cpu_part_file(Waits *w, uint64_t addr, CPUPartModule *m)
 {
-    uint64_t base = addr & ~0xfffull;
+    const WaitsVma *v = w->nr_vma ? waits_vma(w, addr) : NULL;
 
-    for (int i = 0; i < 65536 && base; i++, base -= 0x1000) {
-        uint8_t h[64], ph[56];
-        uint32_t magic;
-        uint64_t end = 0, dyn = 0, dyn_len = 0, name = 0, strs = 0;
-        bool wide;
-        int n;
-
-        if (!waits_user(w, base, &magic, 4) || magic != 0x464c457f || !waits_user(w, base, h, sizeof(h)) || h[4] < 1 || h[4] > 2) {
-            continue;
-        }
-        wide = h[4] == 2;
-        n = lduw_le_p(h + (wide ? 56 : 44));
-        for (int k = 0; k < n && k < 24; k++) {
-            uint64_t at = base + (wide ? ldq_le_p(h + 32) + 56 * k : ldl_le_p(h + 28) + 32 * k), from, len;
-
-            if (!waits_user(w, at, ph, wide ? 56 : 32)) {
-                break;
-            }
-            from = wide ? ldq_le_p(ph + 16) : ldl_le_p(ph + 8);
-            len = wide ? ldq_le_p(ph + 40) : ldl_le_p(ph + 20);
-            if (ldl_le_p(ph) == 1) {            /* PT_LOAD */
-                end = MAX(end, from + len);
-            } else if (ldl_le_p(ph) == 2) {     /* PT_DYNAMIC */
-                dyn = from;
-                dyn_len = len;
-            }
-        }
-        if (addr - base >= end) {
-            return false;
-        }
-        m->base = base;
-        m->size = end;
-        for (uint64_t k = 0; k < MIN(dyn_len, 4096); k += wide ? 16 : 8) {
-            uint64_t tag, v;
-
-            if (!waits_user(w, base + dyn + k, ph, wide ? 16 : 8)) {
-                break;
-            }
-            tag = wide ? ldq_le_p(ph) : ldl_le_p(ph);
-            v = wide ? ldq_le_p(ph + 8) : ldl_le_p(ph + 4);
-            if (!tag) {
-                break;
-            }
-            name = tag == 14 ? v : name;
-            strs = tag == 5 ? v : strs;
-        }
-        if (!name || !strs || !waits_user(w, (strs < base ? base + strs : strs) + name, m->name, sizeof(m->name) - 1)) {
-            pstrcpy(m->name, sizeof(m->name), "the program itself");
-        }
-        return true;
+    if (v && !v->file && v->flags & 4 && v->end - v->start <= 0x4000) {
+        pstrcpy(m->name, sizeof(m->name), "calls of Linux");        /* the "vdso" */
+    } else if (!v || !v->file || !waits_file(w, v->file, m->name, sizeof(m->name))) {
+        return false;
     }
-    return false;
+    m->base = v->start;
+    m->size = v->end - v->start;
+    return true;
 }
 
 static void cpu_part_line(Waits *w, int name)
@@ -160,21 +119,30 @@ static void cpu_part_line(Waits *w, int name)
 
     for (;;) {
         /* one program after the other: a name can belong to several */
-        uint64_t next = 0;
+        uint64_t next = 0, task = 0;
 
         for (int i = 0; i < PARTS_ROOM; i++) {
             if (cpu_parts[i].name == name && cpu_parts[i].top > top && (!next || cpu_parts[i].top < next)) {
                 next = cpu_parts[i].top;
+                task = cpu_parts[i].task;
             }
         }
         if (!next) {
             break;
         }
-        top = w->top = next;
+        top = next;
         nr_mod = 0;
+        w->nr_vma = 0;
+        if (cpu_parts_files) {
+            waits_open(w, waits_kernel(w, task + w->mm, 8));
+            if ((w->top ^ top) & ~0x1fffull) {
+                w->nr_vma = 0;      /* it has ended, and something else is there now */
+            }
+        }
+        w->top = top;
         for (int i = 0; i < PARTS_ROOM; i++) {
             const CPUPart *p = &cpu_parts[i];
-            uint64_t addr = p->place << 16;
+            uint64_t addr = p->at;
             const char *is = "other";
             int k = 0;
 
@@ -185,12 +153,12 @@ static void cpu_part_line(Waits *w, int name)
             while (k < nr_mod && addr - mod[k].base >= mod[k].size) {
                 k++;
             }
-            if (k == nr_mod && nr_mod < PARTS_MODULES && searches < 60) {
+            if (k == nr_mod && nr_mod < PARTS_MODULES && searches < 200) {
                 CPUPartModule *m = &mod[k];
 
                 memset(m, 0, sizeof(*m));
                 searches++;
-                if (cpu_part_dll(w, addr, m) || cpu_part_so(w, addr, m)) {
+                if (cpu_part_file(w, addr, m) || cpu_part_dll(w, addr, m)) {
                     waits_clean(m->name);
                     nr_mod++;
                 }
@@ -233,11 +201,10 @@ static void cpu_part_line(Waits *w, int name)
 /* The threads that keep a CPU busy for more than a third of the time, at most three.  Before cpu_task_line(). */
 static void cpu_part_lines(unsigned steps)
 {
-    Waits *w = g_new0(Waits, 1);
+    Waits *w = cpu_parts_waits;
     bool done[TASK_NAMES] = { false };
 
     rcu_read_lock();
-    w->cs = first_cpu;
     for (int k = 0; k < 3 && steps; k++) {
         int best = -1;
 
@@ -251,11 +218,16 @@ static void cpu_part_lines(unsigned steps)
             break;
         }
         done[best] = true;
+        if (!w) {
+            w = cpu_parts_waits = g_new0(Waits, 1);
+            w->cs = first_cpu;
+            w->vma = g_new(WaitsVma, WAITS_VMAS);
+            cpu_parts_files = waits_prepare(w);
+        }
         cpu_part_line(w, best);
     }
     rcu_read_unlock();
     memset(cpu_parts, 0, sizeof(cpu_parts));
     memset(cpu_parts_linux, 0, sizeof(cpu_parts_linux));
     memset(cpu_parts_lost, 0, sizeof(cpu_parts_lost));
-    g_free(w);
 }
