@@ -754,18 +754,35 @@ report.append("one colour for a whole piece: from the corner that the guest asks
 #
 # Direct3D 11 has no fans (a middle and a row of corners around it, old games draw nearly everything with them): ANGLE makes a
 # new list of single triangles for each draw, middle first.  With the colour of the first corner that is the wrong one: it is
-# the second corner of each triangle in OpenGL and Direct3D.  Here the list is made once, in the right order, for all fans.
+# the second corner of each triangle in OpenGL and Direct3D.  So fans with one colour for a piece get a list in the right
+# order here; all others stay as they are.
 rt = open(rp, encoding="utf-8", errors="replace").read()
 rt = sub1(rt, r"\nint vrend_draw_vbo\(struct vrend_context \*ctx,\n", r"""
 #define UWP_FAN_CORNERS 4096
+
+/* Does the program for the dots take something from one corner for the whole piece, and is that the first one?  WineD3D says
+   "flat" in the program itself, older programs by the state */
+static bool uwp_flat_first(const struct vrend_sub_context *sub_ctx)
+{
+   const struct vrend_shader_selector *fs = sub_ctx->shaders[PIPE_SHADER_FRAGMENT];
+
+   if (!fs || !fs->current || !sub_ctx->rs_state.flatshade_first)
+      return false;
+   for (int i = 0; i < fs->current->var_sinfo.fs_info.num_interps; i++) {
+      const unsigned how = fs->current->var_sinfo.fs_info.interpinfo[i].interpolate;
+
+      if (how == TGSI_INTERPOLATE_CONSTANT || (how == TGSI_INTERPOLATE_COLOR && sub_ctx->rs_state.flatshade))
+         return true;
+   }
+   return false;
+}
 
 static bool uwp_draw_fan(struct vrend_sub_context *sub_ctx, const struct pipe_draw_info *info, int start, int count)
 {
    static GLuint fans;
 
    if (!vrend_state.use_gles || info->mode != PIPE_PRIM_TRIANGLE_FAN || count < 3 || count > UWP_FAN_CORNERS ||
-       info->instance_count > 1 || info->start_instance || sub_ctx->current_so ||
-       (sub_ctx->rs_state.flatshade && !sub_ctx->rs_state.flatshade_first))
+       info->instance_count > 1 || info->start_instance || sub_ctx->current_so || !uwp_flat_first(sub_ctx))
       return false;
    if (!fans) {
       uint16_t *list = malloc((UWP_FAN_CORNERS - 2) * 3 * sizeof(*list));
@@ -804,8 +821,7 @@ static bool uwp_draw_listed_fan(struct vrend_sub_context *sub_ctx, const struct 
    uint32_t *list;
 
    if (!vrend_state.use_gles || info->mode != PIPE_PRIM_TRIANGLE_FAN || info->count < 3 || info->instance_count > 1 ||
-       info->start_instance || info->primitive_restart || sub_ctx->current_so ||
-       !sub_ctx->rs_state.flatshade || !sub_ctx->rs_state.flatshade_first)
+       info->start_instance || info->primitive_restart || sub_ctx->current_so || !uwp_flat_first(sub_ctx))
       return false;
    uwp_keep_lists = true;
    if (!res->uwp_list) {
@@ -882,7 +898,7 @@ report.append("fans: one list for all of them, in the right order")
 # else uses them much.  The turning is done here now, on the real processor, several dots at once.
 rt = open(rp, encoding="utf-8", errors="replace").read()
 rt = sub1(rt, r"(\n         if \(vrend_format_can_sample\(fmt\)\) \{\n)(            set_format_bit\(&caps->v1\.sampler, fmt\);\n)", r"""
-         if (vrend_state.use_gles &&
+         if (vrend_state.use_gles && !getenv("UWP_RED_FIRST") &&
              ((fmt == VIRGL_FORMAT_R8G8B8A8_SRGB && vrend_format_can_sample(VIRGL_FORMAT_B8G8R8A8_SRGB)) ||
               (fmt == VIRGL_FORMAT_R8G8B8X8_SRGB && vrend_format_can_sample(VIRGL_FORMAT_B8G8R8X8_SRGB))))
             continue;\1\2""", "blue first 1")
