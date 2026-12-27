@@ -1,0 +1,22 @@
+EXPORTS
+Direct3DCreate9 = t0
+Direct3DCreate9Ex = t1
+Direct3DShaderValidatorCreate9 = t2
+PSGPError = t3
+PSGPSampleTexture = t4
+D3DPERF_BeginEvent = t5
+D3DPERF_EndEvent = t6
+D3DPERF_GetStatus = t7
+D3DPERF_QueryRepeatFrame = t8
+D3DPERF_SetMarker = t9
+D3DPERF_SetOptions = t10
+D3DPERF_SetRegion = t11
+DebugSetLevel = t12
+DebugSetMute = t13
+Direct3DCreate9On12 = t14
+Direct3DCreate9On12Ex = t15
+Direct3DCreate8 = t16
+ValidatePixelShader = t17
+ValidateVertexShader = t18
+D3D8GetSWInfo = t19
+Direct3D9EnableMaximizedWindowedModeShim = t20
