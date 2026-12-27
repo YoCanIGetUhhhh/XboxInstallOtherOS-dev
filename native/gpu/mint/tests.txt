@@ -1,2 +1,2 @@
-# what a Direct3D 11 program gets with Proton, with the setting of build 91 and without it
-turbo|1800|d11.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
+# Direct3D 8, 9 and 11 with Proton, in Steam's way and in the way of Lutris: which card, and do they draw right (engine of build 93)
+quick|3000|split.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-121.txt UWP_VIDEO_MB=640|c
