@@ -544,6 +544,15 @@ namespace XboxVmHost
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_draw_pointer")]
         private static extern void qemu_dll_draw_pointer(int on);
 
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_pointer")]
+        private static extern int qemu_dll_pointer(out int x, out int y, out int shape);
+
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_pointer_image")]
+        private static extern int qemu_dll_pointer_image(byte[] dst, int capBytes, out int w, out int h, out int hotX, out int hotY);
+
+        [DllImport("qemu.dll", EntryPoint = "qemu_dll_mouse_wish")]
+        private static extern int qemu_dll_mouse_wish(int now);
+
         [DllImport("qemu.dll", EntryPoint = "qemu_dll_abs")]
         private static extern void qemu_dll_abs(int x, int y, int wheel, int buttons);
 
@@ -1761,7 +1770,8 @@ namespace XboxVmHost
                 "-smp", VmCpus.ToString(),
                 "-m", memoryMb,
                 "-nodefaults",
-                "-monitor", "none", "-serial", "none"
+                "-monitor", "none", "-serial", "none",
+                "-smbios", "type=11,value=" + GuestSettings()
             });
             // "GPU": virtual graphics card (Virgl) drawn by the Xbox GPU through ANGLE (Direct3D 11). Everything else keeps the plain card.
             if (VmScreen.StartsWith("GPU"))
@@ -1821,7 +1831,7 @@ namespace XboxVmHost
             Marshal.WriteIntPtr(argv, args.Length * IntPtr.Size, IntPtr.Zero);
 
             // Written to disk right now, so it survives a crash. Removed again when the run ends normally.
-            string cmd = string.Join(" ", args);
+            string cmd = string.Join(" ", Array.ConvertAll(args, x => x.StartsWith("type=11,value=") ? "(settings for Linux)" : x));
             try { File.Delete(CrashPath); } catch { }
             try { File.WriteAllText(FlagPath, title + "\nCommand: " + cmd + "\nStarted: " + DateTime.Now.ToString("HH:mm:ss") + "\n"); } catch { }
             Log("Command: " + cmd);
@@ -1902,6 +1912,8 @@ namespace XboxVmHost
             _vmDone = false;
             _vmResult = -999;
             _tablet = MouseOn;
+            _mouseHeld = false; _padGame = false; _mouseChanges = 0; _ptrShape = -1; _fastNow = fastScreen;
+            VmPointer.Visibility = Visibility.Collapsed;
             SetDrawPointer(!_tablet, true);
             PadResetState(); _padActive = PadOn;
             _havePos = false; _havePosX = false; _gotCore = false; _gotRawMouse = false;
@@ -1938,6 +1950,33 @@ namespace XboxVmHost
             if (_resuming) WatchResume();
         }
 
+
+        // ---- settings for Linux ----
+        // Handed over at every start, so that nobody has to type them: systemd (from version 252 on: Debian 12, Ubuntu 24.04, Mint 22,
+        // Fedora 38) reads "credentials" in the SMBIOS tables of a virtual PC, and this one makes the files below. They are in memory
+        // (/run). Only the links are on the disk, and they lead nowhere without the app. What is set already stays as it is.
+        // The login of Mint and Ubuntu reads the first link, the one of Debian the second.
+        private static string GuestSettings()
+        {
+            string[][] settings =
+            {
+                new[] { "PROTON_USE_WINED3D", "1" },    // Windows games in Steam draw with OpenGL: the graphics chip has no Vulkan here
+                new[] { "PROTON_USE_XALIA", "0" },      // without Proton's helper for gamepads in menus: it keeps a processor busy
+                new[] { "GLIBC_TUNABLES", "glibc.malloc.tcache_count=65535" },  // or Steam closes at "Install" (steam-for-linux 13937)
+            };
+            string sh = "# From the Xbox app \"Install Other OS\", new at each start of this virtual PC. Only links to it are on the disk.\n", env = "";
+            foreach (string[] x in settings)
+            {
+                sh += "[ \"${" + x[0] + "+set}\" ] || export " + x[0] + "=" + x[1] + "\n";
+                env += x[0] + "=${" + x[0] + ":-" + x[1] + "}\n";
+            }
+            Func<string, string> b64 = t => Convert.ToBase64String(Encoding.UTF8.GetBytes(t));
+            return "io.systemd.credential.binary:tmpfiles.extra=" + b64(
+                "f+~ /run/xbox-vm/profile.sh 0644 root root - " + b64(sh) + "\n" +
+                "f+~ /run/environment.d/90-xbox-vm.conf 0644 root root - " + b64(env) + "\n" +
+                "L+ /etc/profile.d/xbox-vm.sh - - - - /run/xbox-vm/profile.sh\n" +
+                "L+ /etc/X11/Xsession.d/21xbox-vm - - - - /run/xbox-vm/profile.sh\n");
+        }
 
         // ---- save state / resume state ----
         // One saved state at a time. It only matches the disk as it was at that moment,
@@ -2338,6 +2377,7 @@ namespace XboxVmHost
             if (_vmDone) { EndVm(); return; }
             if (_stopAsked && (DateTime.UtcNow - _stopAskedAt).TotalSeconds > 15) { EndVm(); return; }
             if (_padActive) { try { PollPad(); } catch { } }
+            AutoMouse();
             if (_tablet) FlushAbs(); else FlushRel();
             if ((DateTime.UtcNow - _lastPeakSample).TotalSeconds >= 1)
             {
@@ -2366,6 +2406,7 @@ namespace XboxVmHost
                 try { VmDebug.Text = "mouse  raw:" + _dbgMouse + "  window:" + _dbgPtr + "  page:" + _dbgXaml + "  type:" + _dbgType + "  keys:" + _dbgKeysSent; } catch { }
             }
             try { PullFrame(); } catch (Exception ex) { VmStatus.Text = "Screen error: " + ex.Message; }
+            ShowPointer();
         }
 
         private void PullFrame()
@@ -2626,26 +2667,122 @@ namespace XboxVmHost
 
         // ---- mouse for games ----
         // Normally Linux gets the place of the pointer. That ends at the edge of the screen, so in a 3D game one cannot
-        // turn around any further. Here Linux gets how far the mouse moved instead (to the PS/2 mouse that every PC has),
-        // the arrow of the Xbox is hidden and Linux draws its own if the program shows one.
+        // turn around any further. With the mouse for games Linux gets how far the mouse moved instead (to the PS/2 mouse that
+        // every PC has) and the arrow of the Xbox is hidden. The app chooses by itself: a game hides the pointer of Linux, on
+        // the desktop there is one, see qemu_dll_mouse_wish(). Ctrl + Alt + Shift + M: the other kind, until it is pressed again.
         private int _relX, _relY;
         private DateTime _relSent;
+        private bool _mouseHeld;                // chosen by hand, does not change by itself
+        private DateTime _mouseAsked;
+        private int _mouseChanges;
+        private bool _arrowSaid;
+
+        private void AutoMouse()
+        {
+            if (!MouseOn || _mouseHeld) return;
+            bool games;
+            try { games = qemu_dll_mouse_wish(_tablet ? 0 : 1) != 0; } catch { return; }
+            if (games == _tablet) SetGameMouse(games);
+        }
+
         private void ToggleGameMouse()
         {
             if (!MouseOn) return;
+            if (!_mouseHeld && !_tablet && (DateTime.UtcNow - _mouseAsked).TotalSeconds > 6)
+            {
+                _mouseAsked = DateTime.UtcNow;
+                ShowVmNote("The mouse is set for games already: that happens by itself.\nFor the normal mouse press Ctrl + Alt + Shift + M again.", 5000);
+                return;
+            }
+            _mouseHeld = !_mouseHeld;
+            if (_mouseHeld) SetGameMouse(_tablet); else AutoMouse();
+            ShowVmNote(!_mouseHeld ? "The mouse changes by itself again" :
+                       (_tablet ? "Normal mouse" : "Mouse for games") + ". Press Ctrl + Alt + Shift + M again and it changes by itself.", 4000);
+        }
+
+        // Buttons that are held down stay so: many games hide the pointer only while a button is held.
+        private void SetGameMouse(bool games)
+        {
+            if (games != _tablet) return;       // it is so already
             try
             {
-                FlushRel();
-                PadReleaseAll();
-                _mouseButtons = 0; _padMouseBits = 0;
-                if (_tablet) qemu_dll_abs(_absX, _absY, 0, 0); else qemu_dll_mouse(0, 0, 0, 0);
-                _tablet = !_tablet;
-                _havePos = false; _havePosX = false; _absDirty = false; _relX = 0; _relY = 0;
-                if (_tablet) { ShowCursor(); SetDrawPointer(false, true); }
+                if (_tablet) FlushAbs(); else FlushRel();
+                _tablet = !games;
+                _havePos = false; _havePosX = false; _absDirty = false; _absWheel = 0; _relX = 0; _relY = 0;
+                _padX = -1; _padLookX = 0; _padLookY = 0;
+                if (_tablet) { PutArrow(); ShowCursor(); SetDrawPointer(false, true); }
                 else { HideCursor(); SetDrawPointer(true, true); }
-                string t = _tablet ? "Normal mouse" : "Mouse for games";
-                ShowVmNote(_tablet ? "Normal mouse again" : "Mouse for games. Back to the normal one: Ctrl + Alt + Shift + M");
-                try { File.AppendAllText(LogPath, t + " " + DateTime.Now.ToString("HH:mm:ss") + " (raw mouse moves so far: " + _dbgMouse + ")\n"); } catch { }
+                if (++_mouseChanges <= 40)
+                    File.AppendAllText(LogPath, (_tablet ? "Normal mouse " : "Mouse for games ") + DateTime.Now.ToString("HH:mm:ss") + (_mouseHeld ? " (by hand)" : " (by itself)") + "\n");
+            }
+            catch { }
+        }
+
+        // The arrow of the Xbox goes to where Linux has its pointer, so that nothing jumps when the normal mouse comes back.
+        private void PutArrow()
+        {
+            try
+            {
+                int x, y, shape;
+                if (qemu_dll_pointer(out x, out y, out shape) != 1 || _lastW <= 0 || _lastH <= 0) return;
+                double W = VmGrid.ActualWidth, H = VmGrid.ActualHeight, scale = Math.Min(W / _lastW, H / _lastH);
+                if (scale <= 0) return;
+                x = Math.Max(0, Math.Min(_lastW - 1, x)); y = Math.Max(0, Math.Min(_lastH - 1, y));
+                _absX = (int)((x + 0.5) * 32767 / _lastW); _absY = (int)((y + 0.5) * 32767 / _lastH);
+                CoreWindow cw = Window.Current.CoreWindow;
+                Windows.Foundation.Rect r = cw.Bounds;
+                double ax = r.X + (W - _lastW * scale) / 2 + (x + 0.5) * scale, ay = r.Y + (H - _lastH * scale) / 2 + (y + 0.5) * scale;
+                cw.PointerPosition = new Windows.Foundation.Point(ax, ay);
+                if (_arrowSaid) return;
+                _arrowSaid = true;
+                Windows.Foundation.Point is_ = cw.PointerPosition;
+                File.AppendAllText(LogPath, "The arrow of the Xbox was put to " + (int)ax + ", " + (int)ay + " and is at " + (int)is_.X + ", " + (int)is_.Y + "\n");
+            }
+            catch (Exception ex)
+            {
+                if (_arrowSaid) return;
+                _arrowSaid = true;
+                try { File.AppendAllText(LogPath, "The arrow of the Xbox cannot be moved: " + ex.GetType().Name + "\n"); } catch { }
+            }
+        }
+
+        // With the graphics card the pointer of Linux is not part of the picture, so it is laid over it here while the arrow
+        // of the Xbox is hidden and Linux shows one. (The fast screen draws it itself.)
+        private bool _fastNow;
+        private WriteableBitmap _ptrPicture;
+        private byte[] _ptrBuf;
+        private int _ptrShape = -1, _ptrHotX, _ptrHotY;
+        private TranslateTransform _ptrPlace;
+        private void ShowPointer()
+        {
+            try
+            {
+                int x = 0, y = 0, shape = 0;
+                if (_tablet || !_drawPointer || _fastNow || _lastW <= 0 || _lastH <= 0 || qemu_dll_pointer(out x, out y, out shape) != 1)
+                {
+                    if (VmPointer.Visibility != Visibility.Collapsed) VmPointer.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                if (shape != _ptrShape)
+                {
+                    int w, h;
+                    if (_ptrBuf == null) _ptrBuf = new byte[256 * 256 * 4];
+                    if (qemu_dll_pointer_image(_ptrBuf, _ptrBuf.Length, out w, out h, out _ptrHotX, out _ptrHotY) == 0 || w <= 0 || h <= 0) return;
+                    if (_ptrPicture == null || _ptrPicture.PixelWidth != w || _ptrPicture.PixelHeight != h)
+                    {
+                        _ptrPicture = new WriteableBitmap(w, h);
+                        VmPointer.Source = _ptrPicture;
+                    }
+                    using (Stream s = _ptrPicture.PixelBuffer.AsStream()) s.Write(_ptrBuf, 0, w * h * 4);
+                    _ptrPicture.Invalidate();
+                    _ptrShape = shape;
+                }
+                if (_ptrPlace == null) { _ptrPlace = new TranslateTransform(); VmPointer.RenderTransform = _ptrPlace; }
+                double W = VmGrid.ActualWidth, H = VmGrid.ActualHeight, scale = Math.Min(W / _lastW, H / _lastH);
+                VmPointer.Width = _ptrPicture.PixelWidth * scale; VmPointer.Height = _ptrPicture.PixelHeight * scale;
+                _ptrPlace.X = (W - _lastW * scale) / 2 + (x - _ptrHotX) * scale;
+                _ptrPlace.Y = (H - _lastH * scale) / 2 + (y - _ptrHotY) * scale;
+                if (VmPointer.Visibility != Visibility.Visible) VmPointer.Visibility = Visibility.Visible;
             }
             catch { }
         }

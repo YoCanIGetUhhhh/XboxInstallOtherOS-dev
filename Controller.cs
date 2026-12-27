@@ -18,7 +18,7 @@ namespace XboxVmHost
     // Keyboard closed: left stick = pointer, right stick = scroll, A = left click, B = right click,
     //                  D-pad = arrow keys, X = Backspace, Menu = Enter, View = Esc, Y = open the keyboard.
     // Keyboard open:   D-pad = choose a key, A = press it, X = Backspace, Menu = Enter, B or Y = close.
-    // Mouse for games (both sticks pressed, or Ctrl + Alt + Shift + M): left stick = W A S D, right stick = look around,
+    // Controller for games (both sticks pressed): left stick = W A S D, right stick = look around,
     //                  right trigger = left click, left trigger = right click, A = Space, B = left Ctrl, X = E,
     //                  LB and RB = mouse wheel; D-pad, Menu, View and Y as above.
     public sealed partial class MainPage
@@ -240,19 +240,31 @@ namespace XboxVmHost
             double dt = _padLast == default(DateTime) ? 0.016 : Math.Min(0.05, Math.Max(0.001, (now - _padLast).TotalSeconds));
             _padLast = now;
 
-            // Both sticks pressed: mouse for games on and off
+            // Both sticks pressed: controller (and mouse) for games on and off
             const GamepadButtons sticks = GamepadButtons.LeftThumbstick | GamepadButtons.RightThumbstick;
             if ((rd.Buttons & sticks) == sticks && (_padPrev & sticks) != sticks)
             {
                 _padPrev = rd.Buttons;
-                ToggleGameMouse();
+                PadReleaseAll();
+                SetPadMouse(0);
+                _padGame = !_padGame;
+                _mouseHeld = _padGame;
+                if (_padGame) SetGameMouse(true); else AutoMouse();
+                ShowVmNote(_padGame ? "Controller for games. Both sticks again: it moves the pointer" : "The controller moves the pointer again", 4000);
                 return;
             }
-            if (!_tablet) { PollPadGame(rd, dt); return; }
+            if (_padGame) { PollPadGame(rd, dt); return; }
 
             // Left stick: pointer (the virtual PC uses an absolute pointer, 0..32767 across its screen)
             double sx = PadStick(rd.LeftThumbstickX), sy = PadStick(rd.LeftThumbstickY);
-            if (sx != 0 || sy != 0)
+            if (!_tablet)
+            {
+                // A program has hidden the pointer (a film in full screen, a game): what counts is how far it moves
+                _padLookX += sx * 1100 * dt; _padLookY -= sy * 1100 * dt;
+                int mx = (int)_padLookX, my = (int)_padLookY;
+                if (mx != 0 || my != 0) { _padLookX -= mx; _padLookY -= my; AddRel(mx, my); }
+            }
+            else if (sx != 0 || sy != 0)
             {
                 if (_padX < 0) { _padX = _absX; _padY = _absY; }
                 const double speed = 30000.0;   // full tilt crosses the screen in about a second
@@ -272,7 +284,12 @@ namespace XboxVmHost
             if (wy != 0)
             {
                 _padWheel += wy * 10.0 * dt;    // up to 10 steps a second
-                if (Math.Abs(_padWheel) >= 1) { _absWheel = _padWheel > 0 ? 1 : -1; _padWheel -= Math.Sign(_padWheel); _absDirty = true; }
+                if (Math.Abs(_padWheel) >= 1)
+                {
+                    int step = Math.Sign(_padWheel);
+                    _padWheel -= step;
+                    if (_tablet) { _absWheel = step; _absDirty = true; } else SendMouse(0, 0, step);
+                }
             }
             else _padWheel = 0;
 
@@ -333,7 +350,8 @@ namespace XboxVmHost
             else if ((b & _padRepeatBtn) != _padRepeatBtn) _padRepeatBtn = GamepadButtons.None;
         }
 
-        // The controller while the mouse for games is on
+        // The controller for games
+        private bool _padGame;
         private double _padLookX, _padLookY;
         private void PollPadGame(GamepadReading rd, double dt)
         {

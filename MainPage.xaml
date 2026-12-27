@@ -387,6 +387,7 @@
         <Grid x:Name="VmGrid" Visibility="Collapsed" Background="Black">
             <SwapChainPanel x:Name="VmPanel"/>
             <Image x:Name="VmImage" Stretch="Uniform"/>
+            <Image x:Name="VmPointer" Visibility="Collapsed" Stretch="Fill" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
             <TextBlock x:Name="VmDebug" Visibility="Collapsed" Foreground="#FFEB3B" FontSize="16" FontFamily="Consolas"
                        Margin="8,4" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False"/>
             <TextBlock x:Name="VmStatus" Text="" Foreground="White" FontSize="22"
