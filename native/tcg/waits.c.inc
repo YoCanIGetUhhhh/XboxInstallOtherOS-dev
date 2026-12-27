@@ -721,50 +721,55 @@ static void waits_report(Waits *w)
     g_free(w->vma);
 }
 
+/* Where the fields are in the data of this kernel.  Takes about half a second; called with the RCU lock. */
+static bool waits_prepare(Waits *w)
+{
+    WaitsBtf b;
+    bool ok = cpu_task_known && waits_btf_load(first_cpu, &b);
+    const struct { int *at; const char *type, *member; bool may; } f[] = {
+        { &w->tasks, "task_struct", "tasks" }, { &w->pid, "task_struct", "pid" }, { &w->tgid, "task_struct", "tgid" },
+        { &w->comm, "task_struct", "comm" }, { &w->stack, "task_struct", "stack" }, { &w->thread, "task_struct", "thread" },
+        { &w->mm, "task_struct", "mm" }, { &w->signal, "task_struct", "signal" }, { &w->state, "task_struct", "__state" },
+        { &w->node, "task_struct", "thread_node" }, { &w->files, "task_struct", "files" }, { &w->head, "signal_struct", "thread_head" },
+        { &w->gsbase, "thread_struct", "gsbase" }, { &w->fsindex, "thread_struct", "fsindex" }, { &w->tls, "thread_struct", "tls_array" },
+        { &w->pgd, "mm_struct", "pgd" }, { &w->mt, "mm_struct", "mm_mt", true }, { &w->mmap, "mm_struct", "mmap", true },
+        { &w->ma_root, "maple_tree", "ma_root", true }, { &w->vm_start, "vm_area_struct", "vm_start" }, { &w->vm_end, "vm_area_struct", "vm_end" },
+        { &w->vm_file, "vm_area_struct", "vm_file" }, { &w->vm_flags, "vm_area_struct", "vm_flags" }, { &w->vm_pgoff, "vm_area_struct", "vm_pgoff" },
+        { &w->vm_next, "vm_area_struct", "vm_next", true }, { &w->f_path, "file", "f_path" }, { &w->p_dentry, "path", "dentry" },
+        { &w->d_name, "dentry", "d_name" }, { &w->q_name, "qstr", "name" }, { &w->fdt, "files_struct", "fdt" }, { &w->fd, "fdtable", "fd" } };
+
+    if (!ok) {
+        fprintf(stderr, "waits: not known for this system\n");
+        return false;
+    }
+    for (int i = 0; i < ARRAY_SIZE(f); i++) {
+        *f[i].at = waits_offset(&b, f[i].type, f[i].member);
+        if (*f[i].at < 0 && !f[i].may) {
+            fprintf(stderr, "waits: this kernel has no %s in %s\n", f[i].member, f[i].type);
+            ok = false;
+        }
+    }
+    if (ok && w->comm != cpu_tasks[0].name) {
+        fprintf(stderr, "waits: the names are at %d, not at %d\n", (int)cpu_tasks[0].name, w->comm);
+        ok = false;
+    }
+    g_free(b.types);
+    g_free(b.strs);
+    g_free(b.at);
+    return ok;
+}
+
 /* With the lock of all devices; takes about half a second */
 static void waits_now(void)
 {
-    WaitsBtf b;
     Waits *w = g_new0(Waits, 1);
     int64_t t0 = get_clock();
-    bool ok = false;
 
     rcu_read_lock();
     w->cs = first_cpu;
-    if (!cpu_task_known || !waits_btf_load(first_cpu, &b)) {
-        fprintf(stderr, "waits: not known for this system\n");
-    } else {
-        const struct { int *at; const char *type, *member; bool may; } f[] = {
-            { &w->tasks, "task_struct", "tasks" }, { &w->pid, "task_struct", "pid" }, { &w->tgid, "task_struct", "tgid" },
-            { &w->comm, "task_struct", "comm" }, { &w->stack, "task_struct", "stack" }, { &w->thread, "task_struct", "thread" },
-            { &w->mm, "task_struct", "mm" }, { &w->signal, "task_struct", "signal" }, { &w->state, "task_struct", "__state" },
-            { &w->node, "task_struct", "thread_node" }, { &w->files, "task_struct", "files" }, { &w->head, "signal_struct", "thread_head" },
-            { &w->gsbase, "thread_struct", "gsbase" }, { &w->fsindex, "thread_struct", "fsindex" }, { &w->tls, "thread_struct", "tls_array" },
-            { &w->pgd, "mm_struct", "pgd" }, { &w->mt, "mm_struct", "mm_mt", true }, { &w->mmap, "mm_struct", "mmap", true },
-            { &w->ma_root, "maple_tree", "ma_root", true }, { &w->vm_start, "vm_area_struct", "vm_start" }, { &w->vm_end, "vm_area_struct", "vm_end" },
-            { &w->vm_file, "vm_area_struct", "vm_file" }, { &w->vm_flags, "vm_area_struct", "vm_flags" }, { &w->vm_pgoff, "vm_area_struct", "vm_pgoff" },
-            { &w->vm_next, "vm_area_struct", "vm_next", true }, { &w->f_path, "file", "f_path" }, { &w->p_dentry, "path", "dentry" },
-            { &w->d_name, "dentry", "d_name" }, { &w->q_name, "qstr", "name" }, { &w->fdt, "files_struct", "fdt" }, { &w->fd, "fdtable", "fd" } };
-
-        ok = true;
-        for (int i = 0; i < ARRAY_SIZE(f); i++) {
-            *f[i].at = waits_offset(&b, f[i].type, f[i].member);
-            if (*f[i].at < 0 && !f[i].may) {
-                fprintf(stderr, "waits: this kernel has no %s in %s\n", f[i].member, f[i].type);
-                ok = false;
-            }
-        }
-        if (ok && w->comm != cpu_tasks[0].name) {
-            fprintf(stderr, "waits: the names are at %d, not at %d\n", (int)cpu_tasks[0].name, w->comm);
-            ok = false;
-        }
+    if (waits_prepare(w)) {
         w->end = get_clock() + 2 * NANOSECONDS_PER_SECOND;
-        if (ok) {
-            waits_report(w);
-        }
-        g_free(b.types);
-        g_free(b.strs);
-        g_free(b.at);
+        waits_report(w);
     }
     rcu_read_unlock();
     fprintf(stderr, "waits: %d ms\n", (int)((get_clock() - t0) / SCALE_MS));
