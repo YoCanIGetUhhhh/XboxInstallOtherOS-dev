@@ -24,13 +24,13 @@ def sub(path, pairs):
 
 shutil.copy(HERE + "parts.c.inc", ROOT + "target/i386/tcg/system/parts.c.inc")
 sub("target/i386/tcg/system/names.c.inc", [("""/* This CPU is busy: with what?  Called with the RCU lock. */
-""", """static void cpu_part_add(CPUState *cs, int name);
+""", """static void cpu_part_add(CPUState *cs, int name, vaddr task);
 static void cpu_part_lines(unsigned steps);
 
 /* This CPU is busy: with what?  Called with the RCU lock. */
 """), ("""        cpu_task_names[i].n++;
 """, """        cpu_task_names[i].n++;
-        cpu_part_add(cs, i);
+        cpu_part_add(cs, i, task);
 """)])
 sub("target/i386/tcg/system/excp_helper.c", [("""                cpu_task_line("the programs", now.steps - names_from);
 """, """                cpu_part_lines(now.steps - names_from);
