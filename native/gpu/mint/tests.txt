@@ -1,2 +1,2 @@
-# Direct3D 8, 9 and 11 with Proton, in Steam's way and in the way of Lutris: which card, and do they draw right (engine of build 93)
-quick|3000|split.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-121.txt UWP_VIDEO_MB=640|c
+# Direct3D 9 straight to the graphics card, the first time in the virtual machine
+quick|2700|direct.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c

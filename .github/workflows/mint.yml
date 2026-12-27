@@ -54,6 +54,7 @@ jobs:
               else: dlls(z)
           PYEOF
           [ -f quick/qemu.dll ] && cp quick/qemu.dll test/app/qemu_quick.dll
+          [ -n "$X3D" ] && cp native/gpu/x3d/x3d.dll test/app/x3d.dll
           df -h . /c | cat; cd test
           if [ -n "$DISK_RUN" ]; then python -m pip install -q zstandard; python ../native/gpu/mint/unpack.py ../kept/mint27.img.zst vm2.img; rm -rf ../kept; ls -las vm2.img
           else curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso; fi
