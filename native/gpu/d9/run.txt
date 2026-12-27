@@ -1,0 +1,5 @@
+64|our|visual|400||
+64|our|stateblock|100||
+64|our|d3d9ex|200||
+64|our|device|60||
+64|sys|visual|300||

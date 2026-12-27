@@ -1,0 +1,23 @@
+name: Direct3D 9 tests of Wine with the straight driver
+on:
+  push:
+    branches: [gpu-test]
+    paths: ['native/gpu/d9/**', '.github/workflows/d9.yml']
+jobs:
+  d9:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cd native/gpu/d9; $list = Get-Content run.txt | Where-Object { $_ -and $_[0] -ne '#' }
+          foreach ($l in $list) {
+            $f = $l.Split('|'); $exe = "d3d9_test_$($f[0]).exe"; $dir = "w$($f[0])$($f[1])"; New-Item -ItemType Directory -Force $dir | Out-Null; Copy-Item $exe $dir\t.exe
+            if ($f[1] -eq 'our') { Copy-Item "local_$($f[0]).dll" $dir\d3d9.dll }
+            $env:ONLY = $f[4]; $env:SKIP = $f[5]; $env:WINETEST_DEBUG = '1'
+            Write-Host "XFF === $l"; $p = Start-Process -FilePath "$PWD\$dir\t.exe" -ArgumentList $f[2] -WorkingDirectory "$PWD\$dir" -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt" -PassThru
+            $p | Wait-Process -Timeout ([int]$f[3]) -ErrorAction SilentlyContinue; if (!$p.HasExited) { Write-Host 'XFF not ended in time'; $p.Kill() } else { Write-Host ("XFF ended with 0x{0:x}" -f $p.ExitCode) }
+            Start-Sleep 1; $o = Get-Content $dir\out.txt; $o | Select-String 'Test failed|tests executed|^==|skipped|x3d:' | Group-Object Line | ForEach-Object { Write-Host "XFF $($_.Count) $($_.Name)" }
+            Get-Content $dir\err.txt | Group-Object | Select-Object -First 60 | ForEach-Object { Write-Host "XFF err $($_.Count) $($_.Name)" }; Write-Host "XFF last: $($o | Select-Object -Last 1)"
+          }
