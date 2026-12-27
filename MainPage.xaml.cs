@@ -119,6 +119,9 @@ namespace XboxVmHost
         // with the GPU of the Xbox by itself. Off: OpenGL 2.1, as in 1.2.102 and older (native/patch_virgl_for_angle.py).
         private static string Gl3OffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gl3.off"); } }
         private static bool Gl3On { get { try { return !File.Exists(Gl3OffFlagPath); } catch { return true; } } }
+        // Windows games with Direct3D 9 hand all drawing straight to the graphics chip (native/x3d)
+        private static string GameDrawOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "gamedraw.off"); } }
+        private static bool GameDrawOn { get { try { return !File.Exists(GameDrawOffFlagPath); } catch { return true; } } }
         // Video decoding (GPU screen modes): the virtual graphics card can decode H.264, VP9 and AV1 videos. Real decoders on the
         // Xbox's own processor do that, not the emulated one, and the pictures do not pass through the memory of Linux
         // (native/video). Off: Linux decodes videos by itself, as in 1.2.103 and older.
@@ -180,7 +183,7 @@ namespace XboxVmHost
 
         private static string SwitchText()
         {
-            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on") + ", memory safety valve " + (MemValveOn ? "on" : "off");
+            return "engine " + EngineLabel + ", pin CPUs " + (PinOn ? "on" : "off") + ", shader cache " + (ShaderCacheOn ? "on" : "off") + ", fast clock " + (HpetOn ? "on" : "off") + ", CPU tuning " + (CpuTuneOn ? "on" : "off") + ", fast screen " + (FastScreenOn ? "on" : "off") + ", OpenGL 3 " + (Gl3On ? "on" : "off") + ", straight drawing for games " + (GameDrawOn ? "on" : "off") + ", video decoding " + (VideoOn ? "on" : "off") + ", controller " + (PadOn ? "on" : "off") + ", faster starts " + (CodeStoreOn ? "on" : "off") + ", smooth graphics " + (GpuSmoothOn ? "on" : "off") + ", graphics thread " + (GpuThreadOn ? "on" : "off") + ", direct translation " + (DirectOn ? "on" : "off") + ", fast memory access " + (!FastMemOn ? "off" : FastMemFailed ? "off after failed starts" : "on") + ", memory safety valve " + (MemValveOn ? "on" : "off");
         }
         private const long SharedSmallBytes = 480L * 1024 * 1024;  // up to here: the normal ~500 MB FAT16 drive (as in 1.2.59)
         private const long SharedMaxBytes = 1950L * 1024 * 1024;   // up to here: the big ~2 GB FAT16 drive (vvfat big=on, our patch)
@@ -899,7 +902,7 @@ namespace XboxVmHost
             try { File.Delete(DiskModeCfgPath); } catch { }
             try { File.Delete(ScreenCfgPath); } catch { }
             try { File.Delete(GpuResCfgPath); } catch { }
-            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(MemValveOffFlagPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
+            try { File.Delete(EngineFlagPath); File.Delete(PinFlagPath); File.Delete(ShaderOffFlagPath); File.Delete(RamCfgPath); File.Delete(HpetOffFlagPath); File.Delete(PadOffFlagPath); File.Delete(CpuTuneOffFlagPath); File.Delete(CodeStoreOffFlagPath); File.Delete(GpuSmoothOffFlagPath); File.Delete(GpuThreadOffFlagPath); File.Delete(Gl3OffFlagPath); File.Delete(GameDrawOffFlagPath); File.Delete(VideoOffFlagPath); File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); File.Delete(MemValveOffFlagPath); File.Delete(DirectOffFlagPath); File.Delete(FastScreenOffFlagPath); } catch { }
             try { File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "engine.pgo")); File.Delete(Path.Combine(ApplicationData.Current.LocalFolder.Path, "pin.on")); } catch { }
             RefreshStatus();
         }
@@ -1076,6 +1079,7 @@ namespace XboxVmHost
                 ClearCodeStoreButton.IsEnabled = !_qemuUsed && CodeStoreMb > 0;
                 FastScreenButton.Content = FastScreenOn ? "Fast screen: ON (press to turn off)" : "Fast screen: off (press to turn on)";
                 Gl3Button.Content = Gl3On ? "OpenGL 3 for Linux: ON (press to turn off)" : "OpenGL 3 for Linux: off (press to turn on)";
+                GameDrawButton.Content = GameDrawOn ? "Straight drawing for Windows games: ON (press to turn off)" : "Straight drawing for Windows games: off (press to turn on)";
                 VideoButton.Content = VideoOn ? "Video decoding by the Xbox: ON (press to turn off)" : "Video decoding by the Xbox: off (press to turn on)";
                 GpuSmoothButton.Content = GpuSmoothOn ? "Smooth graphics: ON (press to turn off)" : "Smooth graphics: off (press to turn on)";
                 GpuThreadButton.Content = GpuThreadOn ? "Graphics thread: ON (press to turn off)" : "Graphics thread: off (press to turn on)";
@@ -1262,6 +1266,17 @@ namespace XboxVmHost
             {
                 if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time Linux starts."; }
                 else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time Linux starts."; }
+            }
+            catch { }
+            RefreshStatus();
+        }
+
+        private void GameDrawButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                if (GameDrawOn) { File.WriteAllText(GameDrawOffFlagPath, "off"); SettingsMsg.Text = "Straight drawing turned off: Windows games with Direct3D 9 are drawn through Linux's OpenGL again, which is slower. Used the next time Linux starts."; }
+                else { File.Delete(GameDrawOffFlagPath); SettingsMsg.Text = "Straight drawing on: Windows games with Direct3D 9 hand their pictures straight to the graphics chip of the Xbox (GPU direct only). Used the next time Linux starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1868,6 +1883,7 @@ namespace XboxVmHost
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
                 SetEnvVar("UWP_GPU_THREAD", GpuThreadOn ? "1" : "0");
                 SetEnvVar("UWP_GUEST_GL3", Gl3On ? "1" : "0");
+                SetEnvVar("UWP_X3D", GameDrawOn ? "1" : "0");
                 // How much graphics memory games see. Without a number Wine tells them 1024 MB, and a game of about 2010 that
                 // fills it needs more than the Xbox gives the app. 600 MB: the app, the engine's tables and the graphics library.
                 long limitMb = AppLimitMb(), videoMb = (limitMb - VmRamMb - VmTbMb - 600) * 7 / 10 / 128 * 128;
@@ -1970,13 +1986,17 @@ namespace XboxVmHost
                 env += x[0] + "=${" + x[0] + ":-" + x[1] + "}\n";
             }
             Func<string, string> b64 = t => Convert.ToBase64String(Encoding.UTF8.GetBytes(t));
-            // Direct3D 8 and 9 in Proton with the graphics chip (native/uwp_files.c, native/guest). The engine waits for the second file.
+            // Direct3D 8 and 9 in Proton and Wine with the graphics chip (native/uwp_files.c, native/guest). The same library twice: Wine only takes one for
+            // its own if it has this mark. The engine waits for the last of the four files.
             string files = "";
             try
             {
-                foreach (string bits in new[] { "64", "32" })
-                    files += "f+~ /dev/shm/xbox-vm-d3d" + bits + ".dll 0644 root root - " +
-                             Convert.ToBase64String(File.ReadAllBytes(Path.Combine(InstallDir, "Assets", "guest", "d3d" + bits + ".bin"))) + "\n";
+                foreach (string name in new[] { "d3d64", "d3d32", "wine64", "wine32" })
+                {
+                    byte[] file = File.ReadAllBytes(Path.Combine(InstallDir, "Assets", "guest", "d3d" + name.Substring(name.Length - 2) + ".bin"));
+                    if (name[0] == 'w') Encoding.UTF8.GetBytes("Wine builtin DLL\0").CopyTo(file, 64);
+                    files += "f+~ /dev/shm/xbox-vm-" + name + ".dll 0644 root root - " + Convert.ToBase64String(file) + "\n";
+                }
             }
             catch (Exception) { files = ""; }
             return "io.systemd.credential.binary:tmpfiles.extra=" + b64(files +
