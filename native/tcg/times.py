@@ -314,7 +314,7 @@ extern struct uwp_gl_count {
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
 extern struct uwp_gl_moved {
     unsigned n;
-    unsigned long long bytes;
+    unsigned long long bytes, us;
 } uwp_gl_moved[3];
 extern unsigned uwp_gl_lists;
 void uwp_gl_kinds_text(char *s, int size, double pictures);
@@ -326,7 +326,7 @@ static struct uwp_gl_count {
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
 static struct uwp_gl_moved {
     unsigned n;
-    unsigned long long bytes;
+    unsigned long long bytes, us;
 } uwp_gl_moved[3];
 static unsigned uwp_gl_lists;
 static void uwp_gl_kinds_text(char *s, int size, double pictures)
@@ -493,18 +493,19 @@ static void cpu_moved_line(const CPUTimes *a, const CPUTimes *b)
     static unsigned lists;
     struct uwp_gl_moved now[3];
     unsigned l = uwp_gl_lists;
-    double k = b->pictures - a->pictures, n[3], mb[3];
+    double k = b->pictures - a->pictures, n[3], mb[3], ms[3];
     char text[500];
 
     memcpy(now, uwp_gl_moved, sizeof(now));
     for (int i = 0; k && i < 3; i++) {
         n[i] = (now[i].n - last[i].n) / k;
         mb[i] = (now[i].bytes - last[i].bytes) / k / 1048576;
+        ms[i] = (now[i].us - last[i].us) / k / 1000;
     }
     if (k) {
-        fprintf(stderr, "graphics, for each picture: %.0f draws, %.1f lists of commands; given %.2f MB of pictures in %.1f pieces "
-                "and %.3f MB of corners and the like in %.1f pieces, read back %.2f MB in %.1f pieces\n",
-                (b->draws - a->draws) / k, (l - lists) / k, mb[1], n[1], mb[0], n[0], mb[2], n[2]);
+        fprintf(stderr, "graphics, for each picture: %.0f draws, %.1f lists of commands; given %.2f MB of pictures in %.1f pieces (%.1f ms) "
+                "and %.3f MB of corners and the like in %.1f pieces (%.1f ms), read back %.2f MB in %.1f pieces (%.1f ms)\n",
+                (b->draws - a->draws) / k, (l - lists) / k, mb[1], n[1], ms[1], mb[0], n[0], ms[0], mb[2], n[2], ms[2]);
         uwp_gl_kinds_text(text, sizeof(text), k);
         if (*text) {
             fprintf(stderr, "graphics, pictures given and read back, how many for each picture:%s\n", text);
