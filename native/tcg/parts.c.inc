@@ -8,6 +8,11 @@
  * line: the files that are mapped at these places, or the name in the export table of a DLL (Wine copies some of them into
  * plain memory).  That tells whether a slow game waits for itself, for Direct3D, for OpenGL or for Linux.  The memory of the
  * guest is only read, see waits.c.inc.
+ *
+ * The two busiest threads of the minute before get two more lines: the places where they work most, and who had called
+ * when they were in Linux (which function of Direct3D a game waits in).  Places in Linux are given from the start of the
+ * system calls, because Linux moves itself to another address at each start; the first bytes of the code are there to find
+ * the function again in another version of a file.
  */
 
 #define PARTS_ROOM      4096        /* places, 64 KB each */
@@ -27,10 +32,95 @@ typedef struct CPUPartModule {
     char name[40];
 } CPUPartModule;
 
+/* The same for exact places, and who called */
+#define SPOTS_ROOM      8192
+#define SPOTS_LINUX     1           /* in place of the page tables */
+#define WATCHES         2
+#define WATCH_CALLS     12
+
+typedef struct CPUSpot {
+    uint64_t top, at;
+    unsigned n;
+    int name;
+} CPUSpot;
+
+static CPUSpot cpu_spots[SPOTS_ROOM];
+static uint64_t cpu_spots_base;     /* the start of the system calls */
+static struct {
+    int name;                       /* in cpu_task_names + 1, 0: nobody */
+    unsigned looks;
+    int64_t last;
+    struct {
+        char text[420];
+        unsigned n;
+    } calls[WATCH_CALLS];
+} cpu_watch[WATCHES];
+static uint64_t cpu_watch_top;      /* the program that is open in cpu_parts_waits */
+static int64_t cpu_watch_open;
+
 static CPUPart cpu_parts[PARTS_ROOM];
 static unsigned cpu_parts_linux[TASK_NAMES], cpu_parts_lost[TASK_NAMES];
 static Waits *cpu_parts_waits;      /* where the fields of the kernel are */
 static bool cpu_parts_files;        /* they are known */
+
+static void cpu_spot_add(int name, uint64_t top, uint64_t at)
+{
+    unsigned h = ((top >> 12) * 31 + (at >> 2) * 0x9e3779b1u + name * 7) % SPOTS_ROOM;
+
+    for (int i = 0; i < 16; i++, h = (h + 1) % SPOTS_ROOM) {
+        CPUSpot *p = &cpu_spots[h];
+
+        if (!p->n) {
+            *p = (CPUSpot) { .top = top, .at = at, .name = name };
+        }
+        if (p->top == top && p->at == at && p->name == name) {
+            p->n++;
+            return;
+        }
+    }
+}
+
+/* A busy thread is in Linux just now: who has called? */
+static void cpu_watch_look(int k, int name, vaddr task, uint64_t top)
+{
+    Waits *w = cpu_parts_waits;
+    int64_t now = get_clock();
+    char what[80], s[1000], text[420], *from;
+    int least = 0, commas = 0;
+
+    if (now - cpu_watch[k].last < 1200 * SCALE_MS || !w || !cpu_parts_files) {
+        return;
+    }
+    cpu_watch[k].last = now;
+    if (cpu_watch_top != top || now - cpu_watch_open > 20 * NANOSECONDS_PER_SECOND) {
+        waits_open(w, waits_kernel(w, task + w->mm, 8));
+        cpu_watch_top = top;
+        cpu_watch_open = now;
+    }
+    if (!waits_calls(w, task, cpu_task_names[name].name, what, sizeof(what), s, sizeof(s))) {
+        return;
+    }
+    /* The Windows side says more, if there is one */
+    from = strstr(s, " | ");
+    from = from ? from + 3 : s;
+    for (char *c = from; *c; c++) {
+        if (*c == '<' && ++commas == 7) {
+            *c = 0;
+            break;
+        }
+    }
+    snprintf(text, sizeof(text), "%s: %s", what, from);
+    cpu_watch[k].looks++;
+    for (int i = 0; i < WATCH_CALLS; i++) {
+        if (!strcmp(cpu_watch[k].calls[i].text, text)) {
+            cpu_watch[k].calls[i].n++;
+            return;
+        }
+        least = cpu_watch[k].calls[i].n < cpu_watch[k].calls[least].n ? i : least;
+    }
+    pstrcpy(cpu_watch[k].calls[least].text, sizeof(text), text);
+    cpu_watch[k].calls[least].n = 1;
+}
 
 /* This CPU works for this program.  Called with the RCU lock. */
 static void cpu_part_add(CPUState *cs, int name, vaddr task)
@@ -41,11 +131,21 @@ static void cpu_part_add(CPUState *cs, int name, vaddr task)
 
     if (!(env->hflags & HF_CPL_MASK)) {
         cpu_parts_linux[name]++;
+#ifdef TARGET_X86_64
+        cpu_spots_base = env->lstar;
+#endif
+        cpu_spot_add(name, SPOTS_LINUX, at);
+        for (int k = 0; k < WATCHES; k++) {
+            if (cpu_watch[k].name == name + 1) {
+                cpu_watch_look(k, name, task, top);
+            }
+        }
         return;
     }
     if (!(env->hflags & HF_CS64_MASK)) {
         at = (uint32_t)(at + env->segs[R_CS].base);
     }
+    cpu_spot_add(name, top, at);
     h = ((top >> 12) * 31 + (at >> 16) * 0x9e3779b1u + name * 7) % PARTS_ROOM;
     for (int i = 0; i < 16; i++, h = (h + 1) % PARTS_ROOM) {
         CPUPart *p = &cpu_parts[h];
@@ -198,9 +298,81 @@ static void cpu_part_line(Waits *w, int name)
     g_free(mod);
 }
 
+/* The places where a thread works most, and who had called when it was in Linux */
+static void cpu_spot_line(Waits *w, int name)
+{
+    unsigned all = 0;
+    char s[1400];
+    int pos = 0;
+
+    for (int i = 0; i < SPOTS_ROOM; i++) {
+        all += cpu_spots[i].n && cpu_spots[i].name == name ? cpu_spots[i].n : 0;
+    }
+    for (int k = 0; k < 12 && all && pos < sizeof(s) - 200; k++) {
+        CPUSpot *p = NULL;
+        char place[110];
+        uint8_t code[12] = { 0 };
+
+        for (int i = 0; i < SPOTS_ROOM; i++) {
+            if (cpu_spots[i].name == name && cpu_spots[i].n && (!p || cpu_spots[i].n > p->n)) {
+                p = &cpu_spots[i];
+            }
+        }
+        if (!p || p->n * 50 < all) {
+            break;
+        }
+        if (p->top == SPOTS_LINUX) {
+            int64_t d = p->at - cpu_spots_base;
+
+            snprintf(place, sizeof(place), "Linux%c%" PRIx64, d < 0 ? '-' : '+', (uint64_t)(d < 0 ? -d : d));
+            cpu_task_read(w->cs, p->at, code, sizeof(code));
+        } else {
+            if (w->top != p->top) {
+                /* the program is open if cpu_part_line() has found one only */
+                snprintf(place, sizeof(place), "%" PRIx64, p->at);
+            } else {
+                waits_place(w, p->at, place, sizeof(place), cpu_task_names[name].name);
+                waits_user(w, p->at, code, sizeof(code));
+            }
+        }
+        waits_clean(place);
+        pos += snprintf(s + pos, sizeof(s) - pos, "%s %s %u%% (", k ? "," : "", place, (100 * p->n + all / 2) / all);
+        for (int i = 0; i < sizeof(code); i++) {
+            pos += snprintf(s + pos, sizeof(s) - pos, "%02x", code[i]);
+        }
+        pos += snprintf(s + pos, sizeof(s) - pos, ")");
+        p->n = 0;
+    }
+    if (pos) {
+        fprintf(stderr, "time, places in %s:%s\n", cpu_task_names[name].name, s);
+    }
+    for (int k = 0; k < WATCHES; k++) {
+        if (cpu_watch[k].name != name + 1 || !cpu_watch[k].looks) {
+            continue;
+        }
+        for (int m = 0; m < 4; m++) {
+            int best = 0;
+
+            for (int i = 1; i < WATCH_CALLS; i++) {
+                best = cpu_watch[k].calls[i].n > cpu_watch[k].calls[best].n ? i : best;
+            }
+            if (!cpu_watch[k].calls[best].n || (m && cpu_watch[k].calls[best].n < 2)) {
+                break;
+            }
+            waits_clean(cpu_watch[k].calls[best].text);
+            fprintf(stderr, "time, %s in Linux, %u of %u times for %s\n", cpu_task_names[name].name, cpu_watch[k].calls[best].n,
+                    cpu_watch[k].looks, cpu_watch[k].calls[best].text);
+            cpu_watch[k].calls[best].n = 0;
+        }
+    }
+    fflush(stderr);
+}
+
 /* The threads that keep a CPU busy for more than a third of the time, at most three.  Before cpu_task_line(). */
 static void cpu_part_lines(unsigned steps)
 {
+    int watch[WATCHES] = { 0 };
+
     Waits *w = cpu_parts_waits;
     bool done[TASK_NAMES] = { false };
 
@@ -225,8 +397,18 @@ static void cpu_part_lines(unsigned steps)
             cpu_parts_files = waits_prepare(w);
         }
         cpu_part_line(w, best);
+        cpu_watch_top = 0;
+        if (k < WATCHES) {
+            cpu_spot_line(w, best);
+            watch[k] = best + 1;
+        }
     }
     rcu_read_unlock();
+    memset(cpu_watch, 0, sizeof(cpu_watch));
+    for (int k = 0; k < WATCHES; k++) {
+        cpu_watch[k].name = watch[k];
+    }
+    memset(cpu_spots, 0, sizeof(cpu_spots));
     memset(cpu_parts, 0, sizeof(cpu_parts));
     memset(cpu_parts_linux, 0, sizeof(cpu_parts_linux));
     memset(cpu_parts_lost, 0, sizeof(cpu_parts_lost));

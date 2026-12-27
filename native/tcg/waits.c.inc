@@ -549,19 +549,19 @@ static uint64_t waits_windows_sp(Waits *w, uint64_t from, uint64_t stop, uint64_
     return lowest;
 }
 
-static void waits_thread(Waits *w, uint64_t task, const char *exe)
+/* What a thread waits for (@what) and who called that, first the Linux side, then behind " | " the Windows side (@s) */
+static bool waits_calls(Waits *w, uint64_t task, const char *exe, char *what, int what_size, char *s, int size)
 {
-    char name[TASK_NAME + 1] = "", s[1500] = "", what[80] = "running", file[40] = "";
+    char file[40] = "";
     uint64_t r[21] = { 0 }, base = 0, limit = 0, sp = 0, teb64 = 0;
     int state = waits_kernel(w, task + w->state, 4), word = 8, nr;
     const char *call;
     const WaitsVma *v;
 
-    cpu_task_read(w->cs, task + w->comm, name, TASK_NAME);
-    waits_clean(name);
+    *s = 0;
+    pstrcpy(what, what_size, "running");
     if (!waits_regs(w, task, r)) {
-        fprintf(stderr, "waits:   %s: no registers\n", name);
-        return;
+        return false;
     }
     word = r[17] == 0x23 ? 4 : 8;
     nr = r[15];
@@ -570,9 +570,9 @@ static void waits_thread(Waits *w, uint64_t task, const char *exe)
         int fd = word == 4 ? r[5] : r[14];
 
         if (call) {
-            pstrcpy(what, sizeof(what), call);
+            pstrcpy(what, what_size, call);
         } else {
-            snprintf(what, sizeof(what), "system call %d%s", nr, word == 4 ? " (32 bit)" : "");
+            snprintf(what, what_size, "system call %d%s", nr, word == 4 ? " (32 bit)" : "");
         }
         if (call && (!strcmp(call, "read") || !strcmp(call, "ioctl") || !strcmp(call, "write") || !strcmp(call, "recvmsg") || !strcmp(call, "epoll_wait")) &&
             fd >= 0 && fd < 100000) {
@@ -580,12 +580,12 @@ static void waits_thread(Waits *w, uint64_t task, const char *exe)
             uint64_t list = fdt ? waits_kernel(w, fdt + w->fd, 8) : 0;
 
             waits_file(w, list ? waits_kernel(w, list + 8ull * fd, 8) : 0, file, sizeof(file));
-            snprintf(what + strlen(what), sizeof(what) - strlen(what), "(%d%s%s)", fd, *file ? " " : "", file);
+            snprintf(what + strlen(what), what_size - strlen(what), "(%d%s%s)", fd, *file ? " " : "", file);
         }
     }
     /* The Linux side */
     v = waits_vma(w, r[19]);
-    waits_stack(w, r[19], v ? MIN(v->end, r[19] + 32 * KiB) : r[19] + 8 * KiB, word, 5, s, 600, exe);
+    waits_stack(w, r[19], v ? MIN(v->end, r[19] + 32 * KiB) : r[19] + 8 * KiB, word, 5, s, MIN(size, 600), exe);
     /* The Windows side: its stack is written in the block of the thread (TEB). */
     if (word == 8) {
         uint64_t teb = waits_kernel(w, task + w->thread + w->gsbase, 8), t[7];
@@ -619,15 +619,28 @@ static void waits_thread(Waits *w, uint64_t task, const char *exe)
 
         sp = r[19] >= limit && r[19] < base ? r[19] : waits_windows_sp(w, r[19], v ? v->end : r[19] + 64 * KiB, limit, base, teb64, word, &ip);
         if (sp) {
-            pstrcat(s, sizeof(s), " | ");
+            pstrcat(s, size, " | ");
             if (sp != r[19] && ip) {
-                waits_place(w, ip, s + strlen(s), sizeof(s) - strlen(s), exe);
-                pstrcat(s, sizeof(s), " < ");
+                waits_place(w, ip, s + strlen(s), size - strlen(s), exe);
+                pstrcat(s, size, " < ");
             }
-            waits_stack(w, sp, MIN(base, sp + 24 * KiB), word, 14, s, sizeof(s), exe);
+            waits_stack(w, sp, MIN(base, sp + 24 * KiB), word, 14, s, size, exe);
         }
     }
-    fprintf(stderr, "waits:   %d %s: %s: %s\n", (int)waits_kernel(w, task + w->pid, 4), name, what, s);
+    return true;
+}
+
+static void waits_thread(Waits *w, uint64_t task, const char *exe)
+{
+    char name[TASK_NAME + 1] = "", s[1500], what[80];
+
+    cpu_task_read(w->cs, task + w->comm, name, TASK_NAME);
+    waits_clean(name);
+    if (waits_calls(w, task, exe, what, sizeof(what), s, sizeof(s))) {
+        fprintf(stderr, "waits:   %d %s: %s: %s\n", (int)waits_kernel(w, task + w->pid, 4), name, what, s);
+    } else {
+        fprintf(stderr, "waits:   %s: no registers\n", name);
+    }
 }
 
 /* The Windows programs of which the user knows nothing */
