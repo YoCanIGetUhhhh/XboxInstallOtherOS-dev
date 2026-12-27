@@ -342,6 +342,7 @@
                     <Button x:Name="ClearCodeStoreButton" Content="Clear saved code" Style="{StaticResource MenuButton}" Click="ClearCodeStoreButton_Click"/>
                     <Button x:Name="FastScreenButton" Content="Fast screen" Style="{StaticResource MainButton}" Click="FastScreenButton_Click"/>
                     <Button x:Name="Gl3Button" Content="OpenGL 3 for Linux" Style="{StaticResource MainButton}" Click="Gl3Button_Click"/>
+                    <Button x:Name="GameDrawButton" Content="Straight drawing for Windows games" Style="{StaticResource MainButton}" Click="GameDrawButton_Click"/>
                     <Button x:Name="VideoButton" Content="Video decoding by the Xbox" Style="{StaticResource MainButton}" Click="VideoButton_Click"/>
                     <Button x:Name="GpuSmoothButton" Content="Smooth graphics" Style="{StaticResource MainButton}" Click="GpuSmoothButton_Click"/>
                     <Button x:Name="GpuThreadButton" Content="Graphics thread" Style="{StaticResource MainButton}" Click="GpuThreadButton_Click"/>

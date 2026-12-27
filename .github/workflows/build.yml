@@ -29,7 +29,25 @@ on:
         default: false
 
 jobs:
+  # The libraries for Windows games in Linux, 32 and 64 bit (native/x3d/d3d9.cpp): they go into x3d.dll
+  guest:
+    if: github.event_name != 'workflow_dispatch' || inputs.with_qemu
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -qq update; sudo apt-get -qq install -y g++-mingw-w64-x86-64-win32 g++-mingw-w64-i686-win32 > /dev/null
+          for c in x86_64 i686; do sudo update-alternatives --set $c-w64-mingw32-g++ /usr/bin/$c-w64-mingw32-g++-win32 || true; done
+          bash native/x3d/build.sh; ls -l native/x3d/d3d9_64.dll native/x3d/d3d9_32.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x3d-guest
+          path: native/x3d/d3d9_*.dll
+          if-no-files-found: error
+
   qemu:
+    needs: guest
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.with_qemu }}
     runs-on: windows-latest
     timeout-minutes: 240
@@ -218,6 +236,7 @@ jobs:
           python native/patch_qemu_gputhread.py
           python native/patch_qemu_memory.py
           python native/patch_qemu_files.py
+          python native/patch_qemu_x3d.py
           # The "turbo" engine: our own work on QEMU's code generator (see native/tcg/apply.py)
           if [ "${{ matrix.name }}" = "turbo" ]; then python native/tcg/apply.py qemu-src; fi
 
@@ -448,6 +467,27 @@ jobs:
           gcc -shared -O2 -o router/qemu_router.dll native/uwp_router.c "$(cygpath -u "$WINDOWSAPP_LIB")"
           if python native/uwp_audit.py router/qemu_router.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin" > router/router-audit.txt 2>&1; then echo "router passed the check"; else cat router/router-audit.txt; rm -f router/qemu_router.dll; exit 1; fi
           objdump -p router/qemu_router.dll | grep -i "dll name\|qemu_" | head -40
+
+      - uses: actions/download-artifact@v4
+        if: ${{ matrix.name == 'normal' }}
+        with:
+          name: x3d-guest
+          path: native/x3d
+
+      - name: Build x3d.dll, which draws for Windows games in Linux
+        if: ${{ matrix.name == 'normal' }}
+        run: |
+          set -e
+          git -c core.autocrlf=false clone -q https://github.com/microsoft/D3D9On12 d3d9on12
+          git -C d3d9on12 checkout -q 8edda2de8a2118eaeb900a4daaa3a306e4021deb
+          cp -r d3d9on12/ShaderConverter/ShaderConv d3d9on12/ShaderConverter/ShaderBinary d3d9on12/ShaderConverter/Inc native/x3d/conv/
+          python native/x3d/conv/fix.py native/x3d/conv
+          export CROSS=
+          bash native/x3d/conv.sh
+          bash native/x3d/hostbuild.sh
+          python native/uwp_audit.py native/x3d/x3d.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin"
+          mkdir -p qemudll
+          cp native/x3d/x3d.dll qemudll/
 
       - name: Collect the DLL (only if it passed the check)
         if: always()
