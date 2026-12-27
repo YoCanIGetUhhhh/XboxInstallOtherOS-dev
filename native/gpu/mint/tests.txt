@@ -1,5 +1,4 @@
-# started with the settings of the app, then without them (the links are still on the disk), then with them again
-# engine|seconds|script|variables|boot
-quick|400|given2.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
-quick|400|given2.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-quick|400|given2.txt|TBS=768 MEM=2816 EVERY=120 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
+# the finished package of build 91: the Steam client in the first and second start of Linux (with saved code), then the mouse in games and films
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
+turbo|900|mouse.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
