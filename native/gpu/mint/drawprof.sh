@@ -11,10 +11,10 @@ G=https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proto
 { mkdir -p ~/ge; wget -qO ~/p.tar.gz "$G"; tar xf ~/p.tar.gz -C ~/ge && rm ~/p.tar.gz; for p in scene932 wrap32; do wget -qO $p.exe $H/win/$p.exe; done; ls -l *.exe; uname -r; grep . /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag /sys/kernel/mm/transparent_hugepage/hugepages-*/enabled; } > r.txt 2>&1; post r.txt files
 export WINEDEBUG=-all STEAM_COMPAT_CLIENT_INSTALL_PATH=$HOME/.local/share/Steam SteamAppId=0 SteamGameId=0 PROTON_USE_XALIA=0 PROTON_USE_WINED3D=1 STEAM_COMPAT_DATA_PATH=$HOME/pfx-p; P="$HOME/ge/GE-Proton10-34/proton run"; mkdir -p ~/pfx-p
 timeout 400 $P cmd /c echo hello > g.txt 2>&1
-w() { n=$1; e=$2; s=$3; shift 3; rm -f o.txt; { echo "$n from $(up)"; timeout 200 $P cmd /c "Z:\\tmp\\$e $* > Z:\\tmp\\o.txt" > g.txt 2> e.txt & 
+w() { n=$1; e=$2; s=$3; shift 3; rm -f o.txt; { echo "$n from $(up)"; timeout 200 $P cmd /c "Z:\\tmp\\$e $* > Z:\\tmp\\o.txt" > g.txt 2> e.txt & J=$!
   sleep 22; mark "$n"; f0=$(grep "^pgfault\|^ctxt" /proc/vmstat /proc/stat | tr '\n' ' '); q=$(pgrep -f "^Z:.*$e" | head -1); [ -z "$q" ] && q=$(pgrep -x "$e" | head -1); m0=$(grep "ctxt_sw" /proc/$q/status | tr '\n' ' '); i0=$(sudo -n cat /proc/$q/stat | cut -d' ' -f10,12,14,15)
   sleep $s; echo "$f0 -> $(grep "^pgfault\|^ctxt" /proc/vmstat /proc/stat | tr '\n' ' ')"; echo "process $q: faults and times (minor, major, user, system) $i0 -> $(sudo -n cat /proc/$q/stat | cut -d' ' -f10,12,14,15); $m0 -> $(grep "ctxt_sw" /proc/$q/status | tr '\n' ' ')"
-  mark "-end$n"; [ -n "$q" ] && { which strace; sudo -n timeout 4 strace -c -f -p $q 2>&1 | head -30; }; wait; tr -d '\r' < o.txt | tail -9; echo "end $(up)"; pkill -9 -f "$e"; pkill -9 wineserver; sleep 3; } > r.txt 2>&1; post r.txt "$n"; }
+  mark "-end$n"; [ -n "$q" ] && { which strace; sudo -n timeout 4 strace -c -f -p $q 2>&1 | head -30; }; wait $J; tr -d '\r' < o.txt | tail -9; echo "end $(up)"; pkill -9 -f "$e"; pkill -9 wineserver; sleep 3; } > r.txt 2>&1; post r.txt "$n"; }
 w scene scene932.exe 25 60 1400 300 100
 w fewer scene932.exe 25 60 500 0 0
 w wrap wrap32.exe 25 12 9
