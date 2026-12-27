@@ -69,6 +69,7 @@ patch(f, """        } else if (gpu.cursor) {
             /* by turns with the commands of Linux's own driver */
             x3d_last = true;
             gpu.x3d = 0;
+            uwp_gpu_in = 2;             /* for the log */
             egl_x3d_step();
         } else if (gpu.ctrl) {
             x3d_last = false;

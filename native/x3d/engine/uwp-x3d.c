@@ -277,3 +277,31 @@ int uwp_x3d_work(bool *news)
     *news = n;
     return ms;
 }
+
+/* For the log, once a minute: what the programs that draw straight have done meanwhile */
+void uwp_x3d_line(void)
+{
+    static X3DCounts last;
+    static unsigned shown;
+    static int64_t then;
+    const struct X3DHost *h = uwp_x3d_loaded();
+    int64_t now = get_clock();
+    X3DCounts c;
+
+    if (!h) {
+        return;
+    }
+    h->counts(&c);
+    if (c.pictures != last.pictures && then) {
+        double n = c.pictures - last.pictures, s = (now - then) / 1e9;
+
+        fprintf(stderr, "straight drawing: %.1f pictures/s, %.1f on the screen; for each one %.0f draws in %.1f pieces with %.3f MB, %.1f ms of work, "
+                "%.2f read back; %u new programs in %.0f ms; the longest piece %.0f ms\n", n / s, (uwp_x3d_shown - shown) / s, (c.draws - last.draws) / n,
+                (c.pieces - last.pieces) / n, (c.bytes - last.bytes) / n / 1048576, (c.ms - last.ms) / n, (c.reads - last.reads) / n,
+                c.programs - last.programs, c.programs_ms - last.programs_ms, c.longest);
+        fflush(stderr);
+    }
+    last = c;
+    shown = uwp_x3d_shown;
+    then = now;
+}

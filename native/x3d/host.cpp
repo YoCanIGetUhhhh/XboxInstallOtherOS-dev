@@ -642,6 +642,7 @@ void Device9::put_buffer(const uint32_t *p, const uint8_t *data, size_t have)
     else { D3D11_BOX x = { off, 0, 0, off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, off == 0 && n == b->size ? NULL : &x, data, n, n); }
 }
 
+static X3DCounts counts;     /* for the log */
 /* ---- Answers ---- */
 struct Answer { std::vector<uint8_t> d; uint32_t row = 0, lines = 0; }; static CRITICAL_SECTION lock_; static CONDITION_VARIABLE wake_; static std::map<uint64_t, Answer> answers; static std::map<uint64_t, uint64_t> numbers; static std::map<uint32_t, uint32_t> waiting_pictures, waiting_blocks; struct Asked { uint64_t key; ID3D11Query *q; D3DQUERYTYPE t; }; static std::deque<Asked> asked;
 struct Guard { Guard() { EnterCriticalSection(&lock_); } ~Guard() { LeaveCriticalSection(&lock_); } };
@@ -720,9 +721,9 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_RT: NEED(3) if (q[0] < 4) { Tex *t = (Tex *)get(q[1], T_TEX); if (t && ((q[2] & 15) >= t->levels || q[2] >> 4 >= t->faces)) t = NULL; rt[q[0]] = t; rt_part[q[0]] = q[2]; dirty |= D_RT; } break;
         case X3D_C_DS: { NEED(2) Tex *t = (Tex *)get(q[0], T_TEX); if (t && ((q[1] & 15) >= t->levels || q[1] >> 4 >= t->faces)) t = NULL; ds = t; ds_part = q[1]; dirty |= D_RT; break; }
         case X3D_C_CLEAR: NEED(4) clear(q, n); break;
-        case X3D_C_DRAW: NEED(3) draw(q[0], q[1], q[2]); break;
-        case X3D_C_DRAW_INDEXED: NEED(6) draw_indexed(q); break;
-        case X3D_C_DRAW_UP: NEED(7) draw_up(q, d, dn); break;
+        case X3D_C_DRAW: NEED(3) counts.draws++; draw(q[0], q[1], q[2]); break;
+        case X3D_C_DRAW_INDEXED: NEED(6) counts.draws++; draw_indexed(q); break;
+        case X3D_C_DRAW_UP: NEED(7) counts.draws++; draw_up(q, d, dn); break;
         case X3D_C_NEW_TEXTURE: { NEED(9) Tex *t = new Tex; t->kind = q[1]; t->w = q[2]; t->h = q[3]; t->d = q[4]; t->levels = q[5]; t->usage = q[6]; t->f = format_of(q[7]); t->samples = q[8] >= 2 && q[8] <= 16 ? q[8] : 1; t->faces = t->kind == 1 ? 6 : 1; t->autogen = q[6] & D3DUSAGE_AUTOGENMIPMAP; if (!t->f || t->levels > 15 || !t->levels || t->w > 16384 || t->h > 16384 || t->d > 2048) { delete t; break; } add(q[0], t); t->make(); break; }
         case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = dev->CreateBuffer(&x, NULL, &b->b); if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); add(q[0], b); break; }
         case X3D_C_NEW_DECL: { NEED(1) Decl *x = new Decl; x->serial = serials++; for (unsigned i = 0; i + 2 < n + 1 && i / 2 < 64; i += 2) { D3DVERTEXELEMENT9 e; memcpy(&e, q + 1 + i, 8); if (e.Stream > 15) continue; if (e.Usage == D3DDECLUSAGE_POSITIONT && !e.UsageIndex) x->flat = true; x->e.push_back(e); } add(q[0], x); break; }
@@ -738,8 +739,8 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_QUERY_END: {
             NEED(2) Question *x = (Question *)get(q[0], T_QUERY); if (!x) break; Asked a = { key_of(id, q[1]), NULL, x->t }; if (x->t == D3DQUERYTYPE_OCCLUSION) { a.q = x->q; x->q = NULL; } else if (x->t == D3DQUERYTYPE_EVENT) a.q = new_query(D3D11_QUERY_EVENT);
             if (a.q) { ctx->End(a.q); asked.push_back(a); } else { LARGE_INTEGER c; QueryPerformanceCounter(&c); Guard g; numbers[a.key] = x->t == D3DQUERYTYPE_TIMESTAMP ? c.QuadPart : x->t == D3DQUERYTYPE_TIMESTAMPFREQ ? qpf.QuadPart : 0; } break; }
-        case X3D_C_PRESENT: NEED(12) present(q); break;
-        case X3D_C_READ: NEED(9) read(q); break;
+        case X3D_C_PRESENT: NEED(12) counts.pictures++; present(q); break;
+        case X3D_C_READ: NEED(9) counts.reads++; read(q); break;
         case X3D_C_RESET: reset(); memset(rt, 0, sizeof rt); ds = NULL; break;
         case X3D_C_END: return true;
         }
@@ -758,7 +759,7 @@ static int work(double budget)
         for (auto &d : devices) d.second->arrive(now);
         X3DBlock *b; { Guard g; X3DBlock **q = &head; while (*q) { auto d = devices.find((*q)->device); if (d == devices.end() || !d->second->busy()) break; q = &(*q)->next; } b = *q; if (b && late) return 0; if (b) { *q = b->next; if (!b->next) tail = q; } }
         if (!b) break;
-        Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); bool gone = d->run(b->stream, b->words, b->data, b->data_size); complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
+        Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) counts.longest = t; complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
         { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); } } free(b); now = now_ms(); late = now - begin > budget;
     }
     double soon = asked.empty() ? 1e9 : 1; for (auto &d : devices) if (!d.second->coming.empty()) soon = min(soon, max(d.second->coming.front().due - now, 0.0)); if (!asked.empty()) ctx->Flush();
@@ -838,6 +839,7 @@ static const char *t_file(uint32_t, uint32_t *size) { *size = 0; return NULL; }
 extern const char x3d_f1[], x3d_f1_end[], x3d_f2[], x3d_f2_end[];
 static const char *t_file(uint32_t n, uint32_t *size) { const char *a = n == X3D_F_D3D9_64 ? x3d_f1 : n == X3D_F_D3D9_32 ? x3d_f2 : NULL, *e = n == X3D_F_D3D9_64 ? x3d_f1_end : x3d_f2_end; *size = a ? (uint32_t)(e - a) : 0; return a; }
 #endif
+static void t_counts(X3DCounts *c) { counts.programs = programs_made; counts.programs_ms = programs_ms / 1000.0; *c = counts; counts.longest = 0; }
 static void t_hooks(void (*ready)(void), void (*text)(const char *)) { x3dh_ready = ready; x3dh_say = text; }
-__declspec(dllexport) const X3DHost *x3dh_table(void) { static const X3DHost t = { sizeof(X3DHost), t_start, t_run, x3dh_new_device, t_block, x3dh_push, x3dh_drop, t_waiting, t_read, x3dh_read_done, t_query, t_alive, t_forget, t_devices, t_pictures, t_hooks, t_file }; return &t; }
+__declspec(dllexport) const X3DHost *x3dh_table(void) { static const X3DHost t = { sizeof(X3DHost), t_start, t_run, x3dh_new_device, t_block, x3dh_push, x3dh_drop, t_waiting, t_read, x3dh_read_done, t_query, t_alive, t_forget, t_devices, t_pictures, t_hooks, t_file, t_counts }; return &t; }
 }

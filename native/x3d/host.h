@@ -44,6 +44,11 @@ int x3dh_pictures(X3DPicture *p, int most);
 #define X3D_MOST_WORDS (1u << 22)
 #define X3D_MOST_DATA  (1u << 28)
 #define X3D_NOTHING    0xffffffffu
+typedef struct X3DCounts {      /* since the beginning, for the log */
+    uint32_t pictures, draws, pieces, reads, programs;
+    uint64_t bytes;
+    double ms, longest, programs_ms;        /* longest: since the last time that somebody asked */
+} X3DCounts;
 typedef struct X3DHost {
     uint32_t size;
     int (*start)(void *device);
@@ -62,6 +67,7 @@ typedef struct X3DHost {
     int (*pictures)(X3DPicture *p, int most, int64_t ms);       /* also forgets programs that have not called for a long time */
     void (*hooks)(void (*ready)(void), void (*say)(const char *text));
     const char *(*file)(uint32_t number, uint32_t *size);        /* the libraries for Linux, X3D_F_... */
+    void (*counts)(X3DCounts *c);
 } X3DHost;
 typedef const X3DHost *(*X3DTableFn)(void);                     /* the only export of x3d.dll: x3dh_table */
 /* Tests: called when there is something new to show. Engine: call run() soon. */
