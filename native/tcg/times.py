@@ -312,12 +312,22 @@ extern volatile unsigned uwp_draws, uwp_gl_cmd;
 extern struct uwp_gl_count {
     unsigned n, us, max;
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+extern struct uwp_gl_moved {
+    unsigned n;
+    unsigned long long bytes;
+} uwp_gl_moved[3];
+extern unsigned uwp_gl_lists;
 extern unsigned uwp_present_early, uwp_present_again;    /* see native/patch_egl_for_angle.py */
 #else
 static volatile unsigned uwp_draws, uwp_gl_cmd;
 static struct uwp_gl_count {
     unsigned n, us, max;
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+static struct uwp_gl_moved {
+    unsigned n;
+    unsigned long long bytes;
+} uwp_gl_moved[3];
+static unsigned uwp_gl_lists;
 static unsigned uwp_present_early, uwp_present_again;
 #endif
 #ifdef _WIN32
@@ -469,6 +479,30 @@ static void cpu_programs_line(void)
     first = f;
     slow = l;
     uwp_gl_made.max = uwp_gl_first.max = uwp_gl_slow.max = 0;
+}
+
+/* What the programs give to the graphics card and read back, for each picture on the screen */
+static void cpu_moved_line(const CPUTimes *a, const CPUTimes *b)
+{
+    static struct uwp_gl_moved last[3];
+    static unsigned lists;
+    struct uwp_gl_moved now[3];
+    unsigned l = uwp_gl_lists;
+    double k = b->pictures - a->pictures, n[3], mb[3];
+
+    memcpy(now, uwp_gl_moved, sizeof(now));
+    for (int i = 0; k && i < 3; i++) {
+        n[i] = (now[i].n - last[i].n) / k;
+        mb[i] = (now[i].bytes - last[i].bytes) / k / 1048576;
+    }
+    if (k) {
+        fprintf(stderr, "graphics, for each picture: %.0f draws, %.1f lists of commands; given %.2f MB of pictures in %.1f pieces "
+                "and %.3f MB of corners and the like in %.1f pieces, read back %.2f MB in %.1f pieces\n",
+                (b->draws - a->draws) / k, (l - lists) / k, mb[1], n[1], mb[0], n[0], mb[2], n[2]);
+        fflush(stderr);
+    }
+    memcpy(last, now, sizeof(last));
+    lists = l;
 }
 
 #ifdef _WIN32
@@ -646,6 +680,7 @@ static void *cpu_times_thread(void *opaque)
 #endif
                 cpu_where_line("the graphics thread did", gpu_does);
                 cpu_where_line("its drawing commands", gl_does);
+                cpu_moved_line(&last, &now);
                 cpu_programs_line();
             }
             last = now;

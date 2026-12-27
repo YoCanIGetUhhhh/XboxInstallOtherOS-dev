@@ -719,6 +719,37 @@ ct = sub1(ct, r"(\n    if \(!ctx->key->gs_present && !ctx->key->tes_present\)\n 
 open(cp, "w", encoding="utf-8", newline="\n").write(ct)
 report.append("points larger than one pixel")
 
+# ---- One colour for a whole piece (flat shading) ---------------------------------------------------------------------
+#
+# Direct3D takes it from the first corner of the piece, OpenGL ES from the last one, and virglrenderer left out what the guest
+# asks for.  Old games put the right colour only into the first corner: planes far away and tracers were white in European
+# Air War.  ANGLE has an extension for it, which is also what Direct3D 11 does by itself (else ANGLE needs a geometry shader).
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"\nstatic void vrend_hw_emit_rs\(struct vrend_context \*ctx\)\n\{\n", r"""
+static void uwp_colour_corner(bool first)
+{
+   static void (EPOXY_CALLSPEC *corner)(GLenum mode);
+   static bool looked;
+
+   if (!looked) {
+      looked = true;
+#ifdef HAVE_EPOXY_EGL_H
+      if (epoxy_has_gl_extension("GL_ANGLE_provoking_vertex"))
+         corner = (void (EPOXY_CALLSPEC *)(GLenum))eglGetProcAddress("glProvokingVertexANGLE");
+#endif
+      virgl_error("UWP: one colour for a piece, from the first corner: %s\\n", corner ? "yes" : "no");
+   }
+   if (corner)
+      corner(first ? GL_FIRST_VERTEX_CONVENTION : GL_LAST_VERTEX_CONVENTION);
+}
+\g<0>""", "corner 1")
+rt = sub1(rt, r"\n      if \(vrend_state\.use_gles\) \{\n         if \(state->flatshade_first\) \{\n\s*report_gles_warn\(ctx, GLES_WARN_FLATSHADE_FIRST\);\n         \}\n      \} else if", r"""
+      if (vrend_state.use_gles) {
+         uwp_colour_corner(state->flatshade_first);
+      } else if""", "corner 2")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("one colour for a whole piece: from the corner that the guest asks for")
+
 # ---- Colours with sRGB numbers -------------------------------------------------------------------------------------
 #
 # Wine gives nearly every picture of a Direct3D 9 game a format with sRGB numbers and says for each use whether they are
@@ -1167,6 +1198,34 @@ dt = sub1(dt, r"\n      ret = decode_table\[cmd\]\(gdctx->grctx, buf, len\);\n",
       }
       uwp_gl_cmd = 0;
 """, "programs 7")
+# How much the programs give to the graphics card and read back: the log says which of it makes a game slow
+dt = sub1(dt, r"\nstatic int vrend_decode_transfer3d\(struct vrend_context \*ctx, const uint32_t \*buf, uint32_t length\)\n", r"""
+#include "util/u_format.h"
+
+/* UWP: for the log: buffers given, pictures given, anything read back */
+struct uwp_gl_moved {
+   unsigned n;
+   unsigned long long bytes;
+} uwp_gl_moved[3];
+unsigned uwp_gl_lists;
+
+static void uwp_moved(const struct vrend_resource *res, const struct pipe_box *box, bool back)
+{
+   struct uwp_gl_moved *m = &uwp_gl_moved[back ? 2 : res && res->base.target != PIPE_BUFFER];
+
+   m->n++;
+   if (res)
+      m->bytes += res->base.target == PIPE_BUFFER ? (unsigned)box->width :
+                  (unsigned long long)util_format_get_2d_size(res->base.format, util_format_get_stride(res->base.format, box->width),
+                                                              box->height) * MAX2(box->depth, 1);
+}
+\g<0>""", "moved 1")
+dt = sub1(dt, r"(       transfer_mode != VIRGL_TRANSFER_FROM_HOST\)\n      return EINVAL;\n)(\n   return vrend_renderer_transfer_iov\(ctx, dst_handle, &info,\n)", r"""\1
+   uwp_moved(vrend_renderer_ctx_res_lookup(ctx, dst_handle), &box, transfer_mode == VIRGL_TRANSFER_FROM_HOST);
+\2""", "moved 2")
+dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d_from_host\(ctx, dst_handle, src_handle, dst_res, src_res,\n)", r"\n      uwp_moved(src_res, &box, true);\1", "moved 3")
+dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d\(ctx, dst_handle, dst_res, src_res,\n)", r"\n      uwp_moved(dst_res, &box, false);\1", "moved 4")
+dt = sub1(dt, r"(?s)(\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \*ctx,\n.*?\n\{\n)", r"\1   uwp_gl_lists++;\n", "moved 5")
 open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
 report.append("depth: of the size of the picture, reading, copying between formats")
