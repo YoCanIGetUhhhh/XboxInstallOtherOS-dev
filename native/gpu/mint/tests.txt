@@ -1,4 +1,5 @@
-# the same ways of drawing with Direct3D 9 on the new engine and on the one of build 91, on the same machine
-quick|2400|ways.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
-turbo|2400|ways.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
-quick|2400|texup.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
+# the finished package of build 92: Direct3D 9 with Proton, the mouse in games and films, the Steam client in the first and second start of Linux (with saved code)
+turbo|2400|texup.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt UWP_VIDEO_MB=640|c
+turbo|900|mouse.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMB=smb-both.txt|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 UWP_TB_STORE=st.bin SMB=smb-both.txt|c
