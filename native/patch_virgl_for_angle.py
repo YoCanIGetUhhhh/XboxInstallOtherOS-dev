@@ -719,6 +719,37 @@ ct = sub1(ct, r"(\n    if \(!ctx->key->gs_present && !ctx->key->tes_present\)\n 
 open(cp, "w", encoding="utf-8", newline="\n").write(ct)
 report.append("points larger than one pixel")
 
+# ---- One colour for a whole piece (flat shading) ---------------------------------------------------------------------
+#
+# Direct3D takes it from the first corner of the piece, OpenGL ES from the last one, and virglrenderer left out what the guest
+# asks for.  Old games put the right colour only into the first corner: planes far away and tracers were white in European
+# Air War.  ANGLE has an extension for it, which is also what Direct3D 11 does by itself (else ANGLE needs a geometry shader).
+rt = open(rp, encoding="utf-8", errors="replace").read()
+rt = sub1(rt, r"\nstatic void vrend_hw_emit_rs\(struct vrend_context \*ctx\)\n\{\n", r"""
+static void uwp_colour_corner(bool first)
+{
+   static void (EPOXY_CALLSPEC *corner)(GLenum mode);
+   static bool looked;
+
+   if (!looked) {
+      looked = true;
+#ifdef HAVE_EPOXY_EGL_H
+      if (epoxy_has_gl_extension("GL_ANGLE_provoking_vertex"))
+         corner = (void (EPOXY_CALLSPEC *)(GLenum))eglGetProcAddress("glProvokingVertexANGLE");
+#endif
+      virgl_error("UWP: one colour for a piece, from the first corner: %s\\n", corner ? "yes" : "no");
+   }
+   if (corner)
+      corner(first ? GL_FIRST_VERTEX_CONVENTION : GL_LAST_VERTEX_CONVENTION);
+}
+\g<0>""", "corner 1")
+rt = sub1(rt, r"\n      if \(vrend_state\.use_gles\) \{\n         if \(state->flatshade_first\) \{\n\s*report_gles_warn\(ctx, GLES_WARN_FLATSHADE_FIRST\);\n         \}\n      \} else if", r"""
+      if (vrend_state.use_gles) {
+         uwp_colour_corner(state->flatshade_first);
+      } else if""", "corner 2")
+open(rp, "w", encoding="utf-8", newline="\n").write(rt)
+report.append("one colour for a whole piece: from the corner that the guest asks for")
+
 # ---- Colours with sRGB numbers -------------------------------------------------------------------------------------
 #
 # Wine gives nearly every picture of a Direct3D 9 game a format with sRGB numbers and says for each use whether they are
