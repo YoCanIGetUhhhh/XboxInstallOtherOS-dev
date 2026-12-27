@@ -1398,10 +1398,12 @@ dt = sub1(dt, r"\n      ret = decode_table\[cmd\]\(gdctx->grctx, buf, len\);\n",
 dt = sub1(dt, r"\nstatic int vrend_decode_transfer3d\(struct vrend_context \*ctx, const uint32_t \*buf, uint32_t length\)\n", r"""
 #include "util/u_format.h"
 
+long long uwp_gl_clock(void);
+
 /* UWP: for the log: buffers given, pictures given, anything read back */
 struct uwp_gl_moved {
    unsigned n;
-   unsigned long long bytes;
+   unsigned long long bytes, us;
 } uwp_gl_moved[3];
 unsigned uwp_gl_lists;
 /* the pictures among them: their kind and size */
@@ -1412,17 +1414,17 @@ static struct uwp_gl_kind {
    struct uwp_gl_moved sum;
 } uwp_gl_kinds[48];
 
-static void uwp_moved(const struct vrend_resource *res, const struct pipe_box *box, bool back)
+static struct uwp_gl_moved *uwp_moved(const struct vrend_resource *res, const struct pipe_box *box, bool back)
 {
    struct uwp_gl_moved *m = &uwp_gl_moved[back ? 2 : res && res->base.target != PIPE_BUFFER];
    unsigned long long bytes;
 
    m->n++;
    if (!res)
-      return;
+      return m;
    if (res->base.target == PIPE_BUFFER) {
       m->bytes += (unsigned)box->width;
-      return;
+      return m;
    }
    bytes = (unsigned long long)util_format_get_2d_size(res->base.format, util_format_get_stride(res->base.format, box->width),
                                                        box->height) * MAX2(box->depth, 1);
@@ -1436,9 +1438,18 @@ static void uwp_moved(const struct vrend_resource *res, const struct pipe_box *b
          continue;
       k->sum.n++;
       k->sum.bytes += bytes;
-      return;
+      break;
    }
+   return m;
 }
+
+/* The same with the time it takes: reading back waits until the graphics card has drawn everything */
+#define UWP_MOVED(res, box, back, what) \\
+   struct uwp_gl_moved *uwp_m = uwp_moved(res, box, back); \\
+   const long long uwp_from = uwp_gl_clock(); \\
+   const int uwp_ret = what; \\
+   uwp_m->us += uwp_gl_clock() - uwp_from; \\
+   return uwp_ret
 
 /* The largest of them for the log, for each of so many pictures on the screen; starts again after that */
 void uwp_gl_kinds_text(char *s, int size, double pictures);
@@ -1464,11 +1475,18 @@ void uwp_gl_kinds_text(char *s, int size, double pictures)
    memset(uwp_gl_kinds, 0, sizeof(uwp_gl_kinds));
 }
 \g<0>""", "moved 1")
-dt = sub1(dt, r"(       transfer_mode != VIRGL_TRANSFER_FROM_HOST\)\n      return EINVAL;\n)(\n   return vrend_renderer_transfer_iov\(ctx, dst_handle, &info,\n)", r"""\1
-   uwp_moved(vrend_renderer_ctx_res_lookup(ctx, dst_handle), &box, transfer_mode == VIRGL_TRANSFER_FROM_HOST);
-\2""", "moved 2")
-dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d_from_host\(ctx, dst_handle, src_handle, dst_res, src_res,\n)", r"\n      uwp_moved(src_res, &box, true);\1", "moved 3")
-dt = sub1(dt, r"(\n      return vrend_renderer_copy_transfer3d\(ctx, dst_handle, dst_res, src_res,\n)", r"\n      uwp_moved(dst_res, &box, false);\1", "moved 4")
+dt = sub1(dt, r"(?s)(       transfer_mode != VIRGL_TRANSFER_FROM_HOST\)\n      return EINVAL;\n)\n   return (vrend_renderer_transfer_iov\(ctx, dst_handle, &info,[^;]*);\n", r"""\1
+   UWP_MOVED(vrend_renderer_ctx_res_lookup(ctx, dst_handle), &box, transfer_mode == VIRGL_TRANSFER_FROM_HOST,
+             \2);
+""", "moved 2")
+dt = sub1(dt, r"(?s)\n      return (vrend_renderer_copy_transfer3d_from_host\(ctx, dst_handle, src_handle, dst_res, src_res,[^;]*);\n", r"""
+      UWP_MOVED(src_res, &box, true,
+                \1);
+""", "moved 3")
+dt = sub1(dt, r"(?s)\n      return (vrend_renderer_copy_transfer3d\(ctx, dst_handle, dst_res, src_res,[^;]*);\n", r"""
+      UWP_MOVED(dst_res, &box, false,
+                \1);
+""", "moved 4")
 dt = sub1(dt, r"(?s)(\nstatic int vrend_decode_ctx_submit_cmd\(struct virgl_context \*ctx,\n.*?\n\{\n)", r"\1   uwp_gl_lists++;\n", "moved 5")
 open(dp, "w", encoding="utf-8", newline="\n").write(dt)
 open(rp, "w", encoding="utf-8", newline="\n").write(rt)
