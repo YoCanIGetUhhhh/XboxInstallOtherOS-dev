@@ -35,6 +35,7 @@ jobs:
             git make diffutils
             mingw-w64-ucrt-x86_64-toolchain
             mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
       - name: The list of what an app may use
         run: |
           SDK=$(ls -d "/c/Program Files (x86)/Windows Kits/10/Lib/"*/ | sort -V | tail -1); cp "${SDK}um/x64/WindowsApp.lib" windowsapp.lib; nm -g windowsapp.lib > windowsapp_symbols.txt 2>/dev/null || true; wc -l windowsapp_symbols.txt
@@ -52,6 +53,7 @@ jobs:
           export CROSS=
           bash native/x3d/conv.sh
           bash native/x3d/hostbuild.sh
+          python -m pip install --break-system-packages pefile
           python native/uwp_audit.py native/x3d/x3d.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin"
           mkdir -p qemudll
           cp native/x3d/x3d.dll qemudll/; ls -l qemudll
