@@ -1,16 +1,19 @@
 /* mousegame.exe <seconds> <mode ...>: a full-screen program that wants the mouse the way old and new games do, and says what it gets.
  *   menu   the pointer of Windows, places from messages            own    no pointer of Windows, draws its own at the places from messages
  *   dinput DirectInput 5, the mouse belongs to the program         warp   how far the pointer is from the middle, then it is put back there
+ *   di8    DirectInput 8 (Oblivion)
  *   raw    raw input (WM_INPUT)                                    clip   like own, and the pointer must not leave the window
  */
 #define DIRECTINPUT_VERSION 0x0500
 #define _WIN32_WINNT 0x0600
+#define INITGUID
 #include <windows.h>
 #include <dinput.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static HWND win; static long bigx, bigy, jumps, dis; static int W, H, mode_raw, hide; static long rx, ry, moves, downs, ups; static POINT at; static int keep;
+HRESULT WINAPI DirectInput8Create(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN); DEFINE_GUID(IID_IDirectInput8A, 0xBF798030,0x483A,0x4DA2,0xAA,0x99,0x5D,0x64,0xED,0x36,0x97,0x00);
+static HWND win; static int was8; static long bigx, bigy, jumps, dis; static int W, H, mode_raw, hide; static long rx, ry, moves, downs, ups; static POINT at; static int keep;
 static double now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (double)c.QuadPart / f.QuadPart; }
 static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM a, LPARAM l)
 {
@@ -38,12 +41,13 @@ int main(int argc, char **argv)
     win = CreateWindowExA(WS_EX_TOPMOST, "mousegame", "Mouse game", WS_POPUP | WS_VISIBLE, 0, 0, W, H, 0, 0, c.hInstance, 0); SetForegroundWindow(win); SetFocus(win);
     printf("screen %d x %d\n", W, H); fflush(stdout);
     for (int i = 2; i < argc; i++) {
-        const char *k = argv[i]; int dinput = !strcmp(k, "dinput"), warp = !strcmp(k, "warp"); mode_raw = !strcmp(k, "raw"); int clip = !strcmp(k, "clip");
+        const char *k = argv[i]; int di8 = !strcmp(k, "di8"), dinput = di8 || !strcmp(k, "dinput"), warp = !strcmp(k, "warp"); mode_raw = !strcmp(k, "raw"); int clip = !strcmp(k, "clip");
         double t0 = now(), next = t0 + 1; double px = W / 2, py = H / 2; long gr = 0, gl = 0, gv = 0; int lastx = -1, minx = 1 << 30, maxx = -1, frames = 0; HRESULT hr = 0; char line[400]; int n = 0; line[0] = 0; moves = 0; rx = ry = 0; downs = ups = 0; bigx = bigy = jumps = dis = 0;
         show(!strcmp(k, "menu")); RECT full = { 0, 0, W, H }; ClipCursor(clip ? &full : NULL);
         if (warp) SetCursorPos(W / 2, H / 2);
         if (mode_raw) { RAWINPUTDEVICE r = { 1, 2, 0, win }; RegisterRawInputDevices(&r, 1, sizeof r); }
-        if (dinput) { if (!di) hr = DirectInputCreateA(c.hInstance, 0x0500, &di, NULL); if (di && !mouse) { hr = di->lpVtbl->CreateDevice(di, &GUID_SysMouse, &mouse, NULL); if (mouse) { mouse->lpVtbl->SetDataFormat(mouse, &c_dfDIMouse); hr = mouse->lpVtbl->SetCooperativeLevel(mouse, win, DISCL_EXCLUSIVE | DISCL_FOREGROUND); } } if (mouse) hr = mouse->lpVtbl->Acquire(mouse); }
+        if (dinput) { if (di8 != was8 && di) { mouse->lpVtbl->Release(mouse); di->lpVtbl->Release(di); mouse = 0; di = 0; } was8 = di8; /* the same calls in both, only the version differs */
+            if (!di) hr = di8 ? DirectInput8Create(c.hInstance, 0x0800, &IID_IDirectInput8A, (void **)&di, NULL) : DirectInputCreateA(c.hInstance, 0x0500, &di, NULL); if (di && !mouse) { hr = di->lpVtbl->CreateDevice(di, &GUID_SysMouse, &mouse, NULL); if (mouse) { mouse->lpVtbl->SetDataFormat(mouse, &c_dfDIMouse); hr = mouse->lpVtbl->SetCooperativeLevel(mouse, win, DISCL_EXCLUSIVE | DISCL_FOREGROUND); } } if (mouse) hr = mouse->lpVtbl->Acquire(mouse); }
         while (now() - t0 < secs) {
             long dx = 0, dy = 0;
             while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
