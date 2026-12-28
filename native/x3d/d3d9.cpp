@@ -36,7 +36,8 @@ static void say(const char *f, ...)
     va_start(v, f); vsnprintf(s, sizeof s, f, v); va_end(v);
     fprintf(stderr, "x3d: %s\n", s); fflush(stderr);
 }
-#define TODO() do { static int once; if (!once++) say("not done: %s", __FUNCTION__); } while (0)
+static void note(const char *f, ...);       /* a line for the log of the app */
+#define TODO() do { static int once; if (!once++) { say("not done: %s", __FUNCTION__); note("uses %s, which is not done yet", __FUNCTION__); } } while (0)
 
 /* ---------- the way to the app ---------- */
 #ifdef X3D_LOCAL
@@ -54,6 +55,48 @@ static inline void host(unsigned fn, X3DCall *c)
     unsigned a = X3D_LEAF, b = 0; uintptr_t d = (uintptr_t)c;
     __asm__ volatile("cpuid" : "+a"(a), "+b"(b), "+c"(fn), "+d"(d) : : "memory", "cc");
 }
+#endif
+
+/* ---------- the log of the app: which program draws what, and why it ended ---------- */
+static char program[64], stack_full[100]; static volatile LONG notes;
+static void note(const char *f, ...)
+{
+    if (!program[0] || InterlockedIncrement(&notes) > 60) return; char s[360]; int k = snprintf(s, sizeof s, "%s ", program); va_list v; va_start(v, f); int n = vsnprintf(s + k, sizeof s - k, f, v); va_end(v); if (n < 0) return; n += k; if (n >= (int)sizeof s) n = sizeof s - 1;
+    X3DCall c; memset(&c, 0, sizeof c); c.data = (uintptr_t)s; c.row = n; host(X3D_NOTE, &c); say("note: %s", s);
+}
+static const char *place(const void *at, char *s, size_t n)       /* module + offset. No lock of the loader is taken, the program may hold it */
+{
+    MEMORY_BASIC_INFORMATION m; WCHAR w[300]; char name[48] = ""; if (!VirtualQuery(at, &m, sizeof m) || m.State != MEM_COMMIT) { snprintf(s, n, "%p", at); return s; }
+    typedef DWORD (WINAPI *Name)(HANDLE, void *, WCHAR *, DWORD); static Name f; static bool looked; if (!looked) { looked = true; f = (Name)GetProcAddress(GetModuleHandleA("kernel32.dll"), "K32GetMappedFileNameW"); }
+    DWORD l = f && m.Type == MEM_IMAGE ? f(GetCurrentProcess(), m.AllocationBase, w, 299) : 0; if (l && l < 299) { w[l] = 0; const WCHAR *b = w; for (const WCHAR *p = w; *p; p++) if (*p == '\\' || *p == '/') b = p + 1; unsigned i = 0; for (; b[i] && i < 47; i++) name[i] = b[i] > 32 && b[i] < 127 ? (char)b[i] : '?'; name[i] = 0; }
+    if (name[0]) snprintf(s, n, "%s+%lx", name, (unsigned long)((const char *)at - (const char *)m.AllocationBase)); else snprintf(s, n, "%p", at); return s;
+}
+static bool after_call(const void *v)      /* does this number from the stack look like the place after a call? */
+{
+    MEMORY_BASIC_INFORMATION m; const BYTE *p = (const BYTE *)v; if ((uintptr_t)v < 0x10000 || !VirtualQuery(v, &m, sizeof m) || m.State != MEM_COMMIT || !(m.Protect & 0xf0) || (const BYTE *)m.BaseAddress + 8 > p) return false;
+    return p[-5] == 0xe8 || (p[-2] == 0xff && (p[-1] & 0x38) == 0x10) || (p[-3] == 0xff && (p[-2] & 0x38) == 0x10) || (p[-6] == 0xff && (p[-5] & 0x38) == 0x10);
+}
+static LONG CALLBACK seen(EXCEPTION_POINTERS *e)      /* an error of the program. Whether it catches it itself is not known here */
+{
+    static volatile LONG errors, thrown; const EXCEPTION_RECORD *r = e->ExceptionRecord; DWORD c = r->ExceptionCode; char a[80], b[80], t[260] = "";
+    if (c == 0xc00000fd) { static X3DCall q; static int said; if (!said++) { q.data = (uintptr_t)stack_full; q.row = strlen(stack_full); host(X3D_NOTE, &q); } return EXCEPTION_CONTINUE_SEARCH; }        /* there is no room for more than this */
+    if (c == 0xe06d7363) { if (InterlockedIncrement(&thrown) > 4) return EXCEPTION_CONTINUE_SEARCH; } else if (c >> 28 != 0xc || InterlockedIncrement(&errors) > 8) return EXCEPTION_CONTINUE_SEARCH;
+#ifdef _WIN64
+    uintptr_t *sp = (uintptr_t *)e->ContextRecord->Rsp;
+#else
+    uintptr_t *sp = (uintptr_t *)e->ContextRecord->Esp;
+#endif
+    MEMORY_BASIC_INFORMATION m; if (VirtualQuery(sp, &m, sizeof m) && m.State == MEM_COMMIT) { uintptr_t *end = (uintptr_t *)((char *)m.BaseAddress + m.RegionSize); size_t k = 0; int found = 0; for (int i = 0; i < 400 && sp + i < end && found < 5; i++) if (after_call((void *)sp[i])) { k += snprintf(t + k, sizeof t - k, found++ ? ", %s" : "; called from %s", place((void *)sp[i], b, sizeof b)); if (k >= sizeof t - 60) break; } }
+    if (c == 0xc0000005 && r->NumberParameters > 1) snprintf(b, sizeof b, " (%s %p)", r->ExceptionInformation[0] == 1 ? "writes" : r->ExceptionInformation[0] == 8 ? "runs" : "reads", (void *)r->ExceptionInformation[1]); else b[0] = 0;
+    note("has an error: %08lx at %s%s%s", c, place(r->ExceptionAddress, a, sizeof a), b, t); return EXCEPTION_CONTINUE_SEARCH;
+}
+static void notes_begin()
+{
+    if (program[0]) return; char p[MAX_PATH]; DWORD n = GetModuleFileNameA(NULL, p, sizeof p); p[n < sizeof p ? n : sizeof p - 1] = 0; const char *b = p; for (const char *q = p; *q; q++) if (*q == '\\' || *q == '/') b = q + 1;
+    strncpy(program, *b ? b : "?", sizeof program - 1); snprintf(stack_full, sizeof stack_full, "%s has an error: c00000fd, its stack is full", program); note("begins with Direct3D 9, %d bit", (int)sizeof(void *) * 8); AddVectoredExceptionHandler(0, seen);
+}
+#ifndef X3D_LOCAL
+extern "C" BOOL WINAPI DllMain(HINSTANCE, DWORD why, void *last) { if (why == DLL_PROCESS_DETACH && last && program[0]) { notes = 0; note("has ended by itself"); } return TRUE; }
 #endif
 
 /* ---------- formats ---------- */
@@ -1035,7 +1078,7 @@ static bool pool_ok(DWORD u, D3DPOOL p, D3DFORMAT f)
 }
 STDMETHODIMP Device::CreateTexture(UINT w, UINT h, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p, IDirect3DTexture9 **t, HANDLE *x)
 {
-    G; if (!t) BAD; *t = NULL; if (x && !ex) return E_NOTIMPL; if (x && p != D3DPOOL_DEFAULT && (p != D3DPOOL_SYSTEMMEM || l != 1)) BAD; if (!sizes_ok(w, h, 1, f) || !pool_ok(u, p, f)) { say("no texture %ux%u format %u pool %u usage %lx", w, h, f, p, u); BAD; }
+    G; if (!t) BAD; *t = NULL; if (x && !ex) return E_NOTIMPL; if (x && p != D3DPOOL_DEFAULT && (p != D3DPOOL_SYSTEMMEM || l != 1)) BAD; if (!sizes_ok(w, h, 1, f) || !pool_ok(u, p, f)) { say("no texture %ux%u format %u pool %u usage %lx", w, h, f, p, u); static int said; if (said++ < 6) note("wants a picture that is not possible: %ux%u, format %x, pool %u, usage %lx", w, h, (unsigned)f, p, u); BAD; }
     Tex2D *o = new Tex2D(this); new_pic(&o->pic, 0, w, h, 1, l, u, f, p, D3DMULTISAMPLE_NONE, 0, can_lock(u, p, f)); if (x && p == D3DPOOL_SYSTEMMEM) o->pic.use_memory(*x); o->AddRef(); *t = o; return D3D_OK;
 }
 STDMETHODIMP Device::CreateCubeTexture(UINT e, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p, IDirect3DCubeTexture9 **t, HANDLE *)
@@ -1360,7 +1403,7 @@ STDMETHODIMP Device::QueryInterface(REFIID r, void **o)
     if (!o) return E_POINTER; if (IsEqualGUID(r, IID_IUnknown) || IsEqualGUID(r, IID_IDirect3DDevice9) || (ex && IsEqualGUID(r, IID_IDirect3DDevice9Ex))) { *o = (IDirect3DDevice9Ex *)this; AddRef(); return S_OK; }
     *o = NULL; return E_NOINTERFACE;
 }
-STDMETHODIMP Device::Reset(D3DPRESENT_PARAMETERS *p) { return p ? start(p) : D3DERR_INVALIDCALL; }
+STDMETHODIMP Device::Reset(D3DPRESENT_PARAMETERS *p) { if (!p) return D3DERR_INVALIDCALL; HRESULT hr = start(p); note("draws %ux%u now, %s", p->BackBufferWidth, p->BackBufferHeight, p->Windowed ? "in a window" : "on the whole screen"); return hr; }
 STDMETHODIMP Device::CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS *p, IDirect3DSwapChain9 **c) { G; if (!p || !c || !p->Windowed || full) BAD; SwapChain *s = new SwapChain(this, true); s->make(p); s->AddRef(); *c = s; return D3D_OK; }
 STDMETHODIMP Device::SetCursorProperties(UINT x, UINT y, IDirect3DSurface9 *si)
 {
@@ -1464,7 +1507,7 @@ STDMETHODIMP D3D::GetDeviceCaps(UINT a, D3DDEVTYPE t, D3DCAPS9 *c)
 STDMETHODIMP D3D::CreateDeviceEx(UINT a, D3DDEVTYPE t, HWND w, DWORD f, D3DPRESENT_PARAMETERS *p, D3DDISPLAYMODEEX *, IDirect3DDevice9Ex **d)
 {
     if (a || !p || !d) BAD; *d = NULL; if (t != D3DDEVTYPE_HAL) return D3DERR_NOTAVAILABLE; Device *o = new Device(this, ex, a, t, w, f); HRESULT hr = o->start(p); if (FAILED(hr)) { o->Release(); return hr; }
-    say("device %u: %ux%u, %s", o->id, p->BackBufferWidth, p->BackBufferHeight, p->Windowed ? "window" : "full screen"); *d = o; return D3D_OK;
+    say("device %u: %ux%u, %s", o->id, p->BackBufferWidth, p->BackBufferHeight, p->Windowed ? "window" : "full screen"); note("draws %ux%u, %s, format %u, depth %u, smoothing %u, waits %lx", p->BackBufferWidth, p->BackBufferHeight, p->Windowed ? "in a window" : "on the whole screen", p->BackBufferFormat, p->EnableAutoDepthStencil ? p->AutoDepthStencilFormat : 0, p->MultiSampleType, (unsigned long)p->PresentationInterval); *d = o; return D3D_OK;
 }
 STDMETHODIMP D3D::CreateDevice(UINT a, D3DDEVTYPE t, HWND w, DWORD f, D3DPRESENT_PARAMETERS *p, IDirect3DDevice9 **d) { return CreateDeviceEx(a, t, w, f, p, NULL, (IDirect3DDevice9Ex **)d); }
 
@@ -1472,7 +1515,7 @@ STDMETHODIMP D3D::CreateDevice(UINT a, D3DDEVTYPE t, HWND w, DWORD f, D3DPRESENT
 static bool here()      /* is this the virtual machine of the app? */
 {
     static int yes = -1; if (yes >= 0) return yes; char s[8]; log_on = GetEnvironmentVariableA("X3D_LOG", s, sizeof s) != 0;
-    X3DCall c; memset(&c, 0, sizeof c); c.id = 1; host(X3D_HELLO, &c); yes = c.result[0] == X3D_ANSWER && c.result[1] >= X3D_VERSION; say(yes ? "the app draws" : "not in the virtual machine of the app"); return yes;
+    X3DCall c; memset(&c, 0, sizeof c); c.id = 1; host(X3D_HELLO, &c); yes = c.result[0] == X3D_ANSWER && c.result[1] >= X3D_VERSION; say(yes ? "the app draws" : "not in the virtual machine of the app"); if (yes) notes_begin(); return yes;
 }
 static FARPROC system_one(const char *name)
 {

@@ -16,6 +16,7 @@ enum {                      /* calls */
     X3D_QUERY,              /* the answer to X3D_C_QUERY_END number id; result: [0] 1 done, 0 not yet, [1], [2] the number */
     X3D_STATE,              /* result: [0] pictures that wait, [1] pieces that wait */
     X3D_FILE,               /* a file for Linux: id its number (X3D_F_...), row where to begin, rows how many bytes at most, data where to; result: [0] the size of the file (0: there is none), [1] bytes that were copied */
+    X3D_NOTE,               /* a line for the log of the app: row bytes of text at data */
     X3D_OWN,                /* the next time that Wine opens its own d3d9.dll it really gets that one, see native/uwp_files.c */
 };
 

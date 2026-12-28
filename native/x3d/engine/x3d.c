@@ -122,7 +122,9 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
     }
     l.n = 0;
     memset(c.result, 0, sizeof(c.result));
-    if (!h) {
+    if (what == X3D_NOTE) {
+        /* works without the drawing part, too */
+    } else if (!h) {
         what = X3D_NOTHING;
     } else if (what != X3D_HELLO && what != X3D_FILE) {
         h->alive(c.device, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL));
@@ -237,6 +239,31 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
         c.result[0] = h->query(c.device, c.id, &v);
         c.result[1] = v;
         c.result[2] = v >> 32;
+        break;
+    }
+
+    case X3D_NOTE: {
+        static int lines;
+        char text[400];
+        uint32_t n = MIN(c.row, sizeof(text) - 1);
+
+        if (!n || !look(&l, c.data, n, MMU_DATA_LOAD)) {
+            break;
+        }
+        to = text;
+        for (unsigned i = 0; i < l.n; i++) {
+            memcpy(to, pieces[i].at, pieces[i].size);
+            to += pieces[i].size;
+        }
+        for (unsigned i = 0; i < n; i++) {
+            if (text[i] < 32 || text[i] > 126) {
+                text[i] = '?';
+            }
+        }
+        text[n] = 0;
+        if (qatomic_fetch_inc(&lines) < 400) {
+            info_report("game: %s", text);
+        }
         break;
     }
 
