@@ -561,7 +561,7 @@ static LONG CALLBACK broken(EXCEPTION_POINTERS *e)
     fprintf(f, "BROKEN: thread %lu, %08lx at %p, %s %p; rax %llx rcx %llx rdx %llx rbx %llx rsp %llx rbp %llx rsi %llx rdi %llx r8 %llx r9 %llx\n", GetCurrentThreadId(), r->ExceptionCode, r->ExceptionAddress, r->NumberParameters > 1 && r->ExceptionInformation[0] ? "writes to" : "reads from", r->NumberParameters > 1 ? (void *)r->ExceptionInformation[1] : NULL,
             c->Rax, c->Rcx, c->Rdx, c->Rbx, c->Rsp, c->Rbp, c->Rsi, c->Rdi, c->R8, c->R9);
     void **s = (void **)c->Rsp; int k = 0; for (int i = -1; i < 6000 && k < 60; i++) {
-        void *a = i < 0 ? r->ExceptionAddress : NULL; HMODULE m; char n[MAX_PATH] = ""; if (i >= 0) { if (IsBadReadPtr(s + i, 8)) break; a = s[i]; }
+        void *a = i < 0 ? r->ExceptionAddress : NULL; HMODULE m; char n[MAX_PATH] = ""; if (i >= 0) { if ((char *)(s + i + 1) > (char *)((NT_TIB *)NtCurrentTeb())->StackBase) break; a = s[i]; }
         if ((ULONG_PTR)a < 0x10000 || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &m)) continue; MEMORY_BASIC_INFORMATION b; if (!VirtualQuery(a, &b, sizeof b) || !(b.Protect & 0xf0)) continue;
         GetModuleFileNameA(m, n, MAX_PATH); char *l = strrchr(n, '\\'); fprintf(f, "BROKEN  %s %s+%llx\n", i < 0 ? "at" : "  ", l ? l + 1 : n, (unsigned long long)((char *)a - (char *)m)); k++;
     }
