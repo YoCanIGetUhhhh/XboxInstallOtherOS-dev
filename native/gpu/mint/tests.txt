@@ -1,3 +1,2 @@
-# The driver of build 94: programs that break, Wine's tests in the VM; windows, two programs, restart
-quick|3300|direct2.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
-quick|1500|direct3.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+# The driver of build 94 with the real Lutris: a start window that starts the game
+quick|3000|direct4.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
