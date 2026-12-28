@@ -1,2 +1,2 @@
-# The driver of build 94 with the real Lutris: a start window that starts the game
-quick|3000|direct4.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+# Which place breaks the engine
+quick|900|direct5.txt|TBS=768 MEM=2816 EVERY=4 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c

@@ -18,7 +18,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env UWP_GPU_TIMING=1 $V ${S:+UWP_SCRI
   -M pc,usb=off $SM -accel tcg,thread=multi,tb-size=${TBS:-512} -cpu $CPU -smp 3 -m ${MEM:-3072} -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
   -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback,discard=unmap" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
   -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 $VALVE -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -no-reboot > runner.txt 2>&1
-echo "exit $?"; kill $WEB 2>/dev/null; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
+echo "exit $?"; [ -f broken.txt ] && cat broken.txt; rm -f broken.txt; kill $WEB 2>/dev/null; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
 python - <<'PY'
 import glob, base64, io, os
 from PIL import Image
