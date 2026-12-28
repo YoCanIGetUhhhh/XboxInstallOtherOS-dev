@@ -4,7 +4,7 @@ post() { wget -qO- --post-file="$1" $H/$2 > /dev/null; }
 up() { cut -d' ' -f1 /proc/uptime; }
 echo test | sudo -S true 2>/dev/null; (while sleep 40; do sudo -n true; done) &
 xset s off -dpms 2>/dev/null; pkill -f mintwelcome; pkill -f mintreport; pkill -f mintUpdate
-{ sudo apt-get -qq update; sudo apt-get -qq install -y xdotool wmctrl; which xdotool wmctrl; for p in full9 full932 scene932 d3d9test32; do [ -f $p.exe ] || wget -qO $p.exe $H/win/$p.exe; done; ls -l *.exe; ls ~/ge; } > r.txt 2>&1; post r.txt files
+{ sudo apt-get -qq update; sudo apt-get -qq install -y xdotool wmctrl; which xdotool wmctrl; [ -d ~/ge/GE-Proton10-34 ] || { mkdir -p ~/ge; v=GE-Proton10-34; wget -qO ~/p.tar.gz "https://github.com/GloriousEggroll/proton-ge-custom/releases/download/$v/$v.tar.gz"; tar xf ~/p.tar.gz -C ~/ge && rm ~/p.tar.gz; }; for p in full9 full932 scene932 d3d9test32; do [ -f $p.exe ] || wget -qO $p.exe $H/win/$p.exe; done; ls -l *.exe; ls ~/ge; } > r.txt 2>&1; post r.txt files
 export WINEDEBUG=-all STEAM_COMPAT_CLIENT_INSTALL_PATH=$HOME/.local/share/Steam SteamAppId=0 SteamGameId=0 PROTONFIXES_DISABLE=1 STEAM_COMPAT_DATA_PATH=$HOME/pfx-a; mkdir -p ~/pfx-a; P="$HOME/ge/GE-Proton10-34/proton run"
 run() { o=$1; shift; timeout 200 $P cmd /c "Z:\\tmp\\$* > Z:\\tmp\\$o" > /dev/null 2>&1 & }
 wfor() { k=0; while [ $k -lt $3 ] && ! grep -q "$2" $1 2>/dev/null; do sleep 1; k=$((k+1)); done; }
