@@ -48,14 +48,13 @@ static uint64_t memory_of(CPUX86State *env)
     return env->cr[3] & 0x000fffffffffe000ull;
 }
 
-/* The end of a text in the memory of the program, in small letters if @small.  false: it is not there or too long */
-static bool last_part(CPUX86State *env, vaddr at, char *to, size_t size, bool small, uintptr_t ra)
+/* A text out of the memory of the program.  false: it is not there or too long */
+static bool text(CPUX86State *env, vaddr at, char *to, size_t size, uintptr_t ra)
 {
     int mmu = cpu_mmu_index(env_cpu(env), false);
-    char path[1024], *s;
 
-    for (int n = 0; n < sizeof(path); ) {
-        int part = MIN((vaddr)(sizeof(path) - n), -(at | TARGET_PAGE_MASK));
+    for (int n = 0; n < size; ) {
+        int part = MIN((vaddr)(size - n), -(at | TARGET_PAGE_MASK));
         void *p = NULL;
         char *end;
 
@@ -63,16 +62,9 @@ static bool last_part(CPUX86State *env, vaddr at, char *to, size_t size, bool sm
             return false;
         }
         end = memchr(p, 0, part);
-        memcpy(path + n, p, end ? end - (char *)p + 1 : part);
+        memcpy(to + n, p, end ? end - (char *)p + 1 : part);
         if (end) {
-            s = strrchr(path, '/');
-            s = s ? s + 1 : path;
-            s = strrchr(s, '\\') ? strrchr(s, '\\') + 1 : s;
-            for (n = 0; s[n] && n < size - 1; n++) {
-                to[n] = s[n] < 32 || s[n] == 127 ? '?' : small ? g_ascii_tolower(s[n]) : s[n];
-            }
-            to[n] = 0;
-            return !s[n];
+            return true;
         }
         n += part;
         at += part;
@@ -80,11 +72,44 @@ static bool last_part(CPUX86State *env, vaddr at, char *to, size_t size, bool sm
     return false;
 }
 
+/* What comes after the last / or \\, in small letters if @small.  false: that is too long */
+static bool last_part(const char *path, char *to, size_t size, bool small)
+{
+    const char *s = path;
+    int n;
+
+    for (const char *p = path; *p; p++) {
+        s = *p == '/' || *p == '\\' ? p + 1 : s;
+    }
+    for (n = 0; s[n] && n < size - 1; n++) {
+        to[n] = s[n] < 32 || s[n] == 127 ? '?' : small ? g_ascii_tolower(s[n]) : s[n];
+    }
+    to[n] = 0;
+    return !s[n];
+}
+
 static bool ends_with(const char *s, const char *end)
 {
     size_t n = strlen(s), k = strlen(end);
 
     return n > k && !g_ascii_strcasecmp(s + n - k, end);
+}
+
+/* The name that a program of Windows gives itself.  Some kinds of Wine add what it was started with: that does not belong here. */
+static bool program_name(CPUX86State *env, vaddr at, char *to, size_t size, uintptr_t ra)
+{
+    char line[1024];
+
+    if (!text(env, at, line, sizeof(line), ra)) {
+        return false;
+    }
+    for (char *p = line; *p; p++) {
+        if (!g_ascii_strncasecmp(p, ".exe", 4) && (!p[4] || p[4] == ' ' || p[4] == '"')) {
+            p[4] = 0;
+            return last_part(line, to, size, false);
+        }
+    }
+    return false;
 }
 
 static struct Program *program_of(uint64_t memory)
@@ -235,13 +260,16 @@ void uwp_progs_call(CPUX86State *env, int way, uintptr_t ra)
         what = number == 172 ? NAME : number == 252 ? END : number == 45 ? NEW : number == 295 || number == 300 || number == 383 ? SECOND : FIRST;
     }
     if (what == NAME) {
-        if ((uint32_t)one != 15 || !last_part(env, two, name, sizeof(name), false, ra) || !ends_with(name, ".exe")) {
+        if ((uint32_t)one != 15 || !program_name(env, two, name, sizeof(name), ra)) {
             return;
         }
     } else if (what == NEW && one) {
         return;
     } else if (what >= FIRST) {
-        named = last_part(env, what == FIRST ? one : two, name, sizeof(programs->library->name), true, ra) && ends_with(name, ".dll");
+        char path[1024];
+
+        named = text(env, what == FIRST ? one : two, path, sizeof(path), ra) &&
+                last_part(path, name, sizeof(programs->library->name), true) && ends_with(name, ".dll");
         if (!named) {
             return;
         }
