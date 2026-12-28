@@ -11,7 +11,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-HRESULT WINAPI DirectInput8Create(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN); static const GUID IID_IDirectInput8A = { 0xBF798030, 0x483A, 0x4DA2, { 0xAA,0x99,0x5D,0x64,0xED,0x36,0x97,0x00 } };
+
+HRESULT WINAPI DirectInput8Create(HINSTANCE, DWORD, REFIID, LPVOID *, LPUNKNOWN); extern const GUID IID_IDirectInput8A;
 static HWND win; static int was8; static long bigx, bigy, jumps, dis; static int W, H, mode_raw, hide; static long rx, ry, moves, downs, ups; static POINT at; static int keep;
 static double now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (double)c.QuadPart / f.QuadPart; }
 static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM a, LPARAM l)
