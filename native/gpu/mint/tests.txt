@@ -1,2 +1,2 @@
-# The driver of build 94: windows, two programs, whole screen left, killed, restart
-quick|1500|direct3.txt|TBS=768 MEM=2816 EVERY=4 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+# The driver of build 94 with the real Lutris: a start window that starts the game
+quick|3000|direct4.txt|TBS=768 MEM=2816 EVERY=4 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
