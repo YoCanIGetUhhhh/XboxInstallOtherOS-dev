@@ -1,2 +1,2 @@
-# build 94: with the old setting PROTON_USE_WINED3D=1
-turbo|1200|old.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_VIDEO_MB=640|c
+# build 94: the mouse in games and films
+turbo|700|mouse.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20|c
