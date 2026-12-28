@@ -49,19 +49,45 @@ static struct Known {
 static unsigned turn;
 unsigned uwp_x3d_shown;                     /* pictures that came over the desktop, for the log */
 
+/*
+ * Where is the window really?  A program that does not listen while a film runs (Oblivion) still believes the place that it wished for,
+ * but the desktop has put the window somewhere else.  Then a strip of the certain colour stays free.  So the place is looked up in the
+ * picture of the desktop: a row and a column of the colour that are exactly as long as the window is wide and high.  This runs four times
+ * for each picture (once for each corner).  If other windows are in front, so that nothing fits, the program is believed.
+ */
 static const char vs_text[] =
     "#version 300 es\n"
-    "precision highp float;\n"
-    "uniform vec4 part; uniform vec2 size; out vec2 at;\n"
+    "precision highp float; precision highp int; precision highp sampler2D;\n"
+    "uniform sampler2D desk; uniform vec4 part; uniform vec2 size; uniform vec3 key; uniform int flip, full; out vec2 at; flat out vec2 off;\n"
+    "bool seen(ivec2 p) {\n"
+    "    if (p.x < 0 || p.y < 0 || p.x >= int(size.x) || p.y >= int(size.y)) return false;\n"
+    "    if (flip != 0) p.y = int(size.y) - 1 - p.y;\n"
+    "    vec3 c = texelFetch(desk, p, 0).rgb; float s = min(c.r / key.r, 1.0); vec3 d = abs(c - key * s);\n"
+    "    return s > 0.2 && max(d.x, max(d.y, d.z)) < (s > 0.995 ? 0.003 : 0.011);\n"
+    "}\n"
+    "vec2 look() {\n"
+    "    ivec4 r = ivec4(part); ivec2 n = r.zw - r.xy, c = r.xy + n / 2;\n"
+    "    if (full != 0 || n.x < 16 || n.y < 16) return vec2(0.0);\n"
+    "    if (seen(ivec2(r.x, c.y)) && !seen(ivec2(r.x - 1, c.y)) && seen(ivec2(r.z - 1, c.y)) && seen(ivec2(c.x, r.y)) && !seen(ivec2(c.x, r.y - 1)) && seen(ivec2(c.x, r.w - 1))) return vec2(0.0);\n"
+    "    for (int i = 0; i <= 48; i++) {\n"
+    "        if (i > 0) c = ivec2((vec2((i - 1) % 8, (i - 1) / 8) + 0.5) * size / vec2(8.0, 6.0));\n"
+    "        if (!seen(c)) continue;\n"
+    "        ivec2 a = c;\n"
+    "        while (c.x - a.x < n.x && seen(ivec2(a.x - 1, c.y))) a.x--;\n"
+    "        while (c.y - a.y < n.y && seen(ivec2(c.x, a.y - 1))) a.y--;\n"
+    "        if (seen(ivec2(a.x + n.x - 1, c.y)) && !seen(ivec2(a.x + n.x, c.y)) && seen(ivec2(c.x, a.y + n.y - 1)) && !seen(ivec2(c.x, a.y + n.y))) return vec2(a - r.xy);\n"
+    "    }\n"
+    "    return vec2(0.0);\n"
+    "}\n"
     "void main() {\n"
-    "    vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = mix(part.xy, part.zw, c);\n"
+    "    off = look(); vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = mix(part.xy, part.zw, c) + off;\n"
     "    gl_Position = vec4(at / size * 2.0 - 1.0, 0.0, 1.0);\n"
     "}\n";
 static const char fs_text[] =
     "#version 300 es\n"
     "precision highp float; precision highp int; precision highp sampler2D;\n"
     "uniform sampler2D desk, pic; uniform vec2 size; uniform vec4 area, from; uniform vec3 key; uniform int flip, full;\n"
-    "in vec2 at; out vec4 o;\n"
+    "in vec2 at; flat in vec2 off; out vec4 o;\n"
     /* How much of the picture is to be seen here: 0 nothing, less than 1 in the shadow of another window (the colour is only darker then) */
     "float seen(ivec2 p) {\n"
     "    if (flip != 0) p.y = int(size.y) - 1 - p.y;\n"
@@ -75,7 +101,7 @@ static const char fs_text[] =
     "        if (full == 0 || max(seen(p - ivec2(1, 0)), max(seen(p - ivec2(0, 1)), seen(p - ivec2(1, 1)))) == 0.0) discard;\n"
     "        s = 1.0;\n"
     "    }\n"
-    "    vec2 k = (at - area.xy) / (area.zw - area.xy);\n"
+    "    vec2 k = (at - off - area.xy) / (area.zw - area.xy);\n"
     "    o = vec4(k == clamp(k, 0.0, 1.0) ? texture(pic, mix(from.xy, from.zw, k)).rgb * s : vec3(0.0), 1.0);\n"
     "}\n";
 

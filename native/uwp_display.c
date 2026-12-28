@@ -19,6 +19,8 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/surface.h"
+#include "qapi/qapi-commands-ui.h"
+#include "qapi/qapi-types-ui.h"
 
 #define EXPORT __attribute__((dllexport))
 
@@ -442,16 +444,52 @@ static void queue_push(const UwpEvent *ev)
 
 unsigned uwp_clicks;                /* read by cpu_answer_step(), see native/tcg/names.c.inc */
 
-static void set_button(int mask, InputButton btn, int want)
+/*
+ * Linux has two mice: the tablet for the desktop, which knows places, and the PS/2 mouse for games, which knows movements.  QEMU
+ * gives a click to the first one in its list that has buttons, and that is always the tablet.  A game then gets its clicks from
+ * another device than the movements, one that stands at a fixed place, and its view or its own pointer jumps with each click
+ * (Oblivion).  So a click goes to the mouse that moves, and a button is let go at the mouse where it was pressed.
+ */
+static void use_mouse(bool games)
 {
+    MouseInfoList *list = qmp_query_mice(NULL), *m;
+    MouseInfo *found = NULL;
+
+    for (m = list; m; m = m->next) {            /* the first one of QEMU's list is the last one here */
+        found = m->value->absolute != games ? m->value : found;
+    }
+    if (found && !found->current) {
+        qemu_mouse_set(found->index, NULL);
+    }
+    qapi_free_MouseInfoList(list);
+}
+
+static void set_button(int mask, InputButton btn, int want, bool games)
+{
+    static int pressed_games;                   /* these buttons were pressed at the mouse for games */
     bool now = (g_buttons_down & mask) != 0;
+
     if (want && !now) {
         qatomic_inc(&uwp_clicks);
+        use_mouse(games);
         qemu_input_queue_btn(NULL, btn, true);
         g_buttons_down |= mask;
+        pressed_games = games ? pressed_games | mask : pressed_games & ~mask;
     } else if (!want && now) {
+        use_mouse((pressed_games & mask) != 0);
         qemu_input_queue_btn(NULL, btn, false);
         g_buttons_down &= ~mask;
+    }
+}
+
+static void turn_wheel(int way, bool games)
+{
+    InputButton btn = way > 0 ? INPUT_BUTTON_WHEEL_UP : INPUT_BUTTON_WHEEL_DOWN;
+
+    if (way) {
+        use_mouse(games);
+        qemu_input_queue_btn(NULL, btn, true);
+        qemu_input_queue_btn(NULL, btn, false);
     }
 }
 
@@ -479,16 +517,10 @@ static void input_bh(void *opaque)
             /* a = x, b = y, both 0..32767 across the whole virtual screen */
             qemu_input_queue_abs(NULL, INPUT_AXIS_X, ev.a, 0, 32767);
             qemu_input_queue_abs(NULL, INPUT_AXIS_Y, ev.b, 0, 32767);
-            set_button(1, INPUT_BUTTON_LEFT, ev.d & 1);
-            set_button(2, INPUT_BUTTON_RIGHT, ev.d & 2);
-            set_button(4, INPUT_BUTTON_MIDDLE, ev.d & 4);
-            if (ev.c > 0) {
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_UP, true);
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_UP, false);
-            } else if (ev.c < 0) {
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, true);
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, false);
-            }
+            set_button(1, INPUT_BUTTON_LEFT, ev.d & 1, false);
+            set_button(2, INPUT_BUTTON_RIGHT, ev.d & 2, false);
+            set_button(4, INPUT_BUTTON_MIDDLE, ev.d & 4, false);
+            turn_wheel(ev.c, false);
             qemu_input_event_sync();
         } else if (ev.type == EV_PAD) {
             const int axes[8] = {
@@ -504,16 +536,10 @@ static void input_bh(void *opaque)
             if (ev.b) {
                 qemu_input_queue_rel(NULL, INPUT_AXIS_Y, ev.b);
             }
-            set_button(1, INPUT_BUTTON_LEFT, ev.d & 1);
-            set_button(2, INPUT_BUTTON_RIGHT, ev.d & 2);
-            set_button(4, INPUT_BUTTON_MIDDLE, ev.d & 4);
-            if (ev.c > 0) {
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_UP, true);
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_UP, false);
-            } else if (ev.c < 0) {
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, true);
-                qemu_input_queue_btn(NULL, INPUT_BUTTON_WHEEL_DOWN, false);
-            }
+            set_button(1, INPUT_BUTTON_LEFT, ev.d & 1, true);
+            set_button(2, INPUT_BUTTON_RIGHT, ev.d & 2, true);
+            set_button(4, INPUT_BUTTON_MIDDLE, ev.d & 4, true);
+            turn_wheel(ev.c, true);
             qemu_input_event_sync();
         }
     }
