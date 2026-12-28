@@ -12,4 +12,6 @@ with open(src, "rb") as f, open(dst, "r+b") as o:
         n += len(b)
     o.truncate(n)
 print("disk of %.1f GB unpacked" % (n / 2**30))
-if n % 2**30: sys.exit("::error::the disk is not complete, the download was cut off: start this run again")
+h = open(dst, "rb").read(1024)      # the disk says itself how long it is: the second header of GPT is in its last sector
+need = (int.from_bytes(h[544:552], "little") + 1) * 512 if h[512:520] == b"EFI PART" else max([(int.from_bytes(h[k + 8:k + 12], "little") + int.from_bytes(h[k + 12:k + 16], "little")) * 512 for k in range(446, 510, 16)])
+if n < need: sys.exit("::error::the disk is not complete (%.1f of %.1f GB), the download was cut off: start this run again" % (n / 2**30, need / 2**30))

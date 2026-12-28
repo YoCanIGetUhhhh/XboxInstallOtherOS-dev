@@ -1,3 +1,2 @@
-# the finished package of build 95: the Steam client (with saved code), the real Lutris
+# the finished package of build 95: the Steam client, run 2
 turbo|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_TB_STORE=st.bin|c
-turbo|480|libs.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
