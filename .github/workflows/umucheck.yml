@@ -17,7 +17,9 @@ jobs:
           sudo apt-get -qq update; sudo apt-get -qq install -y xvfb fontconfig > /dev/null
           u=$(gh api repos/Open-Wine-Components/umu-launcher/releases/latest --jq '.assets[] | select(.name|test("zipapp.tar$")) | .browser_download_url'); echo "$u"
           wget -qO u.tar "$u"; mkdir u; tar xf u.tar -C u; f=$(find u -name umu-run | head -1); ls -l "$f"
+          g=$(gh api repos/GloriousEggroll/proton-ge-custom/releases/latest --jq '[.assets[] | select(.name|test("tar.(gz|xz|zst)$")) | select(.name|test("aarch64|arm64")|not) | .browser_download_url][0]'); echo "$g"
+          c=$HOME/.local/share/Steam/compatibilitytools.d; mkdir -p "$c"; wget -qO "$c/g.tar" "$g"; tar xf "$c/g.tar" -C "$c"; rm "$c/g.tar"; ls "$c"; P=$c/$(ls "$c" | head -1)
           mkdir -p old; cp native/gpu/video/win/libs932.exe old/; cd old
-          for i in 1 2; do echo "== run $i"; WINEPREFIX=$HOME/pfx GAMEID=umu-default PROTONPATH=GE-Proton UMU_LOG=1 timeout 900 xvfb-run -a python3 "../$f" cmd /c "Z:${PWD//\//\\}\\libs932.exe > Z:${PWD//\//\\}\\l.txt" > out.txt 2>&1; echo "code $?"; wc out.txt; grep -a -i -c fontconfig out.txt; grep -a -v "DEBUG: [A-Z_]*=" out.txt | cut -c1-220 | tail -45; done
+          for i in 1 2; do echo "== run $i"; WINEPREFIX=$HOME/pfx GAMEID=umu-default PROTONPATH=$P UMU_LOG=1 timeout 900 xvfb-run -a python3 "../$f" cmd /c "Z:${PWD//\//\\}\\libs932.exe > Z:${PWD//\//\\}\\l.txt" > out.txt 2>&1; echo "code $?"; wc out.txt; grep -a -i -c fontconfig out.txt; grep -a -v "DEBUG: [A-Z_]*=" out.txt | cut -c1-220 | tail -45; done
         env:
           GH_TOKEN: ${{ github.token }}
