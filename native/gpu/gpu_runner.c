@@ -465,7 +465,17 @@ static DWORD WINAPI app_thread(void *u)
                 fprintf(mlog, "mouse %.2f: now %s\n", t / 1000.0, rel ? "FOR GAMES" : "NORMAL"); fflush(mlog);
             }
         }
-        if (hand && absm && mousef) {
+        if (hand == 3 && absm && mousef) {
+            /* like in a fight: the mouse moves all the time, 600 pixels to the right and back, and the button goes down and up meanwhile */
+            static DWORD last3; static int k; int steps = (t - last3) / 16; if (steps > 6) steps = 6;
+            if (steps) {
+                int dx = 0, b = t / 400 & 1; last3 = t;
+                for (int i = 0; i < steps; i++, k++) dx += k / 60 % 2 ? -10 : 10;
+                btn = b; ax += dx; if (ax < 0) ax = 0; if (ax > 1279) ax = 1279;
+                if (rel) mousef(dx, 0, 0, btn); else absm((int)(ax * 32767 / 1279), (int)(ay * 32767 / 719), 0, btn);
+            }
+        }
+        if (hand && hand < 3 && absm && mousef) {
             /* one and a half seconds: 480 pixels to the right, a click, 480 back */
             static DWORD last, cycle; static int moved; DWORD c = t % 1500; int dx = 0, b = c >= 560 && c < 640, act = hand == 1 || (hand == 2 && t % 21000 < 3000);
             int steps = (t - last) / 16; if (steps > 6) steps = 6; if (steps) last = t;

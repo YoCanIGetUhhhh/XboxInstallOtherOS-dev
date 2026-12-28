@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static HWND win; static int W, H, mode_raw, hide; static long rx, ry, moves, downs, ups; static POINT at; static int keep;
+static HWND win; static long bigx, bigy, jumps, dis; static int W, H, mode_raw, hide; static long rx, ry, moves, downs, ups; static POINT at; static int keep;
 static double now(void) { LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c); return (double)c.QuadPart / f.QuadPart; }
 static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM a, LPARAM l)
 {
@@ -39,7 +39,7 @@ int main(int argc, char **argv)
     printf("screen %d x %d\n", W, H); fflush(stdout);
     for (int i = 2; i < argc; i++) {
         const char *k = argv[i]; int dinput = !strcmp(k, "dinput"), warp = !strcmp(k, "warp"); mode_raw = !strcmp(k, "raw"); int clip = !strcmp(k, "clip");
-        double t0 = now(), next = t0 + 1; double px = W / 2, py = H / 2; long gr = 0, gl = 0, gv = 0; int lastx = -1, minx = 1 << 30, maxx = -1, frames = 0; HRESULT hr = 0; char line[400]; int n = 0; line[0] = 0; moves = 0; rx = ry = 0; downs = ups = 0;
+        double t0 = now(), next = t0 + 1; double px = W / 2, py = H / 2; long gr = 0, gl = 0, gv = 0; int lastx = -1, minx = 1 << 30, maxx = -1, frames = 0; HRESULT hr = 0; char line[400]; int n = 0; line[0] = 0; moves = 0; rx = ry = 0; downs = ups = 0; bigx = bigy = jumps = dis = 0;
         show(!strcmp(k, "menu")); RECT full = { 0, 0, W, H }; ClipCursor(clip ? &full : NULL);
         if (warp) SetCursorPos(W / 2, H / 2);
         if (mode_raw) { RAWINPUTDEVICE r = { 1, 2, 0, win }; RegisterRawInputDevices(&r, 1, sizeof r); }
@@ -47,18 +47,18 @@ int main(int argc, char **argv)
         while (now() - t0 < secs) {
             long dx = 0, dy = 0;
             while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
-            if (dinput && mouse) { DIMOUSESTATE s = { 0 }; HRESULT h2 = mouse->lpVtbl->GetDeviceState(mouse, sizeof s, &s); if (FAILED(h2)) mouse->lpVtbl->Acquire(mouse); else { dx = s.lX; dy = s.lY; } }
+            if (dinput && mouse) { DIMOUSESTATE s = { 0 }; HRESULT h2 = mouse->lpVtbl->GetDeviceState(mouse, sizeof s, &s); if (FAILED(h2)) mouse->lpVtbl->Acquire(mouse); else { static int was; dx = s.lX; dy = s.lY; if (!!(s.rgbButtons[0] & 128) != was) { was = !was; dis += was; } } }
             else if (warp) { POINT p; GetCursorPos(&p); dx = p.x - W / 2; dy = p.y - H / 2; if (dx || dy) SetCursorPos(W / 2, H / 2); }
             else if (mode_raw) { dx = rx; dy = ry; rx = ry = 0; }
-            else { if (lastx >= 0) { dx = at.x - lastx; } lastx = at.x; px = at.x; py = at.y; }
+            else { static int lasty; if (lastx >= 0) { dx = at.x - lastx; dy = at.y - lasty; } lastx = at.x; lasty = at.y; px = at.x; py = at.y; }
             if (dinput || warp || mode_raw) { px += dx; py += dy; if (px < 0) px = 0; if (px >= W) px = W - 1; if (py < 0) py = 0; if (py >= H) py = H - 1; }
-            if (dx > 0) gr += dx; else gl -= dx; if (dy) gv += labs(dy);
+            if (dx > 0) gr += dx; else gl -= dx; if (dy) gv += labs(dy); if (labs(dx) > labs(bigx)) bigx = dx; if (labs(dy) > labs(bigy)) bigy = dy; if (labs(dx) > 200 || labs(dy) > 200) jumps++;
             if (px < minx) minx = (int)px; if (px > maxx) maxx = (int)px; frames++;
             char t[200]; snprintf(t, sizeof t, "%s  right %ld  left %ld  up/down %ld  own pointer %d,%d", k, gr, gl, gv, (int)px, (int)py); draw((int)px, (int)py, t); Sleep(10);
             if (now() > next) { n += snprintf(line + n, sizeof line - n, " %+ld/%ld", gr, gl); next += 2; }
         }
         POINT p; GetCursorPos(&p);
-        printf("MOUSE %-6s right %5ld left %5ld up/down %4ld  own pointer between %d and %d, at the end %d,%d; system pointer %ld,%ld; moves %ld, clicks %ld/%ld, pictures/s %.0f%s;%s\n", k, gr, gl, gv, minx, maxx, (int)px, (int)py, p.x, p.y, moves, downs, ups, frames / secs, FAILED(hr) ? ", FAILED" : "", line); fflush(stdout);
+        printf("MOUSE %-6s right %5ld left %5ld up/down %4ld  own pointer between %d and %d, at the end %d,%d; system pointer %ld,%ld; longest step %ld,%ld, jumps %ld; moves %ld, clicks %ld/%ld (DirectInput %ld), pictures/s %.0f%s;%s\n", k, gr, gl, gv, minx, maxx, (int)px, (int)py, p.x, p.y, bigx, bigy, jumps, moves, downs, ups, dis, frames / secs, FAILED(hr) ? ", FAILED" : "", line); fflush(stdout);
         if (mouse) mouse->lpVtbl->Unacquire(mouse); ClipCursor(NULL);
     }
     show(1); printf("MOUSE END after %.0f s\n", now() - t00); fflush(stdout); (void)keep; return 0;
