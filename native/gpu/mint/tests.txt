@@ -1,2 +1,2 @@
-# build 94: the Wine of the distribution in Mint
-turbo|1200|plain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_VIDEO_MB=640|c
+# the finished package of build 94: which program of the split test takes so long
+turbo|2000|split2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_VIDEO_MB=640|c
