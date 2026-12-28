@@ -19,6 +19,10 @@ int main(int argc, char **argv)
     LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&a); int n = 0, end = 0; double t = 0;
     while (!end && t < secs) {
         MSG g; while (PeekMessageA(&g, NULL, 0, 0, PM_REMOVE)) { if (g.message == WM_QUIT) end = 1; TranslateMessage(&g); DispatchMessageA(&g); }
+        if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET) {     /* as games do: wait until the screen is ours again, then Reset */
+            static int lost; if (!lost++) printf("lost at %.1f s\n", t); hr = IDirect3DDevice9_TestCooperativeLevel(v); if (hr == D3DERR_DEVICENOTRESET) { hr = IDirect3DDevice9_Reset(v, &p); printf("reset: 0x%lx at %.1f s, screen %d x %d\n", (unsigned long)hr, t, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)); lost = 0; }
+            if (hr) { Sleep(30); QueryPerformanceCounter(&b); t = (double)(b.QuadPart - a.QuadPart) / f.QuadPart; if (hr != D3DERR_DEVICELOST) hr = D3DERR_DEVICENOTRESET; continue; }
+        }
         IDirect3DDevice9_Clear(v, 0, NULL, D3DCLEAR_TARGET, 0xff606060, 1, 0); int q = H / 6; D3DRECT x[4] = { { 0, 0, q, q }, { W - q, 0, W, q }, { 0, H - q, q, H }, { W - q, H - q, W, H } }; static const D3DCOLOR col[4] = { 0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff };
         for (int i = 0; i < 4; i++) IDirect3DDevice9_Clear(v, 1, &x[i], D3DCLEAR_TARGET, col[i], 1, 0); int at = (int)(t * W / 4) % (W - q); D3DRECT y = { at, H / 2 - q / 2, at + q, H / 2 + q / 2 }; IDirect3DDevice9_Clear(v, 1, &y, D3DCLEAR_TARGET, 0xffffff00, 1, 0);
         hr = IDirect3DDevice9_Present(v, NULL, NULL, NULL, NULL); n++; QueryPerformanceCounter(&b); t = (double)(b.QuadPart - a.QuadPart) / f.QuadPart;

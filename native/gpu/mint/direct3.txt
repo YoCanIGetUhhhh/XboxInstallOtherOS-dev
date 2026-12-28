@@ -1,0 +1,16 @@
+# started in the installed Mint
+60 shot login
+61 type test
+62 key 28
+125 shot desktop
+126 click 120 703
+145 type wget -qO- 10.0.2.2:8000/direct3.sh | sh
+148 key 28
+# after the restart at about 960 s
+1040 shot login2
+1041 type test
+1042 key 28
+1110 shot desktop2
+1111 click 120 703
+1130 type wget -qO- 10.0.2.2:8000/direct3b.sh | sh
+1133 key 28
