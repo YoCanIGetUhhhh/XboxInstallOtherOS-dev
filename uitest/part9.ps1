@@ -22,7 +22,7 @@ public static class In {
 function LogTail($re, $n) { Get-Content "$ls\checks.log" | Select-String $re | Select-Object -Last $n | ForEach-Object { Write-Host "XFF   $_" } }
 CheckNetIsolation LoopbackExempt -a "-n=$fam" | Out-Null
 New-Item -ItemType Directory -Force www | Out-Null; Copy-Item "$PSScriptRoot\win\*.exe" www\
-Copy-Item "$PSScriptRoot\w.sh" www\w
+[IO.File]::WriteAllText("$PWD\www\w", [IO.File]::ReadAllText("$PSScriptRoot\w.sh").Replace("`r", ""))
 $web = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', "$PWD\www" -PassThru -WindowStyle Hidden -RedirectStandardError "$PWD\web.txt" -RedirectStandardOutput "$PWD\web2.txt"
 $hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1
 Press 'Settings*'; Start-Sleep 1; Say ("switch: " + (Find 'Straight drawing*').Current.Name); Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Shot 'switch'; Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Press 'Back'; Start-Sleep 1
