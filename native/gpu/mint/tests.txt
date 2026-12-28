@@ -1,3 +1,4 @@
-# the finished package of build 94: the real Lutris with a start window, then programs that break and Wine's tests
-turbo|3000|direct4.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=6 UWP_VIDEO_MB=640|c
-turbo|3500|direct2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_VIDEO_MB=640|c
+# the finished package of build 94: Direct3D 8, 9 and 11 with Proton in both ways, the mouse in games and films, the Steam client (with saved code)
+turbo|3000|split.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
+turbo|900|mouse.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+turbo|1500|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=st.bin|c
