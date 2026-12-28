@@ -40,6 +40,27 @@ static void app(unsigned call, X3DCall *c)
 }
 static void zero(void *p, SIZE_T n) { volatile char *c = p; while (n--) *c++ = 0; }
 
+/* ---- Lines for the log of the app: a game that ends before it draws anything leaves no other trace ---- */
+static char prog[48]; static int awake, errors; typedef DWORD (WINAPI *Mapped)(HANDLE, void *, WCHAR *, DWORD); static Mapped mapped;
+static char *put(char *to, const char *t) { while (*t) *to++ = *t++; return to; }
+static char *hex(char *to, UINT_PTR v) { int i = sizeof v * 8 - 4; while (i && !(v >> i)) i -= 4; for (; i >= 0; i -= 4) *to++ = "0123456789abcdef"[v >> i & 15]; return to; }
+static char *base(char *to, const WCHAR *w, int most) { const WCHAR *b = w; for (; *w; w++) if (*w == '\\' || *w == '/') b = w + 1; while (*b && most--) { *to++ = *b > 32 && *b < 127 ? (char)*b : '?'; b++; } *to = 0; return to; }
+static void line(char *from, char *to) { X3DCall c; zero(&c, sizeof c); c.data = (UINT_PTR)from; c.row = to - from; app(X3D_NOTE, &c); }
+static LONG CALLBACK seen(EXCEPTION_POINTERS *e)
+{
+    const EXCEPTION_RECORD *r = e->ExceptionRecord; char t[260], *o = t; WCHAR w[160]; MEMORY_BASIC_INFORMATION m; DWORD n;
+    if (!awake || r->ExceptionCode >> 28 != 0xc || r->ExceptionCode == 0xc00000fd || errors++ > 7) return EXCEPTION_CONTINUE_SEARCH;
+    o = hex(put(put(o, prog), " has an error: "), r->ExceptionCode); o = put(o, " at ");
+    if (mapped && VirtualQuery(r->ExceptionAddress, &m, sizeof m) && m.Type == MEM_IMAGE && (n = mapped(GetCurrentProcess(), m.AllocationBase, w, 159)) && n < 159) { w[n] = 0; o = hex(put(base(o, w, 40), "+"), (UINT_PTR)r->ExceptionAddress - (UINT_PTR)m.AllocationBase); } else o = hex(o, (UINT_PTR)r->ExceptionAddress);
+    if (r->ExceptionCode == 0xc0000005 && r->NumberParameters > 1) o = hex(put(o, r->ExceptionInformation[0] == 1 ? ", writes " : r->ExceptionInformation[0] ? ", runs " : ", reads "), r->ExceptionInformation[1]);
+    line(t, o); return EXCEPTION_CONTINUE_SEARCH;
+}
+static void begin(void)
+{
+    WCHAR w[300]; char t[100]; DWORD n = GetModuleFileNameW(NULL, w, 299); w[n < 299 ? n : 299] = 0; base(prog, w, 40); mapped = (Mapped)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "K32GetMappedFileNameW");
+    awake = 1; AddVectoredExceptionHandler(0, seen); line(t, put(put(t, prog), sizeof(void *) == 8 ? " has loaded Direct3D, 64 bit" : " has loaded Direct3D, 32 bit"));
+}
+
 /* The library of the app into a file, because only the system can load it as it should be */
 static HMODULE from_app(const WCHAR *to, unsigned number)
 {
@@ -69,7 +90,7 @@ static void load(void)
     if (!(n = GetTempPathW(1024, to)) || n >= 1024) return;
     if (name[0] && name[1] && name[2] && name[3] == '9' && !GetEnvironmentVariableW(L"XBOX_VM_OPENGL", var, 16)) {
         add(to + n, sizeof(void *) == 8 ? L"xbox-vm-direct64-d3d9.dll" : L"xbox-vm-direct32-d3d9.dll");
-        real = from_app(to, sizeof(void *) == 8 ? X3D_F_D3D9_64 : X3D_F_D3D9_32); if (real) { what = "xbox-vm: Direct3D 9 is drawn straight by the graphics card\n"; OutputDebugStringA(what); return; }
+        real = from_app(to, sizeof(void *) == 8 ? X3D_F_D3D9_64 : X3D_F_D3D9_32); if (real) { awake = 0; what = "xbox-vm: Direct3D 9 is drawn straight by the graphics card\n"; OutputDebugStringA(what); return; }       /* it writes its own lines */
     }
     p = add(add(to + n, sizeof(void *) == 8 ? L"xbox-vm-wine64-" : L"xbox-vm-wine32-"), name);
     for (i = 0; i < 8 && !real; i++) {
@@ -88,6 +109,7 @@ static void load(void)
             real = LoadLibraryExW(to, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
         }
     }
+    { char t[120]; line(t, put(put(t, prog), real ? " uses Wine's own Direct3D" : " has no Direct3D")); }
     OutputDebugStringA(real ? "xbox-vm: Wine's own Direct3D is used, which draws with the graphics card\n" : "xbox-vm: Wine's own Direct3D could not be loaded\n");
 }
 static BOOL CALLBACK once(INIT_ONCE *o, void *a, void **b) { load(); return TRUE; }
@@ -116,6 +138,7 @@ __asm__(".text\n" NAMES
 
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, void *x)
 {
-    if (why == DLL_PROCESS_ATTACH) { self = h; DisableThreadLibraryCalls(h); }
+    if (why == DLL_PROCESS_ATTACH) { self = h; DisableThreadLibraryCalls(h); begin(); }
+    if (why == DLL_PROCESS_DETACH && x && awake) { char t[100]; line(t, put(put(t, prog), " has ended by itself")); }
     return TRUE;
 }

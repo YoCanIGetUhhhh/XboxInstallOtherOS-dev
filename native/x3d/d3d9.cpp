@@ -361,7 +361,7 @@ struct Mask {
     Bits rs, vsf, psf, tr; uint32_t ss[SAMPLERS]; uint64_t tss[8]; uint32_t tex, stream, freq, vsi, vsb, psi, psb, clip; bool ib, decl, vs, ps, lights, mat, vp, sc;
 };
 struct StateBlock : IDirect3DStateBlock9, Object {
-    State st; Mask m;
+    State st; Mask m; bool recorded = false;
     explicit StateBlock(Device *d) : Object(d) { memset(&st, 0, sizeof st); memset(&m, 0, sizeof m); }
     ~StateBlock() override;
     REFS() DEVICE()
@@ -564,7 +564,7 @@ struct Device : IDirect3DDevice9Ex {
     STDMETHODIMP SetRenderState(D3DRENDERSTATETYPE s, DWORD v) override;
     STDMETHODIMP GetRenderState(D3DRENDERSTATETYPE s, DWORD *v) override { if ((unsigned)s > 255) return D3DERR_INVALIDCALL; *v = st.rs[s]; return D3D_OK; }
     STDMETHODIMP CreateStateBlock(D3DSTATEBLOCKTYPE t, IDirect3DStateBlock9 **b) override;
-    STDMETHODIMP BeginStateBlock() override { if (rec) return D3DERR_INVALIDCALL; rec = new StateBlock(this); rec->hold(); return D3D_OK; }
+    STDMETHODIMP BeginStateBlock() override { if (rec) return D3DERR_INVALIDCALL; rec = new StateBlock(this); rec->recorded = true; rec->hold(); return D3D_OK; }
     STDMETHODIMP EndStateBlock(IDirect3DStateBlock9 **b) override { if (!rec || !b) return D3DERR_INVALIDCALL; StateBlock *s = rec; rec = NULL; s->AddRef(); s->drop(); *b = s; return D3D_OK; }
     STDMETHODIMP SetClipStatus(const D3DCLIPSTATUS9 *) override { return D3D_OK; }
     STDMETHODIMP GetClipStatus(D3DCLIPSTATUS9 *c) override { c->ClipUnion = 0; c->ClipIntersection = 0xffffffff; return D3D_OK; }
@@ -1153,8 +1153,27 @@ static unsigned program_words(const DWORD *c)
     }
     return n + 1;
 }
+/* As Windows, refuse programs for the processor (vs_3_sw ...) and constants that the version does not have: games with several ways to draw try them and take the first that works */
+static bool program_ok(const DWORD *c, unsigned kind, bool software)
+{
+    unsigned major = c[0] >> 8 & 255, minor = c[0] & 255, floats, others; if (!major || major > 3 || (minor == 255 && (kind || !software || major < 2))) return false;
+    if (!kind) floats = software ? 8192 : 256, others = software ? 2048 : 16; else floats = major == 1 ? 8 : major == 2 ? 32 : 224, others = major == 3 || (major == 2 && minor) ? 16 : 0;
+    for (unsigned n = 1; c[n] != 0xffff && n < 100000;) {
+        DWORD op = c[n] & 0xffff; unsigned len = 0; if (op == 0xfffe) { n += 1 + (c[n] >> 16 & 0x7fff); continue; }
+        if (major >= 2) len = c[n] >> 24 & 15; else if (op == D3DSIO_DEF) len = 5; else while (c[n + 1 + len] & 0x80000000) len++;
+        unsigned k = op == D3DSIO_DCL ? 2 : 1, to = op == D3DSIO_DEF || op == D3DSIO_DEFI || op == D3DSIO_DEFB ? 1 : len;
+        for (; k <= to; k++) {
+            DWORD t = c[n + k]; unsigned type = (t >> 28 & 7) | (t >> 8 & 0x18), num = t & 0x7ff; if (!(t & 0x80000000)) continue;
+            if (type == D3DSPR_CONST2 || type == D3DSPR_CONST3 || type == D3DSPR_CONST4) num += 2048 * (type - D3DSPR_CONST2 + 1), type = D3DSPR_CONST;
+            if ((type == D3DSPR_CONST && num >= floats) || ((type == D3DSPR_CONSTINT || type == D3DSPR_CONSTBOOL) && num >= others)) return false;
+        }
+        n += 1 + len;
+    }
+    return true;
+}
 template<class P, class I> static HRESULT new_program(Device *d, const DWORD *c, I **s, unsigned kind)
 {
+    if (!program_ok(c, kind, d->cp.BehaviorFlags & (D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_MIXED_VERTEXPROCESSING))) { *s = NULL; return D3DERR_INVALIDCALL; }
     P *o = new P(d); o->words = program_words(c); o->code = (DWORD *)malloc(o->words * 4); memcpy(o->code, c, o->words * 4); o->handle = d->handle();
     if (o->words < 4096) { uint32_t *p = d->cmd(X3D_C_NEW_SHADER, 3 + o->words); p[0] = o->handle; p[1] = kind; p[2] = o->words; memcpy(p + 3, c, o->words * 4); }
     else { uint32_t *p = d->far_cmd(X3D_C_NEW_SHADER, 3); p[0] = o->handle; p[1] = kind; p[2] = o->words; d->send(c, o->words * 4, 1, 1, o->words * 4, o->words * 4); }
@@ -1242,7 +1261,10 @@ STDMETHODIMP StateBlock::Capture()
     for (unsigned i = 0; i < 256; i++) if (m.vsf.has(i)) memcpy(st.vsf[i], d.vsf[i], 16); for (unsigned i = 0; i < 224; i++) if (m.psf.has(i)) memcpy(st.psf[i], d.psf[i], 16);
     for (unsigned i = 0; i < 16; i++) { if (m.vsi >> i & 1) memcpy(st.vsi[i], d.vsi[i], 16); if (m.psi >> i & 1) memcpy(st.psi[i], d.psi[i], 16); if (m.vsb >> i & 1) st.vsb[i] = d.vsb[i]; if (m.psb >> i & 1) st.psb[i] = d.psb[i]; }
     for (unsigned i = 0; i < MATRICES; i++) if (m.tr.has(i)) st.tr[i] = d.tr[i];
-    if (m.lights) { free(st.light); st.lights = d.lights; st.light = NULL; if (d.lights) { st.light = (LightOf *)malloc(d.lights * sizeof *d.light); memcpy(st.light, d.light, d.lights * sizeof *d.light); } }
+    if (m.lights && recorded) for (unsigned i = 0; i < st.lights; i++) {       /* only the lights that were recorded; one that the device does not have (yet) is the usual one and off */
+        LightOf *l = &st.light[i], *now = light_of(dev->st, l->index, false); if (now) { *l = *now; continue; }
+        DWORD index = l->index; State none; memset(&none, 0, sizeof none); LightOf *f = light_of(none, index, true); f->set = true; *l = *f; free(none.light);
+    } else if (m.lights) { free(st.light); st.lights = d.lights; st.light = NULL; if (d.lights) { st.light = (LightOf *)malloc(d.lights * sizeof *d.light); memcpy(st.light, d.light, d.lights * sizeof *d.light); } }
     if (m.mat) st.mat = d.mat; if (m.vp) st.vp = d.vp; if (m.sc) st.sc = d.sc; for (unsigned i = 0; i < 6; i++) if (m.clip >> i & 1) memcpy(st.clip[i], d.clip[i], 16);
     return D3D_OK;
 }
@@ -1473,7 +1495,7 @@ STDMETHODIMP D3D::CheckDeviceFormat(UINT a, D3DDEVTYPE t, D3DFORMAT m, DWORD u, 
     if (u & D3DUSAGE_QUERY_LEGACYBUMPMAP) { if (f != D3DFMT_V8U8 && f != D3DFMT_L6V5U5 && f != D3DFMT_X8L8V8U8 && f != D3DFMT_Q8W8V8U8 && f != D3DFMT_V16U16) return D3DERR_NOTAVAILABLE; }
     bool srgb = f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8 || f == D3DFMT_A8B8G8R8 || f == D3DFMT_X8B8G8R8 || f == D3DFMT_DXT1 || f == D3DFMT_DXT2 || f == D3DFMT_DXT3 || f == D3DFMT_DXT4 || f == D3DFMT_DXT5;
     if ((u & D3DUSAGE_QUERY_SRGBREAD) && !srgb && f != D3DFMT_L8 && f != D3DFMT_A8L8) return D3DERR_NOTAVAILABLE; if ((u & D3DUSAGE_QUERY_SRGBWRITE) && (!srgb || !(use & 2))) return D3DERR_NOTAVAILABLE;
-    if ((u & D3DUSAGE_AUTOGENMIPMAP) && !(use & 2)) return D3DOK_NOAUTOGEN; return D3D_OK;
+    if ((u & D3DUSAGE_AUTOGENMIPMAP) && r == D3DRTYPE_VOLUMETEXTURE) return D3DERR_NOTAVAILABLE; if ((u & D3DUSAGE_AUTOGENMIPMAP) && !(use & 2)) return D3DOK_NOAUTOGEN; return D3D_OK;
 }
 STDMETHODIMP D3D::CheckDeviceMultiSampleType(UINT a, D3DDEVTYPE, D3DFORMAT f, BOOL, D3DMULTISAMPLE_TYPE m, DWORD *q)
 {
