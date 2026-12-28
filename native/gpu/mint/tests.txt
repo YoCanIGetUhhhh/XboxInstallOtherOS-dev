@@ -1,2 +1,2 @@
-# how long the start menu takes
-turbo|420|menu.txt|TBS=768 MEM=2816 EVERY=200 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+# real Lutris: a program that needs the libraries of games of 2006
+turbo|1700|libs.txt|TBS=768 MEM=2816 EVERY=200 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
