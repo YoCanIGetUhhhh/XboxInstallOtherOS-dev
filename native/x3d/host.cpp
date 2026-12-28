@@ -133,7 +133,7 @@ ID3D11ShaderResourceView *Tex::view(bool srgb)
 }
 ID3D11RenderTargetView *Tex::target(unsigned part, bool srgb)
 {
-    if (!res || f->depth) return NULL; if (f->srgb == DXGI_FORMAT_UNKNOWN) srgb = false; ID3D11RenderTargetView *&t = rtv[sub(part) * 2 + srgb]; if (t) return t;
+    if (!res || f->depth) return NULL; if (f->srgb == DXGI_FORMAT_UNKNOWN || f->bytes < 4) srgb = false; ID3D11RenderTargetView *&t = rtv[sub(part) * 2 + srgb]; if (t) return t;
     D3D11_RENDER_TARGET_VIEW_DESC v; memset(&v, 0, sizeof v); v.Format = srgb ? f->srgb : f->view;
     if (samples > 1) v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS; else if (faces == 1) { v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D; v.Texture2D.MipSlice = part & 15; } else { v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY; v.Texture2DArray.MipSlice = part & 15; v.Texture2DArray.FirstArraySlice = part >> 4; v.Texture2DArray.ArraySize = 1; }
     HRESULT hr = dev->CreateRenderTargetView(res, &v, &t); if (FAILED(hr)) ONCE("cannot draw into format %lu: 0x%lx", f->f, (unsigned long)hr); return t;
@@ -215,13 +215,16 @@ static VVar *make_vs(const std::vector<DWORD> *code, const std::vector<D3DVERTEX
         DXGI_FORMAT f = vertex_format(e[i].Type, &type, &c); if (f == F_(UNKNOWN)) continue; const char *name = usage == D3DDECLUSAGE_POSITION ? "POSITION" : link_name(usage); Sig s = { name, e[i].UsageIndex, 0, type, reg, 15, 15 }; sig.push_back(s); UINT q = freq[e[i].Stream];
         D3D11_INPUT_ELEMENT_DESC d = { name, e[i].UsageIndex, f, e[i].Stream, e[i].Offset, q & D3DSTREAMSOURCE_INSTANCEDATA ? D3D11_INPUT_PER_INSTANCE_DATA : D3D11_INPUT_PER_VERTEX_DATA, q & D3DSTREAMSOURCE_INSTANCEDATA ? q & 0x3fffffff : 0 }; il.push_back(d);
     }
+    for (size_t i = 1; i < sig.size(); i++) for (size_t k = i; k && sig[k - 1].reg > sig[k].reg; k--) std::swap(sig[k - 1], sig[k]);       /* in the order of the registers, else the graphics card refuses it */
     std::vector<uint8_t> c = container(sig, link_sig(v->out, false), made, size); ShaderConv::ByteCode bc; bc.m_pByteCode = made; ShaderConv::ShaderConverterAPI::CleanUpConvertedShader(bc);
     hr = dev->CreateVertexShader(c.data(), c.size(), NULL, &v->vs); if (FAILED(hr)) { ONCE("no vertex program: 0x%lx", (unsigned long)hr); return v; }
     if (!il.empty()) { hr = dev->CreateInputLayout(il.data(), il.size(), c.data(), c.size(), &v->il); if (FAILED(hr)) { ONCE("no vertex layout: 0x%lx", (unsigned long)hr); return v; } }
     v->out_id = link_id(v->out); v->ok = true; programs_made++; programs_ms += (unsigned)((now_ms() - t) * 1000); return v;
 }
-static PVar *make_ps(const std::vector<DWORD> &code, const RasterStates &rs, const VSOutputDecls &from)
+bool x9_fixed;       /* for the converter: this is a program for the fixed functions */
+static PVar *make_ps(const std::vector<DWORD> &code, const RasterStates &rs, const VSOutputDecls &from, bool fixed = false)
 {
+    x9_fixed = fixed;
     PVar *v = new PVar; double t = now_ms(); VSOutputDecls o; unsigned n = from.GetSize(); RasterStates r = rs; for (unsigned i = 0; i < n; i++) if (!(from[i].Usage == D3DDECLUSAGE_CLIPDISTANCE && i + 1 == n)) o.AddDecl(from[i]); r.UserClipPlanes = 0;
     VSInputDecls none(ShaderConv::MAX_VS_INPUT_REGS); ShaderConv::ConvertShaderArgs a(9, 0, r); a.type = ShaderConv::ConvertShaderArgs::SHADER_TYPE::SHADER_TYPE_PIXEL; a.pVsInputDecl = &none; a.pPsInputDecl = &o; a.pVsOutputDecl = NULL; a.legacyByteCode.m_pByteCode = (void *)code.data(); a.legacyByteCode.m_byteCodeSize = code.size() * 4; a.outputRegistersMask = 0;
     HRESULT hr = conv.ConvertShader(a); if (FAILED(hr) || !a.convertedByteCode.m_pByteCode) { ONCE("a pixel program (%lx) could not be converted: 0x%lx", code[0], (unsigned long)hr); return v; }
@@ -302,12 +305,17 @@ struct Device9 {
     void add(uint32_t h, Thing *t) { if (h >= 1u << 22) { delete t; return; } if (h >= things.size()) things.resize(h + 256); if (things[h]) forget(h); things[h] = t; }
     void forget(uint32_t h);
     void set_rs(DWORD s, DWORD v); void clear(const uint32_t *p, unsigned n); bool ready(UINT type); void draw(UINT type, UINT start, UINT count); void draw_indexed(const uint32_t *p); void draw_up(const uint32_t *p, const uint8_t *data, size_t have);
+    float point_size(float &mn, float &mx) const;
     void zrange(float &lo, float &hi) const { lo = vp.MinZ >= 0 ? vp.MinZ <= 1 ? vp.MinZ : 1 : 0; hi = vp.MaxZ >= lo + 0.001f ? vp.MaxZ : lo + 0.001f; if (hi > 1) hi = 1; }
     void targets(); Tex *substitute(Tex *first, unsigned fp); void fixed_constants(); void vertex_program(); void pixel_program(); void constants(); void textures(); FixedVS fixed_vs_key(); FixedPS fixed_ps_key(); void stretch(const uint32_t *p); void fill(const uint32_t *p); void present(const uint32_t *p); void read(const uint32_t *p);
     void put_texture(const uint32_t *p, const uint8_t *data, size_t have); void put_buffer(const uint32_t *p, const uint8_t *data, size_t have); bool run(const uint32_t *p, unsigned words, const uint8_t *data, size_t data_size);       /* true: that was the end */
 };
 static inline float fl(DWORD v) { float f; memcpy(&f, &v, 4); return f; }
 static inline DWORD bits(float f) { DWORD v; memcpy(&v, &f, 4); return v; }
+float Device9::point_size(float &mn, float &mx) const
+{
+    mn = fl(rs[D3DRS_POINTSIZE_MIN]); mx = fl(rs[D3DRS_POINTSIZE_MAX]); float s = fl(rs[D3DRS_POINTSIZE]); if (!(mn >= 1)) mn = 1; if (!(mx <= 256)) mx = 256; if (!(s >= 0 && s < 100000)) s = 1; return s < mn ? mn : s > mx ? mx : s;
+}
 void Device9::reset()
 {
     memset(rs, 0, sizeof rs); DWORD *r = rs; r[D3DRS_FILLMODE] = 3; r[D3DRS_SHADEMODE] = 2; r[D3DRS_ZWRITEENABLE] = 1; r[D3DRS_LASTPIXEL] = 1; r[D3DRS_SRCBLEND] = 2; r[D3DRS_DESTBLEND] = 1; r[D3DRS_CULLMODE] = 3; r[D3DRS_ZFUNC] = 4; r[D3DRS_ALPHAFUNC] = 8; r[D3DRS_FOGEND] = r[D3DRS_FOGDENSITY] = bits(1);
@@ -336,7 +344,7 @@ void Device9::set_rs(DWORD s, DWORD v)
     case D3DRS_ADAPTIVETESS_Y: dirty |= D_BLEND | D_PS; break; case D3DRS_SRGBWRITEENABLE: dirty |= D_RT; break;
     case D3DRS_ALPHATESTENABLE: case D3DRS_ALPHAFUNC: case D3DRS_SHADEMODE: dirty |= D_PS; break; case D3DRS_ALPHAREF: case D3DRS_FOGCOLOR: case D3DRS_TEXTUREFACTOR: dirty |= D_PX | D_PF; break;
     case D3DRS_FOGENABLE: case D3DRS_FOGTABLEMODE: case D3DRS_FOGVERTEXMODE: case D3DRS_RANGEFOGENABLE: dirty |= D_PS | D_VS | D_FIX; break; case D3DRS_FOGSTART: case D3DRS_FOGEND: case D3DRS_FOGDENSITY: dirty |= D_PX | D_FIX; break;
-    case D3DRS_POINTSIZE: dirty |= D_BLEND | D_PS; /* fall through */ case D3DRS_POINTSIZE_MIN: case D3DRS_POINTSIZE_MAX: case D3DRS_POINTSCALE_A: case D3DRS_POINTSCALE_B: case D3DRS_POINTSCALE_C: dirty |= D_VX | D_FIX; break; case D3DRS_POINTSPRITEENABLE: dirty |= D_PS; break; case D3DRS_CLIPPLANEENABLE: dirty |= D_VS | D_VX; break;
+    case D3DRS_POINTSIZE: dirty |= D_BLEND; /* fall through */ case D3DRS_POINTSIZE_MIN: case D3DRS_POINTSIZE_MAX: dirty |= D_PS; /* fall through */ case D3DRS_POINTSCALE_A: case D3DRS_POINTSCALE_B: case D3DRS_POINTSCALE_C: dirty |= D_VX | D_FIX; break; case D3DRS_POINTSPRITEENABLE: dirty |= D_PS; break; case D3DRS_CLIPPLANEENABLE: dirty |= D_VS | D_VX; break;
     case D3DRS_SPECULARENABLE: dirty |= D_VS | D_PS; break; case D3DRS_AMBIENT: dirty |= D_FIX; break; case D3DRS_LIGHTING: dirty |= D_VS | D_FIX; break;
     case D3DRS_COLORVERTEX: case D3DRS_LOCALVIEWER: case D3DRS_NORMALIZENORMALS: case D3DRS_DIFFUSEMATERIALSOURCE: case D3DRS_SPECULARMATERIALSOURCE: case D3DRS_AMBIENTMATERIALSOURCE: case D3DRS_EMISSIVEMATERIALSOURCE: case D3DRS_VERTEXBLEND: case D3DRS_INDEXEDVERTEXBLENDENABLE: case D3DRS_POINTSCALEENABLE: dirty |= D_VS | D_FIX; break;
     default: if (s >= D3DRS_WRAP0 && s <= D3DRS_WRAP7) dirty |= D_PS;
@@ -396,7 +404,7 @@ FixedVS Device9::fixed_vs_key()
     unsigned b = rs[D3DRS_VERTEXBLEND]; if (b && b <= 3 && k.weights) k.blend = b + 1; else if (b == D3DVBF_0WEIGHTS && rs[D3DRS_INDEXEDVERTEXBLENDENABLE]) k.blend = 1; if (k.blend && rs[D3DRS_INDEXEDVERTEXBLENDENABLE] && k.indices) k.blend |= 128; if (!k.blend) k.weights = k.indices = 0; if (!(k.blend & 128)) k.indices = 0;
     for (int i = 0; i < 8; i++) {
         if (ps ? false : tss[i][D3DTSS_COLOROP] <= D3DTOP_DISABLE) break; DWORD t = tss[i][D3DTSS_TEXCOORDINDEX], f = tss[i][D3DTSS_TEXTURETRANSFORMFLAGS]; unsigned m = t >> 16 & 7;
-        if (ps && !m && !k.tn[t & 7]) continue; k.outs |= 1 << i; k.tci[i] = (t & 7) | m << 4; k.ttf[i] = (f & 7) > 4 ? 0 : (f & 7) | (f & D3DTTFF_PROJECTED ? 128 : 0);
+        if (ps && !m && !k.tn[t & 7]) continue; k.outs |= 1 << i; k.tci[i] = (t & 7) | m << 4; k.ttf[i] = ((f & 7) > 4 || (f & 7) == 1 ? 0 : f & 7) | (f & D3DTTFF_PROJECTED ? 128 : 0);
     }
     bool n = k.light; for (int i = 0; i < 8; i++) if ((k.outs >> i & 1) && ((k.tci[i] >> 4) == 1 || (k.tci[i] >> 4) >= 3)) n = true; if (!n) k.normal = 0; if (!k.normal) k.normalize = 0;
     for (int i = 0; i < 8; i++) if (k.tn[i]) { bool u = false; for (int j = 0; j < 8; j++) if ((k.outs >> j & 1) && !(k.tci[j] >> 4) && (k.tci[j] & 7) == i) u = true; if (!u) k.tn[i] = 0; }
@@ -413,6 +421,7 @@ FixedPS Device9::fixed_ps_key()
             if ((is(t.c1) && t.cop != D3DTOP_SELECTARG2) || (is(t.c2) && t.cop != D3DTOP_SELECTARG1)) { t.cop = D3DTOP_SELECTARG1; t.c1 = D3DTA_CURRENT; }
             if (t.aop != D3DTOP_DISABLE && ((is(t.a1) && t.aop != D3DTOP_SELECTARG2) || (is(t.a2) && t.aop != D3DTOP_SELECTARG1))) { t.aop = D3DTOP_SELECTARG1; t.a1 = D3DTA_CURRENT; } t.proj = 0;
         }
+        if (t.cop == D3DTOP_BUMPENVMAP || t.cop == D3DTOP_BUMPENVMAPLUMINANCE) { t.aop = D3DTOP_DISABLE; t.a1 = t.a2 = 0; }        /* it only moves the next texture */
         if (t.cop != D3DTOP_MULTIPLYADD && t.cop != D3DTOP_LERP) t.c0 = 0; if (t.aop != D3DTOP_MULTIPLYADD && t.aop != D3DTOP_LERP) t.a0 = 0;
     }
     k.spec = rs[D3DRS_SPECULARENABLE] != 0; return k;
@@ -425,6 +434,7 @@ void Device9::fixed_constants()
     { /* for normals: the inverse of the matrix, turned */
         const float (*m)[4] = wv.m; float a = m[1][1] * m[2][2] - m[1][2] * m[2][1], b = m[1][2] * m[2][0] - m[1][0] * m[2][2], c = m[1][0] * m[2][1] - m[1][1] * m[2][0], det = m[0][0] * a + m[0][1] * b + m[0][2] * c, q = det ? 1 / det : 0;
         float i[3][3] = { { a * q, (m[0][2] * m[2][1] - m[0][1] * m[2][2]) * q, (m[0][1] * m[1][2] - m[0][2] * m[1][1]) * q }, { b * q, (m[0][0] * m[2][2] - m[0][2] * m[2][0]) * q, (m[0][2] * m[1][0] - m[0][0] * m[1][2]) * q }, { c * q, (m[0][1] * m[2][0] - m[0][0] * m[2][1]) * q, (m[0][0] * m[1][1] - m[0][1] * m[1][0]) * q } };
+        if (!det) for (int k = 0; k < 3; k++) for (int y = 0; y < 3; y++) i[k][y] = m[y][k];       /* a flat world: there is no inverse */
         for (int k = 0; k < 3; k++) { for (int y = 0; y < 3; y++) fix[K_N + k][y] = i[k][y]; fix[K_N + k][3] = 0; }       /* the turned inverse, again as columns: its rows */
     }
     auto four = [&](int n, float a, float b, float c, float d) { fix[n][0] = a; fix[n][1] = b; fix[n][2] = c; fix[n][3] = d; }; auto col = [&](int n, const D3DCOLORVALUE &v) { memcpy(fix[n], &v, 16); };
@@ -468,7 +478,7 @@ void Device9::pixel_program()
     if (flat && version < 0x300) { r.TCIMapping = 0; for (int i = 0; i < 8; i++) r.TCIMapping |= (tss[i][D3DTSS_TEXCOORDINDEX] & 7) << (i * 4); }
     for (int i = 0; i < 16; i++) if (used >> i & 1) { unsigned kind = kinds_of_ps >> (i * 2) & 3; r.PSSamplers[i].TextureType = kind == 1 ? ShaderConv::TEXTURETYPE_CUBE : kind == 2 ? ShaderConv::TEXTURETYPE_VOLUME : ShaderConv::TEXTURETYPE_2D; Tex *t = tex[i]; if (!t) continue; if (t->shadow) r.HardwareShadowMappingRequiredPS |= 1u << i; r.SamplerSwizzleMask |= (uint32_t)t->f->swz << (i * 2); }
     for (int i = 0; i < 8; i++) r.PSSamplers[i].TexCoordWrap = rs[D3DRS_WRAP0 + i] & 15; if (version < 0x104) for (int i = 0; i < 4; i++) if (tss[i][D3DTSS_TEXTURETRANSFORMFLAGS] & D3DTTFF_PROJECTED) r.ProjectedTCsMask |= 1u << i;
-    r.FillMode = fillp ? D3DFILL_POINT : D3DFILL_SOLID; r.ShadeMode = rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? D3DSHADE_FLAT : D3DSHADE_GOURAUD; r.PrimitiveType = points ? D3DPT_POINTLIST : D3DPT_TRIANGLELIST; r.PointSpriteEnable = (points || fillp) && rs[D3DRS_POINTSPRITEENABLE]; r.PointSizeEnable = points && fl(rs[D3DRS_POINTSIZE]) > 1; r.HasTLVertices = flat;
+    r.FillMode = fillp ? D3DFILL_POINT : D3DFILL_SOLID; r.ShadeMode = rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? D3DSHADE_FLAT : D3DSHADE_GOURAUD; r.PrimitiveType = points ? D3DPT_POINTLIST : D3DPT_TRIANGLELIST; r.PointSpriteEnable = (points || fillp) && rs[D3DRS_POINTSPRITEENABLE]; { float mn, mx; r.PointSizeEnable = points && point_size(mn, mx) > 1; } r.HasTLVertices = flat;
     bool cover = rs[D3DRS_ADAPTIVETESS_Y] == MAKEFOURCC('A', 'T', 'O', 'C') || rs[D3DRS_POINTSIZE] == MAKEFOURCC('A', '2', 'M', '1'); r.AlphaTestEnable = rs[D3DRS_ALPHATESTENABLE] && !cover && rs[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS; r.AlphaFunc = r.AlphaTestEnable ? rs[D3DRS_ALPHAFUNC] & 15 : D3DCMP_ALWAYS;
     r.FogEnable = rs[D3DRS_FOGENABLE] && version < 0x300; if (r.FogEnable) { r.FogTableMode = rs[D3DRS_FOGTABLEMODE] & 3; r.WFogEnable = r.FogTableMode && perspective(tr[1]); }
     /* points with a size, and coordinates that go around, need a program in between */
@@ -476,7 +486,7 @@ void Device9::pixel_program()
     if (fillp || wrap || ((r.PointSizeEnable || r.PointSpriteEnable || vv->out.PointSize) && points)) { Bytes q; q.add(vv->out_id); q.add(&r, sizeof r); auto &x = all_gs[q.s]; if (!x) x = make_gs(r, vv->out); if (x->ok) g = x; }
     if (g != gv) { gv = g; ctx->GSSetShader(g ? g->gs : NULL, NULL, 0); dirty |= D_VX; }
     const VSOutputDecls &from = g ? g->out : vv->out; uint32_t from_id = g ? g->out_id : vv->out_id; uint8_t kind = ps ? 0 : 1; b.add(kind); if (ps) b.add(ps->serial); else b.add(k); b.add(from_id); b.add(&r, sizeof r); dirty &= ~D_PS; if (b.s == pkey) return; pkey = b.s;
-    PVar *&v = all_ps[b.s]; if (!v) { if (ps) v = make_ps(ps->code, r, from); else { std::vector<DWORD> c = fixed_ps(k); v = make_ps(c, r, from); } } if (pv != v) { pv = v; ctx->PSSetShader(v->ps, NULL, 0); dirty |= D_PF | D_PI | D_PB; }
+    PVar *&v = all_ps[b.s]; if (!v) { if (ps) v = make_ps(ps->code, r, from); else { std::vector<DWORD> c = fixed_ps(k); v = make_ps(c, r, from, true); } } if (pv != v) { pv = v; ctx->PSSetShader(v->ps, NULL, 0); dirty |= D_PF | D_PI | D_PB; }
 }
 static void with_own(float *to, unsigned regs, const ShaderConv::ShaderConsts &own) { for (auto &c : own) if (c.RegIndex / 4 < regs) memcpy(to + c.RegIndex / 4 * 4, c.Value, 16); }
 void Device9::constants()
@@ -496,7 +506,7 @@ void Device9::constants()
         if ((dirty & D_PB) && pv->nb) { memcpy(t, psb, sizeof psb); for (auto &c : pv->own[2]) if (c.RegIndex < 16) memcpy((BOOL *)t + c.RegIndex, c.Value, 4); ID3D11Buffer *b = cpb.put(t, sizeof psb); ctx->PSSetConstantBuffers(2, 1, &b); }
     }
     if (dirty & D_VX) {
-        ShaderConv::VSCBExtension x; memset(&x, 0, sizeof x); float w = vp.Width ? vp.Width : 1, h = vp.Height ? vp.Height : 1, lo, hi; zrange(lo, hi); float z = hi - lo; x.vViewPortScale[0] = 1 / w; x.vViewPortScale[1] = -1 / h; float mn = fl(rs[D3DRS_POINTSIZE_MIN]), mx = fl(rs[D3DRS_POINTSIZE_MAX]), s = fl(rs[D3DRS_POINTSIZE]); if (!(mn >= 1)) mn = 1; if (!(mx <= 256)) mx = 256; if (!(s >= 0 && s < 100000)) s = 1; x.vPointSize[0] = s; x.vPointSize[1] = mn; x.vPointSize[2] = mx;
+        ShaderConv::VSCBExtension x; memset(&x, 0, sizeof x); float w = vp.Width ? vp.Width : 1, h = vp.Height ? vp.Height : 1, lo, hi; zrange(lo, hi); float z = hi - lo; x.vViewPortScale[0] = 1 / w; x.vViewPortScale[1] = -1 / h; float mn, mx, s = point_size(mn, mx); x.vPointSize[0] = s; x.vPointSize[1] = mn; x.vPointSize[2] = mx;
         x.vScreenToClipOffset[0] = .5f - (w / 2 + vp.X); x.vScreenToClipOffset[1] = .5f - (h / 2 + vp.Y); x.vScreenToClipOffset[2] = -lo; x.vScreenToClipScale[0] = 2 / w; x.vScreenToClipScale[1] = -2 / h; x.vScreenToClipScale[2] = z != 0 ? 1 / z : 0;
         for (int i = 0; i < 6; i++) {
             if (vs) memcpy(x.vClipPlanes[i], clip[i], 16);       /* with a program the planes are in the space behind it */
@@ -553,7 +563,7 @@ bool Device9::ready(UINT type)
         ctx->OMSetDepthStencilState(depth_state(k), rs[D3DRS_STENCILREF] & 255); dirty &= ~D_DEPTH;
     }
     if (dirty & D_RAST) {
-        RastKey k; memset(&k, 0, sizeof k); k.fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 2 : 3; k.cull = rs[D3DRS_CULLMODE]; k.clip = rs[D3DRS_CLIPPING] != 0; k.scissor = rs[D3DRS_SCISSORTESTENABLE] != 0; k.ms = rs[D3DRS_MULTISAMPLEANTIALIAS] != 0; k.aa = rs[D3DRS_ANTIALIASEDLINEENABLE] != 0; k.bias = fl(rs[D3DRS_DEPTHBIAS]); k.slope = fl(rs[D3DRS_SLOPESCALEDEPTHBIAS]); if (!(k.bias > -1000 && k.bias < 1000)) k.bias = 0; if (!(k.slope > -1000 && k.slope < 1000)) k.slope = 0;
+        RastKey k; memset(&k, 0, sizeof k); k.fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 2 : 3; k.cull = rs[D3DRS_CULLMODE]; k.clip = !flat || (used_ds && rs[D3DRS_ZENABLE]);       /* places on the screen are cut off only where depth counts; D3DRS_CLIPPING changes nothing */ k.scissor = rs[D3DRS_SCISSORTESTENABLE] != 0; k.ms = rs[D3DRS_MULTISAMPLEANTIALIAS] != 0; k.aa = rs[D3DRS_ANTIALIASEDLINEENABLE] != 0; k.bias = fl(rs[D3DRS_DEPTHBIAS]); k.slope = fl(rs[D3DRS_SLOPESCALEDEPTHBIAS]); if (!(k.bias > -1000 && k.bias < 1000)) k.bias = 0; if (!(k.slope > -1000 && k.slope < 1000)) k.slope = 0;
         k.depth_bits = used_ds ? used_ds->f->depth == F_(D16_UNORM) ? 16 : used_ds->f->depth == F_(D32_FLOAT) ? 32 : 24 : 24; ctx->RSSetState(rast_state(k)); dirty &= ~D_RAST;
     }
     if (dirty & D_VB) { ID3D11Buffer *b[16]; UINT s[16], o[16]; for (int i = 0; i < 16; i++) { b[i] = st[i].b ? st[i].b->b : NULL; s[i] = st[i].stride; o[i] = st[i].offset; } ctx->IASetVertexBuffers(0, 16, b, s, o); dirty &= ~D_VB; }

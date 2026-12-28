@@ -440,6 +440,7 @@ struct Device : IDirect3DDevice9Ex {
     void read(uint32_t handle, unsigned part, const D3DBOX &b, void *to, unsigned row, unsigned rows, unsigned pitch, unsigned slice_pitch);
     void pull_new_textures();
     inline bool drawing() { if (__builtin_expect(tex_new != 0, 0)) pull_new_textures(); return true; }
+    void in_use(Pic *p, unsigned face, unsigned level);       /* the app goes on drawing into it: what was read gets old again */
     void all_state(); void push_open(unsigned first, unsigned n, unsigned istart, unsigned icount);
 
     /* the window */
@@ -677,7 +678,7 @@ void Pic::touch(unsigned face, unsigned level, const D3DBOX *b)
 void Pic::fetch(unsigned face, unsigned level)
 {
     const Level &l = lv[level]; D3DBOX b = { 0, 0, l.w, l.h, 0, l.d };
-    need(); dev->read(handle, level | face << 4, b, at(face, level, 0, 0, 0), (l.w + bw - 1) / bw * bytes, (l.h + bh - 1) / bh, l.pitch, l.slice); stale[face] &= ~(1 << level);
+    need(); dev->read(handle, level | face << 4, b, at(face, level, 0, 0, 0), (l.w + bw - 1) / bw * bytes, (l.h + bh - 1) / bh, l.pitch, l.slice); stale[face] &= ~(1 << level); dev->in_use(this, face, level);
 }
 HRESULT Pic::lock(unsigned face, unsigned level, void **bits, INT *pitch, INT *slice, const D3DBOX *b, DWORD flags)
 {
@@ -965,9 +966,10 @@ HRESULT Device::set_rt(unsigned i, Surface *s)
     if (!i) { D3DVIEWPORT9 v = { 0, 0, s->pic->lv[s->level].w, s->pic->lv[s->level].h, 0, 1 }; RECT r = { 0, 0, (LONG)v.Width, (LONG)v.Height }; StateBlock *o = rec; rec = NULL; SetViewport(&v); SetScissorRect(&r); rec = o; }
     return D3D_OK;
 }
+void Device::in_use(Pic *p, unsigned face, unsigned level) { for (Surface *s : { rt[0], rt[1], rt[2], rt[3], ds }) if (s && s->pic == p && s->face == face && s->level == level) p->stale[face] |= 1 << level; }
 HRESULT Device::set_ds(Surface *s)
 {
-    G; if (s && !(s->pic->usage & D3DUSAGE_DEPTHSTENCIL)) BAD;
+    G; if (s && !(s->pic->usage & D3DUSAGE_DEPTHSTENCIL)) BAD; if (s && s->pic->lockable) s->pic->stale[s->face] |= 1 << s->level;
     if (ds != s) { cmd2(X3D_C_DS, s ? s->pic->handle : 0, s ? s->level | s->face << 4 : 0); put_surface(ds, s); } return D3D_OK;
 }
 

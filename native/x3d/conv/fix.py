@@ -45,3 +45,28 @@ open(p, "w", encoding="utf-8", newline="\n").write(s)
 # vs_1_x: "mov a0.x" rounds down, only "mova" goes to the nearest number
 p = d + "/ShaderConv/context.cpp"; s = open(p, encoding="utf-8-sig").read(); i = s.index("CContext::Translate_MOV("); j = s.index("D3D10_SB_OPCODE_ROUND_NE", i); assert j - i < 900
 open(p, "w", encoding="utf-8", newline="\n").write(s[:j] + "D3D10_SB_OPCODE_ROUND_NI" + s[j + len("D3D10_SB_OPCODE_ROUND_NE"):])
+# Places on the screen with 1/w = 0 (programs that draw only flat pictures): as if it were 1
+one("tlvsconv.cpp", """                    D3D11_SB_OPCODE_RCP,
+                    CTempOperandDst( SREG_TMP2, D3D10_SB_OPERAND_4_COMPONENT_MASK_X ),
+                    CSwizzle( CInputOperand4(0), __SWIZZLE_W )));
+""", """                    D3D10_SB_OPCODE_MOVC,
+                    CTempOperandDst( SREG_TMP2, D3D10_SB_OPERAND_4_COMPONENT_MASK_X ),
+                    CSwizzle( CInputOperand4(0), __SWIZZLE_W ),
+                    CSwizzle( CInputOperand4(0), __SWIZZLE_W ),
+                    COperand( 1.0f ) ));
+            m_pShaderAsm->EmitInstruction(
+                CInstruction(
+                    D3D11_SB_OPCODE_RCP,
+                    CTempOperandDst( SREG_TMP2, D3D10_SB_OPERAND_4_COMPONENT_MASK_X ),
+                    CSwizzle( CTempOperand4( SREG_TMP2 ), __SWIZZLE_X )));
+""")
+# A colour that the vertex program does not write is white for the older pixel programs
+one("psconv.cpp", "    InitializeTempRegistersForUndeclaredInputs(m_inputDecls, uiTotalTempRegs);\n", """    InitializeTempRegistersForUndeclaredInputs(m_inputDecls, uiTotalTempRegs);
+    if ( m_version < D3DPS_VERSION(3, 0) )
+        for ( UINT i = 0, n = m_inputDecls.GetSize(); i < n; ++i )
+            if ( m_inputDecls[i].Usage == D3DDECLUSAGE_COLOR && m_inputDecls[i].UsageIndex == 0 && m_inputRegs.v[m_inputDecls[i].RegIndex].GetType() == InputRegister::Undeclared )
+                m_pShaderAsm->EmitInstruction( CInstruction( D3D10_SB_OPCODE_MOV, CTempOperandDst( m_defaultInputRegs[m_inputDecls[i].RegIndex] ), COperand( 1.0f ) ) );
+""")
+# With point sprites all coordinates are those of the sprite, also for the fixed functions (their program is a ps_2_0 here)
+one("psconv.cpp", "((m_version < D3DPS_VERSION(2,0)) ", "((m_version < D3DPS_VERSION(2,0) || x9_fixed) ")
+one("psconv.cpp", "namespace ShaderConv\n{", "extern bool x9_fixed;\nnamespace ShaderConv\n{")
