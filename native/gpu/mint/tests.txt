@@ -1,2 +1,4 @@
-# DirectInput 8: a hand that moves and clicks at the same time, build 94
+# new engine: clicks from the same mouse, then the real Lutris with the new log lines, then the start menu
 turbo|900|click.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+turbo|900|libs.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+turbo|330|menu.txt|TBS=768 MEM=2816 EVERY=60 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
