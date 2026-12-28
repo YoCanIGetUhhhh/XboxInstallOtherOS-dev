@@ -22,15 +22,16 @@ public static class In {
 function LogTail($re, $n) { Get-Content "$ls\checks.log" | Select-String $re | Select-Object -Last $n | ForEach-Object { Write-Host "XFF   $_" } }
 CheckNetIsolation LoopbackExempt -a "-n=$fam" | Out-Null
 New-Item -ItemType Directory -Force www | Out-Null; Copy-Item "$PSScriptRoot\win\*.exe" www\
-[IO.File]::WriteAllText("$PWD\www\w", "cd /tmp`nfor p in full932 d3d9test32 scene932; do wget -q http://10.0.2.2:8000/`$p.exe; done`nls -l /dev/shm; which wine; export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='`nwineboot > /dev/null 2>&1; echo ready`nwine full932.exe 640 480 25 w; wine full932.exe 800 600 25; wine d3d9test32.exe | grep -v ^OK | tail -4; wine scene932.exe 20 1000 100 300; echo done; sleep 200`n")
+Copy-Item "$PSScriptRoot\w.sh" www\w
 $web = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind', '127.0.0.1', '--directory', "$PWD\www" -PassThru -WindowStyle Hidden -RedirectStandardError "$PWD\web.txt" -RedirectStandardOutput "$PWD\web2.txt"
 $hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1
 Press 'Settings*'; Start-Sleep 1; Say ("switch: " + (Find 'Straight drawing*').Current.Name); Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Shot 'switch'; Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Press 'Back'; Start-Sleep 1
 Press 'Machine: *'; Press '*, 40 GB*'; if (Find 'Back') { Press 'Back' }; Start-Sleep 1
 Press 'Start *'; Start-Sleep 75; [Win]::SetForegroundWindow($hw) | Out-Null; [Win]::Click(400, 300); [In]::Text('test'); [In]::Enter(); Start-Sleep 75; Shot 'desktop'
 [In]::Key(0x1B); [In]::Chord(0x11, 0x12, 0x54); Start-Sleep 14; [In]::Text('clear; wget -qO- 10.0.2.2:8000/w | sh'); [In]::Enter()
-for ($i = 0; $i -lt 34; $i++) { Start-Sleep 9; Shot ("run{0:d2}" -f $i) }
+for ($i = 0; $i -lt 42; $i++) { Start-Sleep 9; if ($i % 2 -eq 0 -or $i -gt 14) { Shot ("run{0:d2}" -f $i) }; $w = Get-Content web.txt -ErrorAction SilentlyContinue | Select-String 'GET /end'; if ($w) { break } }
 [Win]::Hot(0x51); Start-Sleep 25; [Win]::Hot(0x51); Start-Sleep 20; Shot 'end'
 Get-Content web.txt, web2.txt -ErrorAction SilentlyContinue | Select-Object -Last 6 | ForEach-Object { Say "web: $_" }
-foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Get-Content "$ls\$f" | Select-String 'game:|traight|settings for|error|x3d' | Select-Object -First 60 | ForEach-Object { $l = "$_"; Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
+function Lines($f) { $h = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'); $r = New-Object IO.StreamReader $h; $t = $r.ReadToEnd(); $r.Close(); $t -split "`n" }
+foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Lines "$ls\$f" | Select-String 'game:|traight|libraries for|settings for|rror|x3d|ready|egl:|memory: \d+ of' | Select-Object -First 90 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
 Stop-Process -Id $web.Id
