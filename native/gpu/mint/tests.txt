@@ -1,2 +1,2 @@
-# build 94: the Steam client, run 1 (as in part a)
+# build 94: the Steam client, run 2 (as in part a)
 turbo|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_TB_STORE=st.bin|c
