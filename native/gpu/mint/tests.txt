@@ -1,2 +1,2 @@
-# The driver of build 94: programs that break, the tests of Wine
-quick|3500|direct2.txt|TBS=768 MEM=2816 EVERY=8 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt UWP_VIDEO_MB=640|c
+# the finished package of build 94: windows, two programs, the whole screen left, killed, Linux starts again during a game
+turbo|1600|direct3.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=4 UWP_VIDEO_MB=640 RST=1|c

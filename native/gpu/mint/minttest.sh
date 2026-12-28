@@ -13,11 +13,12 @@ rm -f posted.txt; python "$(dirname "$0")/serve.py" "$(cygpath -m "$(dirname "$0
 rm -f netserve.txt; python "$(dirname "$0")/netserve.py" 8001 > netserve.txt 2>&1 & WEB="$WEB $!"
 sleep 3; cat netserve.txt; python -c "
 import socket; s = socket.create_connection(('127.0.0.1', 8001), 5); s.sendall(b'hello\n'); print('net server:', s.recv(20))"
+NB=-no-reboot; case " $V " in *" RST="*) NB=;; esac      # RST=1: Linux may start itself again
 echo "=== Mint: engine $E, $T s, $S, $V, boot $B"
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env UWP_GPU_TIMING=1 $V ${S:+UWP_SCRIPT=$W/$S} UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off $SM -accel tcg,thread=multi,tb-size=${TBS:-512} -cpu $CPU -smp 3 -m ${MEM:-3072} -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
   -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback,discard=unmap" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 $VALVE -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -no-reboot > runner.txt 2>&1
+  -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 $VALVE -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 $NB > runner.txt 2>&1
 echo "exit $?"; [ -f broken.txt ] && { python "$(dirname "$0")/../broken.py" broken.txt "app/qemu_$E.dll" || cat broken.txt; }; rm -f broken.txt; kill $WEB 2>/dev/null; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
 python - <<'PY'
 import glob, base64, io, os
@@ -31,7 +32,7 @@ for f in sorted(glob.glob("shots/*.bmp")):
     for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
     print("XFF 0 SHOTEND " + n)
 PY
-grep -a "script\|^memory\|returned" runner.txt | uniq | tail -80; [ -f mouselog.txt ] && head -${MOUSE_LINES:-120} mouselog.txt; grep -av "Supports readback\|Host feature\|egl: context\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; echo "--- in time order:"; grep -a "^time, \|^graphics\|gputime\|^video\|^memory\|^main \|^screen\|^timers" out.txt | cut -c1-400; ls -las vm2.img; python -c "import ctypes;h=ctypes.c_ulong();f=ctypes.windll.kernel32.GetCompressedFileSizeW;f.restype=ctypes.c_ulong;l=f('vm2.img',ctypes.byref(h));print('space used by the disk file: %.2f GB'%(((h.value<<32)+l)/2**30))"
+grep -a "script\|^memory\|returned" runner.txt | uniq | tail -80; [ -f mouselog.txt ] && head -${MOUSE_LINES:-120} mouselog.txt; grep -av "Supports readback\|Host feature\|egl: context\|gputime" out.txt | sort | uniq -c | sort -rn | head -n 70 | cut -c1-500; echo "--- in time order:"; grep -a "^time, \|^graphics\|gputime\|^video\|^memory\|^main \|^screen\|^timers\|^straight" out.txt | cut -c1-400; ls -las vm2.img; python -c "import ctypes;h=ctypes.c_ulong();f=ctypes.windll.kernel32.GetCompressedFileSizeW;f.restype=ctypes.c_ulong;l=f('vm2.img',ctypes.byref(h));print('space used by the disk file: %.2f GB'%(((h.value<<32)+l)/2**30))"
 if [ -f prof.bin ]; then ls -l prof.bin; python "$(dirname "$0")/../prof_report.py" prof.bin "app/qemu_$E.dll" . > prof.txt 2>&1; case " $V " in *" BRIEF=1 "*) awk '/^PROF =====/{print "\n" $0; f=0} /^PROF ALL/{print} /^PROF --/{f=0} /work of the engine outside|helpers of the engine|programs of the guest and their|functions of Linux|new blocks:|main loop, with/{f=1; n=0} f && n<22 {print; n++}' prof.txt | cut -c1-170;; *) cut -c1-260 prof.txt | head -900;; esac; fi
 python "$(dirname "$0")/../names.py" out.txt "app/qemu_$E.dll" 2>&1 | tail -12
 exit 0
