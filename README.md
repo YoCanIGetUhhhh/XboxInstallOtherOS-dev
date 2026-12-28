@@ -75,7 +75,7 @@ Windows games with **Direct3D 9** hand their pictures straight to the graphics c
 
 Games with Direct3D 8 and DirectDraw go through Wine and OpenGL. Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.
 
-If a Windows game closes by itself, the log of the app has lines that begin with `game:`. They say which program it was, what picture it wanted and where the error was.
+If a Windows game closes by itself, the log of the app has lines that begin with `game:`. They say which program it was, when it started and ended and with which code, which libraries it did not find, what picture it wanted and where the error was.
 
 - **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
   ```
