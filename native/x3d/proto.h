@@ -16,6 +16,7 @@ enum {                      /* calls */
     X3D_QUERY,              /* the answer to X3D_C_QUERY_END number id; result: [0] 1 done, 0 not yet, [1], [2] the number */
     X3D_STATE,              /* result: [0] pictures that wait, [1] pieces that wait */
     X3D_FILE,               /* a file for Linux: id its number (X3D_F_...), row where to begin, rows how many bytes at most, data where to; result: [0] the size of the file (0: there is none), [1] bytes that were copied */
+    X3D_NOTE,               /* a line for the log of the app: row bytes of text at data */
     X3D_OWN,                /* the next time that Wine opens its own d3d9.dll it really gets that one, see native/uwp_files.c */
 };
 
@@ -60,6 +61,7 @@ enum {
     X3D_C_NEW_SHADER,       /* handle, kind (0 vertex, 1 pixel), words of the program */
     X3D_C_NEW_QUERY,        /* handle, type */
     X3D_C_FREE,             /* handle */
+    X3D_C_LOD,              /* handle, the largest level that may be used */
     X3D_C_PUT_TEXTURE,      /* handle, part, x, y, z, width, height, depth, bytes per line; lines without gaps */
     X3D_C_PUT_BUFFER,       /* handle, offset, bytes, 1: the rest of the buffer is not needed any more; data */
     X3D_C_STRETCH,          /* handle, part, RECT, handle, part, RECT, filter */

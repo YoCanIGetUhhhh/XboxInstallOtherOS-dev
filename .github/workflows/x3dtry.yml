@@ -1,0 +1,57 @@
+name: Try the build steps of x3d.dll
+on:
+  push:
+    branches: [quick]
+    paths: ['native/x3d/**', '.github/workflows/x3dtry.yml']
+jobs:
+  guest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get -qq update; sudo apt-get -qq install -y g++-mingw-w64-x86-64-win32 g++-mingw-w64-i686-win32 > /dev/null
+          for c in x86_64 i686; do sudo update-alternatives --set $c-w64-mingw32-g++ /usr/bin/$c-w64-mingw32-g++-win32 || true; done
+          bash native/x3d/build.sh; ls -l native/x3d/d3d9_64.dll native/x3d/d3d9_32.dll
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x3d-guest
+          path: native/x3d/d3d9_*.dll
+          if-no-files-found: error
+  host:
+    needs: guest
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make diffutils
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-python
+      - name: The list of what an app may use
+        run: |
+          SDK=$(ls -d "/c/Program Files (x86)/Windows Kits/10/Lib/"*/ | sort -V | tail -1); cp "${SDK}um/x64/WindowsApp.lib" windowsapp.lib; nm -g windowsapp.lib > windowsapp_symbols.txt 2>/dev/null || true; wc -l windowsapp_symbols.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: x3d-guest
+          path: native/x3d
+      - name: Build x3d.dll, which draws for Windows games in Linux
+        run: |
+          set -e
+          git -c core.autocrlf=false clone -q https://github.com/microsoft/D3D9On12 d3d9on12
+          git -C d3d9on12 checkout -q 8edda2de8a2118eaeb900a4daaa3a306e4021deb
+          cp -r d3d9on12/ShaderConverter/ShaderConv d3d9on12/ShaderConverter/ShaderBinary d3d9on12/ShaderConverter/Inc native/x3d/conv/
+          python native/x3d/conv/fix.py native/x3d/conv
+          export CROSS=
+          bash native/x3d/conv.sh
+          bash native/x3d/hostbuild.sh
+          python native/uwp_audit.py native/x3d/x3d.dll windowsapp_symbols.txt "$MSYSTEM_PREFIX/bin"
+          mkdir -p qemudll
+          cp native/x3d/x3d.dll qemudll/; ls -l qemudll
