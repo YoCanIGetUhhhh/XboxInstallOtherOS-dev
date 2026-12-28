@@ -210,3 +210,19 @@ patch("qemu-src/hw/display/edid-generate.c",
       "info->refresh_rate ? info->refresh_rate : 75000;",
       "info->refresh_rate ? info->refresh_rate : 60000;",
       "60 Hz monitor")
+
+# 6. Error of QEMU 9.1 and newer (access.c): data of 8 bytes that lies across two pages, with less than 8 bytes in the first one. "size1 - len" is
+#    below zero there, and as an unsigned number that is huge, so the rest went to the page that happens to be next to it in the memory of the
+#    virtual PC: numbers of 10 bytes (FLD, FSTP) and FSAVE, FRSTOR in 32-bit programs damaged the data of others, or the engine crashed.
+patch("qemu-src/target/i386/tcg/access.c",
+      "#ifdef CONFIG_USER_ONLY\n    assert(offset <= ac->size1 - len);\n    return ac->haddr1 + offset;\n#else\n    if (likely(offset <= ac->size1 - len)) {",
+      "#ifdef CONFIG_USER_ONLY\n    assert(offset + len <= ac->size1);\n    return ac->haddr1 + offset;\n#else\n    if (likely(offset + len <= ac->size1)) {",
+      "data across two pages")
+patch("qemu-src/target/i386/tcg/access.c",
+      "    assert(offset <= ac->size - len);\n",
+      "    assert(offset + len <= ac->size);\n",
+      "data across two pages (end)")
+patch("qemu-src/target/i386/tcg/access.c",
+      "    if (likely(offset >= ac->size1)) {\n        return ac->haddr2 + (offset - ac->size1);\n    }\n    return NULL;\n#endif\n}\n",
+      "    if (likely(offset >= ac->size1 && ac->haddr2)) {\n        return ac->haddr2 + (offset - ac->size1);\n    }\n    return NULL;\n#endif\n}\n",
+      "data across two pages (second page)")

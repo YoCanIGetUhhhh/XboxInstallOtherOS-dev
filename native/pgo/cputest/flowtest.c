@@ -137,6 +137,21 @@ static void t11(void){ u8 c[32],*p; u8*m[2]; for(int i=0;i<2;i++) m[i]=area(3); 
     if((r=callA(b+16,0))!=next+1) FAIL("11: call next %d: %d",i,r); if((r=callA(b+64,0))!=next) FAIL("11: jump next %d: %d",i,r); if((r=callA(b+128,0))!=prev+2) FAIL("11: call previous %d: %d",i,r);
     if((r=callA(b+PG-2,0))!=7001+2*i) FAIL("11: two pages %d: %d",i,r); r=callA(b+200,0); if(r!=next&&r!=prev) FAIL("11: conditional %d: %d",i,r); } }
 
+/* 12: numbers of 10 bytes and the state of the x87 (108 bytes) across two pages that are not next to each other in the real memory */
+static u8 t12_w[8*PG];
+static void t12(void){ u8*a=area(2), m[108], q[108]; u8*all=area(8); long double v, r; for(int i=0;i<8;i++) remap(all+i*PG,55+i);
+  for(int turn=0;turn<2;turn++){ int p1=turn?59:56, p2=turn?56:59; remap(a,p1); remap(a+PG,p2);
+    for(int ofs=PG-112;ofs<PG;ofs++){ int n=PG-ofs; for(int i=0;i<8*PG;i++) all[i]=t12_w[i]=(u8)(i*7+(i>>12)*31+ofs); u8*one=t12_w+(p1-55)*PG, *two=t12_w+(p2-55)*PG;
+      #define PLAIN(d,len) do{ const u8*d_=(const u8*)(d); for(int i=0;i<(len);i++) if(i<n) one[ofs+i]=d_[i]; else two[i-n]=d_[i]; }while(0)
+      #define SAME(what) do{ if(memcmp(all,t12_w,sizeof t12_w)){ int i=0; while(all[i]==t12_w[i]) i++; FAIL("12: %s, %d bytes in the first page: page %d+%x is %02x, not %02x",what,n,i>>12,i&4095,all[i],t12_w[i]); memcpy(all,t12_w,sizeof t12_w); } }while(0)
+      if(n<=10){ v=(ofs+1)/7.0L; asm volatile("fldt %1; fstpt %0":"=m"(*(u8(*)[10])(a+ofs)):"m"(v)); PLAIN(&v,10); SAME("FSTP"); v=(ofs+5)/11.0L; memcpy(q,&v,10); for(int i=0;i<10;i++) a[ofs+i]=q[i]; PLAIN(q,10); r=0; asm volatile("fldt %1; fstpt %0":"=m"(r):"m"(*(u8(*)[10])(a+ofs))); if(memcmp(&r,&v,10)) FAIL("12: FLD, %d bytes in the first page: %Lg, not %Lg",n,r,v); SAME("FLD"); }
+      /* the state without the places of the last instruction, which differ */
+      #define VOID(x) do{ memset((x)+12,0,16); }while(0)
+      double k=ofs; asm volatile("fninit; fld1; fldpi; fldl2e; fldl %1; fldln2; fnsave %0":"=m"(q):"m"(k)); VOID(q); asm volatile("frstor %1; fnsave %0":"=m"(m):"m"(q)); VOID(m); if(memcmp(m,q,108)) FAIL("12: the state is not kept");
+      asm volatile("frstor %1; fnsave %0":"=m"(*(u8(*)[108])(a+ofs)):"m"(q)); for(int i=12;i<28;i++) a[ofs+i]=0; PLAIN(q,108); SAME("FNSAVE");
+      for(int i=0;i<4;i++) q[28+i]^=0x55; for(int i=0;i<108;i++) a[ofs+i]=q[i]; PLAIN(q,108); asm volatile("fninit; frstor %1; fnsave %0":"=m"(m):"m"(*(u8(*)[108])(a+ofs))); VOID(m); if(memcmp(m,q,108)) FAIL("12: FRSTOR, %d bytes in the first page",n); SAME("FRSTOR");
+      asm volatile("frstor %1; fnstenv %0; fninit":"=m"(*(u8(*)[28])(a+ofs)):"m"(q)); for(int i=12;i<28;i++) a[ofs+i]=0; PLAIN(q,28); SAME("FNSTENV"); } } }
+
 int main(int ac,char**av){ gt_start(); ncpu=sysconf(_SC_NPROCESSORS_ONLN); fd=syscall(SYS_memfd_create,"code",0); if(fd<0||ftruncate(fd,64*PG)){ perror("memfd"); gt_end(1);} 
- void(*t[])(void)={t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11}; int only=ac>1?atoi(av[1]):0; for(int i=0;i<11;i++) if(!only||only==i+1){ double t0=now(); int b0=bad; t[i](); printf("flow %d: %s %.2f s\n",i+1,bad==b0?"ok":"FAILED",now()-t0);} 
+ void(*t[])(void)={t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12}; int only=ac>1?atoi(av[1]):0; for(int i=0;i<12;i++) if(!only||only==i+1){ double t0=now(); int b0=bad; t[i](); printf("flow %d: %s %.2f s\n",i+1,bad==b0?"ok":"FAILED",now()-t0);} 
  printf("FLOW %s (%d CPUs)\n",bad?"TEST FAILED":"TEST PASS",ncpu); if(!is_init) exit(bad!=0); gt_end(bad!=0); }
