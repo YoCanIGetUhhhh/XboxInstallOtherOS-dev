@@ -1,5 +1,4 @@
-64|our|visual|400||
-64|our|device|60||
-64|our|stateblock|100||
+64|our|device|60||,none,
 64|our|d3d9ex|100||
-# Mon Dec 28 00:00:17 UTC 2026
+64|our|visual|400||
+# Mon Dec 28 00:13:04 UTC 2026
