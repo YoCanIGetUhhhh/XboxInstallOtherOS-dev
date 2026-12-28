@@ -410,7 +410,7 @@ struct D3D : IDirect3D9Ex {
     STDMETHODIMP CheckDeviceType(UINT a, D3DDEVTYPE t, D3DFORMAT d, D3DFORMAT b, BOOL w) override;
     STDMETHODIMP CheckDeviceFormat(UINT a, D3DDEVTYPE t, D3DFORMAT m, DWORD u, D3DRESOURCETYPE r, D3DFORMAT f) override;
     STDMETHODIMP CheckDeviceMultiSampleType(UINT a, D3DDEVTYPE t, D3DFORMAT f, BOOL w, D3DMULTISAMPLE_TYPE m, DWORD *q) override;
-    STDMETHODIMP CheckDepthStencilMatch(UINT, D3DDEVTYPE, D3DFORMAT, D3DFORMAT r, D3DFORMAT d) override { return is_depth(d) && (fmt_use(r) & 2) ? D3D_OK : D3DERR_NOTAVAILABLE; }
+    STDMETHODIMP CheckDepthStencilMatch(UINT, D3DDEVTYPE, D3DFORMAT, D3DFORMAT r, D3DFORMAT d) override { return is_depth(d) && d != D3DFMT_D32 && (fmt_use(r) & 2) ? D3D_OK : D3DERR_NOTAVAILABLE; }
     STDMETHODIMP CheckDeviceFormatConversion(UINT, D3DDEVTYPE, D3DFORMAT s, D3DFORMAT d) override { return (fmt_use(s) & 2) && (fmt_use(d) & 2) ? D3D_OK : D3DERR_NOTAVAILABLE; }
     STDMETHODIMP GetDeviceCaps(UINT a, D3DDEVTYPE t, D3DCAPS9 *c) override;
     STDMETHODIMP_(HMONITOR) GetAdapterMonitor(UINT a) override { POINT p = { 0, 0 }; return a ? NULL : MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY); }
@@ -934,7 +934,7 @@ STDMETHODIMP Device::MultiplyTransform(D3DTRANSFORMSTATETYPE t, const D3DMATRIX 
 {
     G; int i = matrix_of(t); if (i < 0) return D3D_OK; const D3DMATRIX &b = st.tr[i]; D3DMATRIX r;
     for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) r.m[y][x] = m->m[y][0] * b.m[0][x] + m->m[y][1] * b.m[1][x] + m->m[y][2] * b.m[2][x] + m->m[y][3] * b.m[3][x];
-    return SetTransform(t, &r);
+    StateBlock *o = rec; rec = NULL; HRESULT hr = SetTransform(t, &r); rec = o; return hr;      /* this one is never recorded */
 }
 STDMETHODIMP Device::SetViewport(const D3DVIEWPORT9 *v)
 {
@@ -963,7 +963,7 @@ STDMETHODIMP Device::LightEnable(DWORD i, BOOL on)
 }
 STDMETHODIMP Device::SetClipPlane(DWORD i, const float *f)
 {
-    G; if (i > 5) BAD; if (rec) { memcpy(rec->st.clip[i], f, 16); rec->m.clip |= 1u << i; return D3D_OK; }
+    G; if (i > 5) return D3D_OK; if (rec) { memcpy(rec->st.clip[i], f, 16); rec->m.clip |= 1u << i; return D3D_OK; }
     if (memcmp(st.clip[i], f, 16)) { memcpy(st.clip[i], f, 16); uint32_t *p = cmd(X3D_C_CLIP, 5); p[0] = i; memcpy(p + 1, f, 16); } return D3D_OK;
 }
 HRESULT Device::set_rt(unsigned i, Surface *s)
@@ -984,7 +984,7 @@ HRESULT Device::set_ds(Surface *s)
 /* ---------- the device: drawing ---------- */
 STDMETHODIMP Device::Clear(DWORD n, const D3DRECT *r, DWORD f, D3DCOLOR c, float z, DWORD s)
 {
-    G; if (!n && r) return D3D_OK; if (n && !r) BAD; if ((f & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !ds) BAD;
+    G; if (!n && r) return D3D_OK; if (n && !r) n = 0; if ((f & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !ds) BAD;
     for (;;) { unsigned k = n > 1000 ? 1000 : n; uint32_t *p = cmd(X3D_C_CLEAR, 4 + k * 4); p[0] = f; p[1] = c; memcpy(p + 2, &z, 4); p[3] = s; if (k) memcpy(p + 4, r, k * 16); n -= k; r += k; if (!n) break; }
     return D3D_OK;
 }
@@ -1015,7 +1015,7 @@ STDMETHODIMP Device::DrawIndexedPrimitiveUP(D3DPRIMITIVETYPE t, UINT m, UINT nv,
     G; unsigned is = f == D3DFMT_INDEX32 ? 4 : 2, vb = nv * s, ib = corners(t, n) * is, va = (vb + 3) & ~3, all = va + ((ib + 3) & ~3); if (!st.decl && !st.vs) BAD; if (!ib || !vb || !i || !v) return D3D_OK; drawing();
     bool big = all > 4096; uint32_t *p = big ? far_cmd(X3D_C_DRAW_UP, 7) : cmd(X3D_C_DRAW_UP, 7 + all / 4); p[0] = t; p[1] = n; p[2] = s; p[3] = va; p[4] = ib; p[5] = is; p[6] = m;
     char *o = big ? (char *)malloc(all) : (char *)(p + 7); memcpy(o, (const char *)v + m * s, vb); memcpy(o + va, i, ib); if (big) { send(o, all, 1, 1, all, all); free(o); }
-    after_up(s); StateBlock *r = rec; rec = NULL; SetIndices(NULL); rec = r; return D3D_OK;
+    after_up(0); StateBlock *r = rec; rec = NULL; SetIndices(NULL); rec = r; return D3D_OK;
 }
 
 /* ---------- the device: making things ---------- */
@@ -1054,11 +1054,11 @@ Surface *Device::new_surface(unsigned w, unsigned h, DWORD usage, D3DFORMAT f, D
 }
 STDMETHODIMP Device::CreateRenderTarget(UINT w, UINT h, D3DFORMAT f, D3DMULTISAMPLE_TYPE m, DWORD q, BOOL l, IDirect3DSurface9 **s, HANDLE *)
 {
-    G; if (!s) BAD; *s = NULL; if (!sizes_ok(w, h, 1, f) || !(fmt_use(f) & 2) || q > 0 || !((unsigned)m < 3 || m == D3DMULTISAMPLE_4_SAMPLES)) BAD; *s = new_surface(w, h, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, m, q, l); (*s)->AddRef(); return D3D_OK;
+    G; if (!s) BAD; *s = NULL; if (!sizes_ok(w, h, 1, f) || !(fmt_use(f) & 2) || (q > 0 && m != D3DMULTISAMPLE_NONE) || !((unsigned)m < 3 || m == D3DMULTISAMPLE_4_SAMPLES)) BAD; *s = new_surface(w, h, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, m, q, l); (*s)->AddRef(); return D3D_OK;
 }
 STDMETHODIMP Device::CreateDepthStencilSurface(UINT w, UINT h, D3DFORMAT f, D3DMULTISAMPLE_TYPE m, DWORD q, BOOL, IDirect3DSurface9 **s, HANDLE *)
 {
-    G; if (!s) BAD; *s = NULL; if (!sizes_ok(w, h, 1, f) || !is_depth(f) || q > 0 || !((unsigned)m < 3 || m == D3DMULTISAMPLE_4_SAMPLES)) BAD; *s = new_surface(w, h, D3DUSAGE_DEPTHSTENCIL, f, D3DPOOL_DEFAULT, m, q, f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32F_LOCKABLE); (*s)->AddRef(); return D3D_OK;
+    G; if (!s) BAD; *s = NULL; if (!sizes_ok(w, h, 1, f) || !is_depth(f) || (q > 0 && m != D3DMULTISAMPLE_NONE) || !((unsigned)m < 3 || m == D3DMULTISAMPLE_4_SAMPLES)) BAD; *s = new_surface(w, h, D3DUSAGE_DEPTHSTENCIL, f, D3DPOOL_DEFAULT, m, q, f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32F_LOCKABLE); (*s)->AddRef(); return D3D_OK;
 }
 STDMETHODIMP Device::CreateOffscreenPlainSurface(UINT w, UINT h, D3DFORMAT f, D3DPOOL p, IDirect3DSurface9 **s, HANDLE *x)
 {
@@ -1238,13 +1238,14 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM a, LPARAM b)
 }
 void Device::hook(HWND w)
 {
-    if (!w || win == w) return; unhook(); win = w; Hooked *h = (Hooked *)GetPropA(w, prop);
+    if (!w || win == w) return; unhook(); win = w; DWORD whose = 0; GetWindowThreadProcessId(w, &whose); if (whose != GetCurrentProcessId()) return;       /* the desktop, for example */
+    Hooked *h = (Hooked *)GetPropA(w, prop);
     if (!h) { h = (Hooked *)calloc(1, sizeof *h); h->wide = IsWindowUnicode(w); SetPropA(w, prop, (HANDLE)h); h->proc = (WNDPROC)(h->wide ? SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)window_proc) : SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)window_proc)); }
     h->dev = this; wide = h->wide;
 }
 void Device::unhook()
 {
-    if (!win) return; HWND w = win; win = NULL; Hooked *h = (Hooked *)GetPropA(w, prop); if (!h || h->dev != this) return;
+    if (!win) return; HWND w = win; win = NULL; DWORD whose = 0; GetWindowThreadProcessId(w, &whose); if (whose != GetCurrentProcessId()) return; Hooked *h = (Hooked *)GetPropA(w, prop); if (!h || h->dev != this) return;
     h->dev = NULL; if ((h->wide ? GetWindowLongPtrW(w, GWLP_WNDPROC) : GetWindowLongPtrA(w, GWLP_WNDPROC)) != (LONG_PTR)window_proc) return;        /* the program has put another one before it: it stays and only passes on */
     if (h->wide) SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)h->proc); else SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)h->proc); RemovePropA(w, prop); free(h);
 }
@@ -1417,10 +1418,10 @@ STDMETHODIMP D3D::CheckDeviceType(UINT a, D3DDEVTYPE t, D3DFORMAT d, D3DFORMAT b
 }
 STDMETHODIMP D3D::CheckDeviceFormat(UINT a, D3DDEVTYPE t, D3DFORMAT m, DWORD u, D3DRESOURCETYPE r, D3DFORMAT f)
 {
-    if (a) BAD; if (t != D3DDEVTYPE_HAL) return D3DERR_NOTAVAILABLE; unsigned use = fmt_use(f);
+    if (a || m == D3DFMT_UNKNOWN) BAD; if (t != D3DDEVTYPE_HAL || !(screen_format(m) || m == D3DFMT_X1R5G5B5 || m == D3DFMT_A2R10G10B10)) return D3DERR_NOTAVAILABLE; unsigned use = fmt_use(f);
     if (r == D3DRTYPE_VERTEXBUFFER || r == D3DRTYPE_INDEXBUFFER) return f == D3DFMT_VERTEXDATA || f == D3DFMT_INDEX16 || f == D3DFMT_INDEX32 ? D3D_OK : D3DERR_NOTAVAILABLE;
     if (is_depth(f)) {
-        bool surface = f == D3DFMT_D16 || f == D3DFMT_D24S8 || f == D3DFMT_D24X8 || f == D3DFMT_D32 || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32F_LOCKABLE, texture = f == D3DFMT_D16 || f == D3DFMT_D24S8 || f == D3DFMT_D24X8 || f == FCC('I', 'N', 'T', 'Z');
+        bool surface = f == D3DFMT_D16 || f == D3DFMT_D24S8 || f == D3DFMT_D24X8 || f == D3DFMT_D16_LOCKABLE || f == D3DFMT_D32F_LOCKABLE, texture = f == D3DFMT_D16 || f == D3DFMT_D24S8 || f == D3DFMT_D24X8 || f == FCC('I', 'N', 'T', 'Z');
         if (u & (D3DUSAGE_RENDERTARGET | D3DUSAGE_AUTOGENMIPMAP | D3DUSAGE_QUERY_SRGBREAD | D3DUSAGE_QUERY_SRGBWRITE)) return D3DERR_NOTAVAILABLE; return (r == D3DRTYPE_SURFACE ? surface : r == D3DRTYPE_TEXTURE ? texture : false) ? D3D_OK : D3DERR_NOTAVAILABLE;
     }
     if (!(use & 1) || (u & D3DUSAGE_DEPTHSTENCIL)) return D3DERR_NOTAVAILABLE;

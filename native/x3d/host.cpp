@@ -631,18 +631,22 @@ static void colour_of(DWORD c, float *f) { f[0] = (c >> 16 & 255) / 255.f; f[1] 
 
 void Device9::clear(const uint32_t *p, unsigned n)
 {
-    DWORD flags = p[0]; float c[4], z = fl(p[2]); colour_of(p[1], c); unsigned rects = n > 4 ? (n - 4) / 4 : 0; const LONG *r = (const LONG *)(p + 4); if (dirty & D_RT) targets(); Tex *first = NULL; unsigned fp = 0; for (int i = 0; i < 4 && !first; i++) if (rt[i]) { first = rt[i]; fp = rt_part[i]; } if (!first) { first = ds; fp = ds_part; } if (!first) return;
-    LONG w = first->lw(fp), h = first->lh(fp), x0 = vp.X, y0 = vp.Y, x1 = vp.X + vp.Width, y1 = vp.Y + vp.Height; if (rs[D3DRS_SCISSORTESTENABLE]) { x0 = max(x0, sc.left); y0 = max(y0, sc.top); x1 = min(x1, sc.right); y1 = min(y1, sc.bottom); } if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x0 >= x1 || y0 >= y1) return; bool srgb = rs[D3DRS_SRGBWRITEENABLE] & 1;
-    std::vector<D3D11_RECT> l; if (!rects) { D3D11_RECT q = { x0, y0, x1, y1 }; l.push_back(q); } for (unsigned i = 0; i < rects; i++) { D3D11_RECT q = { max(r[i * 4], x0), max(r[i * 4 + 1], y0), min(r[i * 4 + 2], x1), min(r[i * 4 + 3], y1) }; if (q.left < q.right && q.top < q.bottom) l.push_back(q); } if (l.empty()) return;
-    auto whole = [&](LONG W, LONG H) { for (auto &q : l) if (q.left <= 0 && q.top <= 0 && q.right >= W && q.bottom >= H) return true; return false; }; bool all = whole(w, h);
+    DWORD flags = p[0]; float c[4], z = fl(p[2]); colour_of(p[1], c); unsigned rects = n > 4 ? (n - 4) / 4 : 0; const LONG *r = (const LONG *)(p + 4); if (dirty & D_RT) targets(); bool srgb = rs[D3DRS_SRGBWRITEENABLE] & 1; if (z < 0) z = 0; if (z > 1) z = 1;
+    LONG x0 = vp.X, y0 = vp.Y, x1 = vp.X + vp.Width, y1 = vp.Y + vp.Height; if (rs[D3DRS_SCISSORTESTENABLE]) { x0 = max(x0, sc.left); y0 = max(y0, sc.top); x1 = min(x1, sc.right); y1 = min(y1, sc.bottom); }
+    /* The viewport, the scissors and the rectangles cut it, and each surface its own size. True: that is all of it */
+    std::vector<D3D11_RECT> l; auto parts = [&](LONG W, LONG H) {
+        l.clear(); LONG a = min(x1, W), b = min(y1, H); for (unsigned i = 0; i < (rects ? rects : 1); i++) { D3D11_RECT q = { x0, y0, a, b }; if (rects) { q.left = max(r[i * 4], x0); q.top = max(r[i * 4 + 1], y0); q.right = min(r[i * 4 + 2], a); q.bottom = min(r[i * 4 + 3], b); } if (q.left < q.right && q.top < q.bottom) l.push_back(q); }
+        for (auto &q : l) if (q.left <= 0 && q.top <= 0 && q.right >= W && q.bottom >= H) return true; return false;
+    };
     if (flags & D3DCLEAR_TARGET) for (int i = 0; i < 4; i++) if (rt[i]) {
-        ID3D11RenderTargetView *v = twins ? tw[i].big->target(0, srgb) : rt[i]->target(rt_part[i], srgb); if (!v) continue; rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true;
-        if (all) ctx->ClearRenderTargetView(v, c); else if (ctx1) ctx1->ClearView(v, c, l.data(), l.size()); else { unsigned W = twins ? tw[i].big->w : w, H = twins ? tw[i].big->h : h; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, t = {}; quad_draw(v, NULL, W, H, a, t, NULL, false, c, 0, NULL, 0, NULL); } AFTER_QUAD(*this); }
+        ID3D11RenderTargetView *v = twins ? tw[i].big->target(0, srgb) : rt[i]->target(rt_part[i], srgb); if (!v) continue; unsigned w = rt[i]->lw(rt_part[i]), h = rt[i]->lh(rt_part[i]); bool all = parts(w, h); if (l.empty()) continue; rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true;
+        if (all) ctx->ClearRenderTargetView(v, c); else if (ctx1) ctx1->ClearView(v, c, l.data(), l.size()); else { if (twins) { w = tw[i].big->w; h = tw[i].big->h; } for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, t = {}; quad_draw(v, NULL, w, h, a, t, NULL, false, c, 0, NULL, 0, NULL); } AFTER_QUAD(*this); }
     }
     if ((flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && ds) {
-        Tex *t = small_ds ? substitute(first, fp) : ds; if (!t) return; unsigned part = t == ds ? ds_part : 0; ID3D11DepthStencilView *v = t->depth(part); if (!v) return; LONG W = t->lw(part), H = t->lh(part);
-        if (whole(W, H)) ctx->ClearDepthStencilView(v, (flags & D3DCLEAR_ZBUFFER ? D3D11_CLEAR_DEPTH : 0) | (flags & D3DCLEAR_STENCIL ? D3D11_CLEAR_STENCIL : 0), z < 0 ? 0 : z > 1 ? 1 : z, p[3]);
-        else { DepthKey k; memset(&k, 0, sizeof k); k.z = k.write = (flags & D3DCLEAR_ZBUFFER) != 0; k.func = 8; k.st = (flags & D3DCLEAR_STENCIL) != 0; k.fail = k.zfail = k.pass = k.cfail = k.czfail = k.cpass = 3; k.sfunc = k.cfunc = 8; k.mask = k.wmask = 255; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, n0 = {}; quad_draw(NULL, v, W, H, a, n0, NULL, false, NULL, z < 0 ? 0 : z > 1 ? 1 : z, depth_state(k), p[3] & 255, NULL); } AFTER_QUAD(*this); }
+        Tex *first = NULL, *t = ds; unsigned part = ds_part; if (small_ds) { unsigned fp = 0; for (int i = 0; i < 4 && !first; i++) if (rt[i]) { first = rt[i]; fp = rt_part[i]; } if (!first) return; t = substitute(first, fp); part = 0; }
+        ID3D11DepthStencilView *v = t ? t->depth(part) : NULL; if (!v) return; LONG W = t->lw(part), H = t->lh(part);
+        if (parts(W, H)) ctx->ClearDepthStencilView(v, (flags & D3DCLEAR_ZBUFFER ? D3D11_CLEAR_DEPTH : 0) | (flags & D3DCLEAR_STENCIL ? D3D11_CLEAR_STENCIL : 0), z, p[3]);
+        else if (!l.empty()) { DepthKey k; memset(&k, 0, sizeof k); k.z = k.write = (flags & D3DCLEAR_ZBUFFER) != 0; k.func = 8; k.st = (flags & D3DCLEAR_STENCIL) != 0; k.fail = k.zfail = k.pass = k.cfail = k.czfail = k.cpass = 3; k.sfunc = k.cfunc = 8; k.mask = k.wmask = 255; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, n0 = {}; quad_draw(NULL, v, W, H, a, n0, NULL, false, NULL, z, depth_state(k), p[3] & 255, NULL); } AFTER_QUAD(*this); }
     }
 }
 /* One level or side of a texture, to read from */
