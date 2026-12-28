@@ -1,2 +1,27 @@
-64|our|device|100|,test_set_palette,test_pinned_buffers,test_npot_textures,test_vidmem_accounting,test_volume_locking,test_update_texture_pool,test_update_volumetexture,test_create_rt_ds_fail,test_lockbox_invalid,test_shared_handle,test_pixel_format,test_begin_end_state_block,test_shader_constant_apply,test_vdecl_apply,test_resource_type,test_mipmap_lock,test_writeonly_resource,test_lost_device,test_resource_priority,test_swapchain_parameters,test_check_device_format,test_miptree_layout,test_get_render_target_data,test_render_target_device_mismatch,test_format_unknown,test_destroyed_window,test_lockable_backbuffer,test_clip_planes_limits,test_swapchain_multisample_reset,test_stretch_rect,test_device_caps,test_resource_access,test_multiply_transform,test_vertex_buffer_read_write,test_get_display_mode,test_multi_adapter,test_shader_validator,test_creation_parameters,test_cursor_clipping,test_window_position,||
-# Mon Dec 28 00:24:18 UTC 2026
+64|our|d3d9ex|15|,test_qi_base_to_ex,|
+64|our|d3d9ex|15|,test_qi_ex_to_base,|
+64|our|d3d9ex|15|,test_swapchain_get_displaymode_ex,|
+64|our|d3d9ex|15|,test_get_adapter_luid,|
+64|our|d3d9ex|15|,test_get_adapter_displaymode_ex,|
+64|our|d3d9ex|15|,test_create_depth_stencil_surface_ex,|
+64|our|d3d9ex|15|,test_user_memory,|
+64|our|d3d9ex|15|,test_reset,|
+64|our|d3d9ex|15|,test_reset_ex,|
+64|our|d3d9ex|15|,test_reset_resources,|
+64|our|d3d9ex|15|,test_vidmem_accounting,|
+64|our|d3d9ex|15|,test_user_memory_getdc,|
+64|our|d3d9ex|15|,test_lost_device,|
+64|our|d3d9ex|15|,test_unsupported_shaders,|
+64|our|d3d9ex|15|,test_wndproc,|
+64|our|d3d9ex|15|,test_wndproc_windowed,|
+64|our|d3d9ex|15|,test_window_style,|
+64|our|d3d9ex|15|,test_swapchain_parameters,|
+64|our|d3d9ex|15|,test_backbuffer_resize,|
+64|our|d3d9ex|15|,test_format_unknown,|
+64|our|d3d9ex|15|,test_device_caps,|
+64|our|d3d9ex|15|,test_frame_latency,|
+64|our|d3d9ex|15|,test_resource_access,|
+64|our|d3d9ex|15|,test_sysmem_draw,|
+64|our|d3d9ex|15|,test_pinned_buffers,|
+64|our|d3d9ex|15|,test_desktop_window,|
+# Mon Dec 28 00:26:23 UTC 2026
