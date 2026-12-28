@@ -1,4 +1,2 @@
-# the finished package of build 94: Direct3D 8, 9 and 11 with Proton in both ways, the mouse in games and films, the Steam client (with saved code)
-turbo|3000|split.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
-turbo|900|mouse.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
-turbo|1500|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=st.bin|c
+# build 94: the Wine of the distribution in Mint
+turbo|1200|plain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_VIDEO_MB=640|c
