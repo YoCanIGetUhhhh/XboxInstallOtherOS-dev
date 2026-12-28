@@ -440,10 +440,13 @@ static void queue_push(const UwpEvent *ev)
     qemu_bh_schedule(g_input_bh);
 }
 
+unsigned uwp_clicks;                /* read by cpu_answer_step(), see native/tcg/names.c.inc */
+
 static void set_button(int mask, InputButton btn, int want)
 {
     bool now = (g_buttons_down & mask) != 0;
     if (want && !now) {
+        qatomic_inc(&uwp_clicks);
         qemu_input_queue_btn(NULL, btn, true);
         g_buttons_down |= mask;
     } else if (!want && now) {
