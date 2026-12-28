@@ -18,6 +18,6 @@ jobs:
             $env:ONLY = $f[4]; $env:SKIP = $f[5]; $env:WINETEST_DEBUG = '1'
             Write-Host "XFF === $l"; $p = Start-Process -FilePath "$PWD\$dir\t.exe" -ArgumentList $f[2] -WorkingDirectory "$PWD\$dir" -RedirectStandardOutput "$dir\out.txt" -RedirectStandardError "$dir\err.txt" -PassThru
             $p | Wait-Process -Timeout ([int]$f[3]) -ErrorAction SilentlyContinue; if (!$p.HasExited) { Write-Host 'XFF not ended in time'; $p.Kill() } else { Write-Host ("XFF ended with 0x{0:x}" -f $p.ExitCode) }
-            Start-Sleep 1; $o = Get-Content $dir\out.txt; $o | Select-String 'Test failed|tests executed|^==|skipped|x3d:' | Group-Object Line | ForEach-Object { Write-Host "XFF $($_.Count) $($_.Name)" }
+            Start-Sleep 1; $o = Get-Content $dir\out.txt; $o | Select-String 'Test failed|tests executed|^==|skipped|x3d:' | Select-Object -First 1200 | ForEach-Object { Write-Host "XFF 1 $($_.Line)" }
             Get-Content $dir\err.txt | Group-Object | Select-Object -First 60 | ForEach-Object { Write-Host "XFF err $($_.Count) $($_.Name)" }; Write-Host "XFF last: $($o | Select-Object -Last 1)"
           }
