@@ -12,3 +12,4 @@ with open(src, "rb") as f, open(dst, "r+b") as o:
         n += len(b)
     o.truncate(n)
 print("disk of %.1f GB unpacked" % (n / 2**30))
+if n % 2**30: sys.exit("::error::the disk is not complete, the download was cut off: start this run again")
