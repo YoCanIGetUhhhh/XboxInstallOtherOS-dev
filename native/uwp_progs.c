@@ -11,6 +11,7 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/atomic.h"
+#include "qemu/cutils.h"
 #include "qemu/processor.h"
 #include "qemu/error-report.h"
 #include "cpu.h"
