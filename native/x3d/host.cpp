@@ -793,6 +793,7 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
 /* ---------- The work: in the thread of the graphics library with its device, or (tests) in a thread and with a device of our own ---------- */
 static X3DBlock *head, **tail = &head; static std::map<uint32_t, Device9 *> devices; static ID3DDeviceContextState *mine;
 /* Draws what is there, but not much longer than this time. Returns after how many ms it wants to be called again, -1: when there is something new. */
+static std::map<uint32_t, int64_t> last_call;                                       /* when each program called for the last time, by the clock of Linux */
 static int work(double budget)
 {
     double begin = now_ms(), now = begin; bool late = false;
@@ -802,7 +803,7 @@ static int work(double budget)
         X3DBlock *b; { Guard g; X3DBlock **q = &head; while (*q) { auto d = devices.find((*q)->device); if (d == devices.end() || !d->second->busy()) break; q = &(*q)->next; } b = *q; if (b && late) return 0; if (b) { *q = b->next; if (!b->next) tail = q; } }
         if (!b) break;
         Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) counts.longest = t; complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
-        { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); } } free(b); now = now_ms(); late = now - begin > budget;
+        { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); last_call.erase(b->device); } } free(b); now = now_ms(); late = now - begin > budget;
     }
     double soon = asked.empty() ? 1e9 : 1; for (auto &d : devices) if (!d.second->coming.empty()) soon = min(soon, max(d.second->coming.front().due - now, 0.0)); if (!asked.empty()) ctx->Flush();
     return soon > 1e8 ? -1 : (int)ceil(soon);
@@ -853,7 +854,7 @@ int x3dh_query(uint32_t device, uint32_t id, uint64_t *value) { Guard g; auto a 
 int x3dh_pictures(X3DPicture *p, int most) { Guard g; int n = 0; for (auto &o : outs) if (o.second.on && n < most) p[n++] = o.second.p; return n; }
 
 /* ---- For the engine: see struct X3DHost ---- */
-static std::map<uint32_t, int64_t> last_call; static volatile LONG running;        /* when each program called for the last time, by the clock of Linux */
+static volatile LONG running;
 static int t_start(void *device) { int r = x3dh_start(device); if (r) InterlockedExchange(&running, 1); return r; }
 static int t_run(int ms, int *something_new)
 {

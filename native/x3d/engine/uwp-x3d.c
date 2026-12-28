@@ -62,15 +62,21 @@ static const char fs_text[] =
     "precision highp float; precision highp int; precision highp sampler2D;\n"
     "uniform sampler2D desk, pic; uniform vec2 size; uniform vec4 area, from; uniform vec3 key; uniform int flip, full;\n"
     "in vec2 at; out vec4 o;\n"
-    "bool here(ivec2 p) {\n"
+    /* How much of the picture is to be seen here: 0 nothing, less than 1 in the shadow of another window (the colour is only darker then) */
+    "float seen(ivec2 p) {\n"
     "    if (flip != 0) p.y = int(size.y) - 1 - p.y;\n"
-    "    vec3 d = abs(texelFetch(desk, clamp(p, ivec2(0), ivec2(size) - 1), 0).rgb - key); return max(d.x, max(d.y, d.z)) < 0.003;\n"
+    "    vec3 c = texelFetch(desk, clamp(p, ivec2(0), ivec2(size) - 1), 0).rgb; float s = min(c.r / key.r, 1.0); vec3 d = abs(c - key * s);\n"
+    "    return s > 0.2 && max(d.x, max(d.y, d.z)) < (s > 0.995 ? 0.003 : 0.011) ? s : 0.0;\n"
     "}\n"
     "void main() {\n"
+    "    ivec2 p = ivec2(floor(at)); float s = seen(p);\n"
     /* A window that Proton shows larger has a last line and a last column with a mixture of colours */
-    "    ivec2 p = ivec2(floor(at)); if (!here(p) && (full == 0 || !(here(p - ivec2(1, 0)) || here(p - ivec2(0, 1)) || here(p - ivec2(1, 1))))) discard;\n"
+    "    if (s == 0.0) {\n"
+    "        if (full == 0 || max(seen(p - ivec2(1, 0)), max(seen(p - ivec2(0, 1)), seen(p - ivec2(1, 1)))) == 0.0) discard;\n"
+    "        s = 1.0;\n"
+    "    }\n"
     "    vec2 k = (at - area.xy) / (area.zw - area.xy);\n"
-    "    o = vec4(k == clamp(k, 0.0, 1.0) ? texture(pic, mix(from.xy, from.zw, k)).rgb : vec3(0.0), 1.0);\n"
+    "    o = vec4(k == clamp(k, 0.0, 1.0) ? texture(pic, mix(from.xy, from.zw, k)).rgb * s : vec3(0.0), 1.0);\n"
     "}\n";
 
 void uwp_x3d_say(const char *text)

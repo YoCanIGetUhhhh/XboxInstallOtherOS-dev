@@ -150,7 +150,8 @@ static void *cpu_times_thread(void *opaque)
 """), ("""        if (uwp_main_busy) {
             cpu_where_add(main_does, in, fn, 0, 1);
         }
-""", """        if (uwp_main_busy) {
+""", """        cpu_answer_step(now.clock, gpu != 0, uwp_main_busy);
+        if (uwp_main_busy) {
             cpu_where_add(main_does, in, fn, 0, 1);
             run = uwp_main_seq == seq ? run + 1 : 1;
             seq = uwp_main_seq;
@@ -187,6 +188,7 @@ static void *cpu_times_thread(void *opaque)
                 cpu_where_line("in this longest work", gl_long);
                 cpu_where_min = 50;
                 gl_long_n = 0;
+                cpu_answer_line();
                 cpu_task_line("the programs", now.steps - names_from);
                 if (now.clock - gpu_since > 3 * NANOSECONDS_PER_SECOND) {
                     fprintf(stderr, "graphics: %u commands have waited for %d s\\n", uwp_gpu_open,
@@ -201,6 +203,7 @@ static void *cpu_times_thread(void *opaque)
 """, """    cpu_programs_line();
     cpu_long_line(cpu_long_main, "main");
     cpu_long_line(cpu_long_gpu, "graphics");
+    cpu_answer_line();
     cpu_task_line("last minute, the programs", now.steps - names_from);
     cpu_memory_line();
     rcu_unregister_thread();

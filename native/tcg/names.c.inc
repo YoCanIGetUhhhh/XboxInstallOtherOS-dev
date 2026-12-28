@@ -44,7 +44,74 @@ static int cpu_task_looks, cpu_task_searches;
 static struct {
     char name[TASK_NAME];
     unsigned n;
+    unsigned answer;                    /* ... of these after a click */
 } cpu_task_names[TASK_NAMES];
+
+/*
+ * How soon does Linux answer?  The time from a press of a mouse button, while the picture stands still, to each new picture of the next
+ * 1.5 seconds, and which programs work in this time: this tells why a menu opens late.
+ */
+#define ANSWER_TIME     (1500 * SCALE_MS)
+static int64_t cpu_answer_from;
+static unsigned cpu_answer_steps, cpu_answer_gpu, cpu_answer_main;
+static char cpu_answers[400];
+
+static void cpu_answer_step(int64_t clock, bool gpu, bool main)
+{
+    extern unsigned uwp_clicks, cpu_times_pictures;
+    static unsigned clicks, pictures;
+    static int64_t picture;
+    unsigned c = qatomic_read(&uwp_clicks), p = qatomic_read(&cpu_times_pictures);
+    size_t at = strlen(cpu_answers);
+
+    if (cpu_answer_from) {
+        cpu_answer_steps++;
+        cpu_answer_gpu += gpu;
+        cpu_answer_main += main;
+        if (p != pictures && at < sizeof(cpu_answers) - 12) {
+            snprintf(cpu_answers + at, sizeof(cpu_answers) - at, " %d", (int)((clock - cpu_answer_from) / SCALE_MS));
+        }
+        if (clock - cpu_answer_from > ANSWER_TIME) {
+            cpu_answer_from = 0;
+        }
+    } else if (c != clicks && clock - picture > 300 * SCALE_MS && at < sizeof(cpu_answers) - 90) {
+        cpu_answer_from = clock;
+        pstrcat(cpu_answers, sizeof(cpu_answers), at ? ";" : "");
+    }
+    picture = p != pictures ? clock : picture;
+    clicks = c;
+    pictures = p;
+}
+
+static void cpu_answer_line(void)
+{
+    char s[400];
+    int pos = 0;
+
+    if (cpu_answers[0] && cpu_answer_steps) {
+        for (int k = 0; k < 9; k++) {
+            int best = 0;
+            unsigned part;
+
+            for (int i = 1; i < TASK_NAMES; i++) {
+                best = cpu_task_names[i].answer > cpu_task_names[best].answer ? i : best;
+            }
+            part = (100ull * cpu_task_names[best].answer + cpu_answer_steps / 2) / cpu_answer_steps;
+            if (part < 2) {
+                break;
+            }
+            pos += snprintf(s + pos, sizeof(s) - pos, "%s %u%%", pos ? "," : "", part);
+            pos += snprintf(s + pos, sizeof(s) - pos, " %s", cpu_task_names[best].name);
+            cpu_task_names[best].answer = 0;
+        }
+        fprintf(stderr, "time, new pictures after a click, in ms:%s; meanwhile (100%% is one CPU):%s, graphics thread %u%%, main thread %u%%\n",
+                cpu_answers, pos ? s : " nothing", 100 * cpu_answer_gpu / cpu_answer_steps, 100 * cpu_answer_main / cpu_answer_steps);
+        fflush(stderr);
+    }
+    cpu_answers[0] = 0;
+    cpu_answer_from = 0;
+    cpu_answer_steps = cpu_answer_gpu = cpu_answer_main = 0;
+}
 
 /* Read the memory of the guest at a virtual address of its kernel, only RAM.  Called with the RCU lock. */
 static bool cpu_task_read(CPUState *cs, vaddr addr, void *buf, size_t len)
@@ -236,6 +303,7 @@ static void cpu_task_look(CPUState *cs)
             pstrcpy(cpu_task_names[i].name, TASK_NAME, i == TASK_NAMES - 1 ? "others" : name);
         }
         cpu_task_names[i].n++;
+        cpu_task_names[i].answer += cpu_answer_from != 0;
     }
 }
 
