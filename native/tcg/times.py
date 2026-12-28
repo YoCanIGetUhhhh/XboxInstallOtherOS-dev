@@ -312,12 +312,27 @@ extern volatile unsigned uwp_draws, uwp_gl_cmd;
 extern struct uwp_gl_count {
     unsigned n, us, max;
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+extern struct uwp_gl_moved {
+    unsigned n;
+    unsigned long long bytes, us;
+} uwp_gl_moved[3];
+extern unsigned uwp_gl_lists;
+void uwp_gl_kinds_text(char *s, int size, double pictures);
 extern unsigned uwp_present_early, uwp_present_again;    /* see native/patch_egl_for_angle.py */
 #else
 static volatile unsigned uwp_draws, uwp_gl_cmd;
 static struct uwp_gl_count {
     unsigned n, us, max;
 } uwp_gl_made, uwp_gl_first, uwp_gl_slow;
+static struct uwp_gl_moved {
+    unsigned n;
+    unsigned long long bytes, us;
+} uwp_gl_moved[3];
+static unsigned uwp_gl_lists;
+static void uwp_gl_kinds_text(char *s, int size, double pictures)
+{
+    *s = 0;
+}
 static unsigned uwp_present_early, uwp_present_again;
 #endif
 #ifdef _WIN32
@@ -472,6 +487,40 @@ static void cpu_programs_line(void)
 }
 
 #ifdef _WIN32
+void uwp_x3d_line(void);        /* ui/uwp-x3d.c, see native/x3d */
+#endif
+
+/* What the programs give to the graphics card and read back, for each picture on the screen */
+static void cpu_moved_line(const CPUTimes *a, const CPUTimes *b)
+{
+    static struct uwp_gl_moved last[3];
+    static unsigned lists;
+    struct uwp_gl_moved now[3];
+    unsigned l = uwp_gl_lists;
+    double k = b->pictures - a->pictures, n[3], mb[3], ms[3];
+    char text[500];
+
+    memcpy(now, uwp_gl_moved, sizeof(now));
+    for (int i = 0; k && i < 3; i++) {
+        n[i] = (now[i].n - last[i].n) / k;
+        mb[i] = (now[i].bytes - last[i].bytes) / k / 1048576;
+        ms[i] = (now[i].us - last[i].us) / k / 1000;
+    }
+    if (k) {
+        fprintf(stderr, "graphics, for each picture: %.0f draws, %.1f lists of commands; given %.2f MB of pictures in %.1f pieces (%.1f ms) "
+                "and %.3f MB of corners and the like in %.1f pieces (%.1f ms), read back %.2f MB in %.1f pieces (%.1f ms)\n",
+                (b->draws - a->draws) / k, (l - lists) / k, mb[1], n[1], ms[1], mb[0], n[0], ms[0], mb[2], n[2], ms[2]);
+        uwp_gl_kinds_text(text, sizeof(text), k);
+        if (*text) {
+            fprintf(stderr, "graphics, pictures given and read back, how many for each picture:%s\n", text);
+        }
+        fflush(stderr);
+    }
+    memcpy(last, now, sizeof(last));
+    lists = l;
+}
+
+#ifdef _WIN32
 /* In util/main-loop.c, see native/patch_qemu_mainloop.py */
 extern unsigned uwp_loop_rounds, uwp_tick_waits, uwp_net_looks, uwp_net_count, uwp_net_most, uwp_net_why[6];
 extern int64_t uwp_net_ns;
@@ -607,7 +656,7 @@ static void *cpu_times_thread(void *opaque)
         }
         now.gpu += gpu != 0;
         if (gpu) {
-            cpu_where_add(gpu_does, gpu == 1 ? "other" : "gpu", (void *)(uintptr_t)(gpu == 1 ? 0 : gpu), 0, 1);
+            cpu_where_add(gpu_does, gpu == 1 ? "other" : gpu == 2 ? "straight drawing" : "gpu", (void *)(uintptr_t)(gpu <= 2 ? 0 : gpu), 0, 1);
         }
         if (gpu == 0x207) {
             cpu_gl_add(gl_does, uwp_gl_cmd);
@@ -646,6 +695,10 @@ static void *cpu_times_thread(void *opaque)
 #endif
                 cpu_where_line("the graphics thread did", gpu_does);
                 cpu_where_line("its drawing commands", gl_does);
+                cpu_moved_line(&last, &now);
+#ifdef _WIN32
+                uwp_x3d_line();
+#endif
                 cpu_programs_line();
             }
             last = now;

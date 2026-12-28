@@ -71,14 +71,18 @@ In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set
 
 At every start the app also hands Linux a few settings for Steam and Proton, so there is nothing to type: `PROTON_USE_XALIA=0` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=65535` (Steam does not close at "Install"). This works in systems with systemd 252 or newer, such as Linux Mint 22 and 27, Ubuntu 24.04 and Debian 12 and 13. They are in memory only (`/run/xbox-vm`). What you set yourself in `~/.profile` wins.
 
-Windows games with Direct3D 8 or 9 use the graphics chip in Steam and Lutris, also without any setting: when Proton copies its own library for them, it gets a small one of the app, which loads the one of Wine (OpenGL). Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.
+Windows games with **Direct3D 9** hand their pictures straight to the graphics chip of the console, in Steam, in Lutris and in plain Wine, also without any setting. When Proton copies its own library for them, it gets a small one of the app, which loads the driver out of the app (`native/x3d`). This is much faster than the way through OpenGL. If a game looks wrong with it, turn off "Straight drawing for Windows games" in Settings: then Wine's own library draws with OpenGL, as before.
+
+Games with Direct3D 8 and DirectDraw go through Wine and OpenGL. Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.
+
+If a Windows game closes by itself, the log of the app has lines that begin with `game:`. They say which program it was, what picture it wanted and where the error was.
 
 - **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
   ```
   sudo sed -i '/^MESA_GL/d' /etc/environment
   ```
 - A program that refuses to start without OpenGL 3.3 can get it for itself: `MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 program`
-- Windows games with **DirectDraw or Direct3D up to version 9** (up to about 2010) work with Wine. Games that need Direct3D 10 or newer do not.
+- Windows games with **DirectDraw or Direct3D up to version 9** (up to about 2010) work with Wine.
 - To install Wine and Lutris in Debian, Ubuntu or Linux Mint, paste this into a Terminal (`wine64` and `wine32` are both needed):
   ```
   sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install lutris wine wine64 wine32:i386

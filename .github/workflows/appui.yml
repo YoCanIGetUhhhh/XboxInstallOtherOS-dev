@@ -35,7 +35,7 @@ jobs:
           def dlls(z):
               have = {os.path.basename(f).lower() for f in glob.glob("*.dll")}
               for m in z.namelist():
-                  if (m.lower().endswith(".dll") and "/" not in m and (m.lower().startswith(("qemu", "lib", "d3dcompiler")))) or m.startswith("pc-bios"): z.extract(m, ".")
+                  if (m.lower().endswith(".dll") and "/" not in m and (m.lower().startswith(("qemu", "lib", "d3dcompiler", "x3d")))) or m.startswith("pc-bios"): z.extract(m, ".")
           for f in glob.glob("package/**/*.*", recursive=True):
               if os.path.splitext(f)[1].lower() == ".msix" or (f.lower().endswith(".appx") and "XboxVmHost" in os.path.basename(f)):
                   z = zipfile.ZipFile(f); print(f, len(z.namelist())); print([m for m in z.namelist() if m.lower().endswith(".dll")]); dlls(z)
