@@ -60,6 +60,7 @@ enum {
     X3D_C_NEW_SHADER,       /* handle, kind (0 vertex, 1 pixel), words of the program */
     X3D_C_NEW_QUERY,        /* handle, type */
     X3D_C_FREE,             /* handle */
+    X3D_C_LOD,              /* handle, the largest level that may be used */
     X3D_C_PUT_TEXTURE,      /* handle, part, x, y, z, width, height, depth, bytes per line; lines without gaps */
     X3D_C_PUT_BUFFER,       /* handle, offset, bytes, 1: the rest of the buffer is not needed any more; data */
     X3D_C_STRETCH,          /* handle, part, RECT, handle, part, RECT, filter */

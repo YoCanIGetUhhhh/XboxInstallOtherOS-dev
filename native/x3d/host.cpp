@@ -94,7 +94,7 @@ static void line_out(int cv, const uint8_t *s, uint8_t *d, unsigned n)
 struct Thing { int type; virtual ~Thing() {} explicit Thing(int t) : type(t) {} };
 enum { T_TEX = 1, T_BUF, T_DECL, T_PROG, T_QUERY };
 struct Tex : Thing {
-    unsigned kind = 0, w = 0, h = 0, d = 0, levels = 0, faces = 1, samples = 1; DWORD usage = 0; const Fmt *f = NULL; bool autogen = false, old_mips = false, shadow = false;
+    unsigned kind = 0, w = 0, h = 0, d = 0, levels = 0, faces = 1, samples = 1; DWORD usage = 0; const Fmt *f = NULL; bool autogen = false, old_mips = false, shadow = false; unsigned lod = 0;
     ID3D11Resource *res = NULL, *flat = NULL; ID3D11ShaderResourceView *srv[2] = {}; bool flat_old = true;      /* flat: the same with one sample for each dot */
     std::vector<ID3D11RenderTargetView *> rtv; std::vector<ID3D11DepthStencilView *> dsv;
     Tex() : Thing(T_TEX) {}
@@ -103,7 +103,7 @@ struct Tex : Thing {
     unsigned lw(unsigned part) const { unsigned v = w >> (part & 15); return v ? v : 1; }
     unsigned lh(unsigned part) const { unsigned v = h >> (part & 15); return v ? v : 1; }
     unsigned ld(unsigned part) const { unsigned v = kind == 2 ? d >> (part & 15) : 1; return v ? v : 1; }
-    bool make(); ID3D11ShaderResourceView *view(bool srgb); ID3D11RenderTargetView *target(unsigned part, bool srgb); ID3D11DepthStencilView *depth(unsigned part); void use_for_reading();
+    bool make(); ID3D11ShaderResourceView *view(bool srgb); ID3D11RenderTargetView *target(unsigned part, bool srgb); ID3D11DepthStencilView *depth(unsigned part, bool only_read = false); void use_for_reading();
 };
 struct Buf : Thing { ID3D11Buffer *b = NULL; unsigned size = 0, isize = 0; bool dynamic = false, fresh = true; std::vector<uint8_t> copy; Buf() : Thing(T_BUF) {} ~Buf() override { drop(b); } };       /* copy: of indices, for fans */
 struct Decl : Thing { std::vector<D3DVERTEXELEMENT9> e; bool flat = false; uint32_t serial = 0; Decl() : Thing(T_DECL) {} };       /* flat: the positions are places on the screen already */
@@ -122,7 +122,7 @@ bool Tex::make()
         if (FAILED(hr) && samples > 1) { t.SampleDesc.Count = samples = 1; if (f->depth) t.BindFlags |= D3D11_BIND_SHADER_RESOURCE; hr = dev->CreateTexture2D(&t, NULL, (ID3D11Texture2D **)&res); }
     }
     if (FAILED(hr)) { say("no texture: kind %u, %ux%ux%u, %u levels, format %lu, usage %lx: 0x%lx", kind, w, h, d, levels, f->f, usage, (unsigned long)hr); return false; }
-    rtv.assign(faces * levels * 2, NULL); dsv.assign(faces * levels, NULL); shadow = f->depth && f->f != MAKEFOURCC('I', 'N', 'T', 'Z') && (kind == 0); return true;
+    rtv.assign(faces * levels * 2, NULL); dsv.assign(faces * levels * 2, NULL); shadow = f->depth && f->f != MAKEFOURCC('I', 'N', 'T', 'Z') && (kind == 0); return true;
 }
 ID3D11ShaderResourceView *Tex::view(bool srgb)
 {
@@ -138,9 +138,9 @@ ID3D11RenderTargetView *Tex::target(unsigned part, bool srgb)
     if (samples > 1) v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS; else if (faces == 1) { v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D; v.Texture2D.MipSlice = part & 15; } else { v.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY; v.Texture2DArray.MipSlice = part & 15; v.Texture2DArray.FirstArraySlice = part >> 4; v.Texture2DArray.ArraySize = 1; }
     HRESULT hr = dev->CreateRenderTargetView(res, &v, &t); if (FAILED(hr)) ONCE("cannot draw into format %lu: 0x%lx", f->f, (unsigned long)hr); return t;
 }
-ID3D11DepthStencilView *Tex::depth(unsigned part)
+ID3D11DepthStencilView *Tex::depth(unsigned part, bool only_read)
 {
-    if (!res || !f->depth) return NULL; ID3D11DepthStencilView *&t = dsv[sub(part)]; if (t) return t; D3D11_DEPTH_STENCIL_VIEW_DESC v; memset(&v, 0, sizeof v); v.Format = f->depth;
+    if (!res || !f->depth) return NULL; ID3D11DepthStencilView *&t = dsv[sub(part) * 2 + only_read]; if (t) return t; D3D11_DEPTH_STENCIL_VIEW_DESC v; memset(&v, 0, sizeof v); v.Format = f->depth; if (only_read) v.Flags = D3D11_DSV_READ_ONLY_DEPTH | (f->depth == F_(D24_UNORM_S8_UINT) ? D3D11_DSV_READ_ONLY_STENCIL : 0);
     if (samples > 1) v.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DMS; else if (faces == 1) { v.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D; v.Texture2D.MipSlice = part & 15; } else { v.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY; v.Texture2DArray.MipSlice = part & 15; v.Texture2DArray.FirstArraySlice = part >> 4; v.Texture2DArray.ArraySize = 1; }
     HRESULT hr = dev->CreateDepthStencilView(res, &v, &t); if (FAILED(hr)) ONCE("no depth view of format %lu: 0x%lx", f->f, (unsigned long)hr); return t;
 }
@@ -291,6 +291,8 @@ struct Device9 {
     D3DMATRIX tr[266]; std::map<uint32_t, LightAt> lights; D3DMATERIAL9 mat; D3DVIEWPORT9 vp; RECT sc; float clip[6][4]; Tex *rt[4]; uint32_t rt_part[4]; Tex *ds; uint32_t ds_part;
     /* what is in use now */
     VVar *vv = NULL; PVar *pv = NULL; GVar *gv = NULL; CBuf cvf, cvi, cvb, cvx, cpf, cpi, cpb, cpx, cpx2; std::string vkey, pkey; float fix[256][4]; bool flat = false; unsigned samplers_of_ps = 0; uint32_t kinds_of_ps = 0; UINT prim = D3DPT_TRIANGLELIST; Tex *used_ds = NULL; bool small_ds = false; std::map<uint64_t, Tex *> other_ds;
+    struct Twin { Tex *of = NULL, *big = NULL; uint32_t part = 0; } tw[4]; bool twins = false; Tex *tw_ds = NULL; uint32_t tw_part = 0; std::map<std::string, Tex *> bigs;        /* larger targets, see targets() */
+    void untwin(); void settle(Tex *t) { if (twins) for (auto &x : tw) if (x.of == t) { untwin(); return; } }
     ID3D11Buffer *up_vb = NULL, *up_ib = NULL; unsigned up_vsize = 0, up_isize = 0, up_vat = 0, up_iat = 0; Shown shown; std::deque<Coming> coming; double last_due = 0; bool arrive(double now); bool busy() const { return coming.size() >= 2; } std::map<uint32_t, ID3D11Query *> open_queries;
 
     explicit Device9(uint32_t i) : id(i) { memset(tex, 0, sizeof tex); memset(st, 0, sizeof st); ib = NULL; decl = NULL; vs = ps = NULL; memset(rt, 0, sizeof rt); memset(rt_part, 0, sizeof rt_part); ds = NULL; ds_part = 0; reset(); }
@@ -300,6 +302,7 @@ struct Device9 {
     void add(uint32_t h, Thing *t) { if (h >= 1u << 22) { delete t; return; } if (h >= things.size()) things.resize(h + 256); if (things[h]) forget(h); things[h] = t; }
     void forget(uint32_t h);
     void set_rs(DWORD s, DWORD v); void clear(const uint32_t *p, unsigned n); bool ready(UINT type); void draw(UINT type, UINT start, UINT count); void draw_indexed(const uint32_t *p); void draw_up(const uint32_t *p, const uint8_t *data, size_t have);
+    void zrange(float &lo, float &hi) const { lo = vp.MinZ >= 0 ? vp.MinZ <= 1 ? vp.MinZ : 1 : 0; hi = vp.MaxZ >= lo + 0.001f ? vp.MaxZ : lo + 0.001f; if (hi > 1) hi = 1; }
     void targets(); Tex *substitute(Tex *first, unsigned fp); void fixed_constants(); void vertex_program(); void pixel_program(); void constants(); void textures(); FixedVS fixed_vs_key(); FixedPS fixed_ps_key(); void stretch(const uint32_t *p); void fill(const uint32_t *p); void present(const uint32_t *p); void read(const uint32_t *p);
     void put_texture(const uint32_t *p, const uint8_t *data, size_t have); void put_buffer(const uint32_t *p, const uint8_t *data, size_t have); bool run(const uint32_t *p, unsigned words, const uint8_t *data, size_t data_size);       /* true: that was the end */
 };
@@ -320,13 +323,13 @@ void Device9::forget(uint32_t h)
 {
     if (h >= things.size() || !things[h]) return; Thing *t = things[h]; things[h] = NULL;
     for (int i = 0; i < 20; i++) if (tex[i] == t) { tex[i] = NULL; dirty_tex |= 1u << i; } for (auto &s : st) if (s.b == t) { s.b = NULL; dirty |= D_VB; } if (ib == t) { ib = NULL; dirty |= D_IB; } if (decl == t) { decl = NULL; dirty |= D_VS; } if (vs == t) { vs = NULL; dirty |= D_VS; } if (ps == t) { ps = NULL; dirty |= D_PS; }
-    for (int i = 0; i < 4; i++) if (rt[i] == t) { rt[i] = NULL; dirty |= D_RT; } if (ds == t) { ds = NULL; dirty |= D_RT; } if (used_ds == t) used_ds = NULL; delete t;
+    for (int i = 0; i < 4; i++) if (rt[i] == t) { rt[i] = NULL; dirty |= D_RT; } if (ds == t) { ds = NULL; dirty |= D_RT; } if (used_ds == t) used_ds = NULL; for (auto &x : tw) if (x.of == t) x.of = NULL; if (tw_ds == t) { untwin(); tw_ds = NULL; } delete t;
 }
 void Device9::set_rs(DWORD s, DWORD v)
 {
     if (s > 255 || rs[s] == v) return; rs[s] = v;
     switch (s) {
-    case D3DRS_ZENABLE: dirty |= D_DEPTH | D_RT; break; case D3DRS_ZWRITEENABLE: case D3DRS_ZFUNC: case D3DRS_STENCILFAIL: case D3DRS_STENCILZFAIL: case D3DRS_STENCILPASS: case D3DRS_STENCILFUNC: case D3DRS_STENCILREF: case D3DRS_STENCILMASK: case D3DRS_STENCILWRITEMASK: case D3DRS_TWOSIDEDSTENCILMODE:
+    case D3DRS_ZENABLE: dirty |= D_DEPTH | D_RT; break; case D3DRS_ZWRITEENABLE: if (ds) for (Tex *t : tex) if (t == ds) dirty |= D_RT; /* fall through */ case D3DRS_ZFUNC: case D3DRS_STENCILFAIL: case D3DRS_STENCILZFAIL: case D3DRS_STENCILPASS: case D3DRS_STENCILFUNC: case D3DRS_STENCILREF: case D3DRS_STENCILMASK: case D3DRS_STENCILWRITEMASK: case D3DRS_TWOSIDEDSTENCILMODE:
     case D3DRS_CCW_STENCILFAIL: case D3DRS_CCW_STENCILZFAIL: case D3DRS_CCW_STENCILPASS: case D3DRS_CCW_STENCILFUNC: dirty |= D_DEPTH; break; case D3DRS_STENCILENABLE: dirty |= D_DEPTH | D_RT; break;
     case D3DRS_FILLMODE: case D3DRS_CULLMODE: case D3DRS_DEPTHBIAS: case D3DRS_SLOPESCALEDEPTHBIAS: case D3DRS_MULTISAMPLEANTIALIAS: case D3DRS_ANTIALIASEDLINEENABLE: case D3DRS_CLIPPING: case D3DRS_SCISSORTESTENABLE: dirty |= D_RAST | D_PS; break;
     case D3DRS_ALPHABLENDENABLE: case D3DRS_SRCBLEND: case D3DRS_DESTBLEND: case D3DRS_BLENDOP: case D3DRS_BLENDFACTOR: case D3DRS_SEPARATEALPHABLENDENABLE: case D3DRS_SRCBLENDALPHA: case D3DRS_DESTBLENDALPHA: case D3DRS_BLENDOPALPHA: case D3DRS_COLORWRITEENABLE: case D3DRS_COLORWRITEENABLE1: case D3DRS_COLORWRITEENABLE2: case D3DRS_COLORWRITEENABLE3: case D3DRS_MULTISAMPLEMASK: dirty |= D_BLEND; break;
@@ -344,18 +347,37 @@ void Device9::set_rs(DWORD s, DWORD v)
 Tex *Device9::substitute(Tex *first, unsigned fp)       /* a depth buffer as large as the target */
 {
     uint64_t k = first->lw(fp) | (uint64_t)first->lh(fp) << 16 | (uint64_t)first->samples << 32 | (uint64_t)(uint32_t)ds->f->depth << 40; Tex *&o = other_ds[k];
-    if (!o) { o = new Tex; o->kind = 3; o->w = first->lw(fp); o->h = first->lh(fp); o->d = o->levels = 1; o->samples = first->samples; o->usage = D3DUSAGE_DEPTHSTENCIL; o->f = ds->f; if (!o->make()) { delete o; o = NULL; } } return o;
+    if (!o) {
+        o = new Tex; o->kind = 3; o->w = first->lw(fp); o->h = first->lh(fp); o->d = o->levels = 1; o->samples = first->samples; o->usage = D3DUSAGE_DEPTHSTENCIL; o->f = ds->f; if (!o->make()) { delete o; o = NULL; return NULL; }
+        ID3D11DepthStencilView *v = o->depth(0); if (v) ctx->ClearDepthStencilView(v, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+    }
+    return o;
+}
+/* Direct3D 9 draws into a small target with a large depth buffer, Direct3D 11 wants both to have the same size. So a target as large as the
+   depth buffer is used, the picture is copied into its corner before and back after it. */
+void Device9::untwin()
+{
+    if (!twins) return; twins = false; ctx->OMSetRenderTargets(0, NULL, NULL); dirty |= D_RT;
+    for (auto &t : tw) { if (t.of && t.of->res && t.big) { D3D11_BOX b = { 0, 0, 0, t.of->lw(t.part), t.of->lh(t.part), 1 }; ctx->CopySubresourceRegion(t.of->res, t.of->sub(t.part), 0, 0, 0, t.big->res, 0, &b); } t.of = NULL; }
 }
 void Device9::targets()
 {
-    ID3D11RenderTargetView *v[4] = {}; ID3D11DepthStencilView *z = NULL; Tex *first = NULL; unsigned n = 0, fp = 0; bool srgb = rs[D3DRS_SRGBWRITEENABLE] & 1;
-    for (int i = 0; i < 4; i++) if (rt[i]) { v[i] = rt[i]->target(rt_part[i], srgb); if (v[i]) { n = i + 1; if (!first) { first = rt[i]; fp = rt_part[i]; } rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true; } }
-    used_ds = ds; small_ds = false; unsigned part = ds_part; bool needed = rs[D3DRS_ZENABLE] || rs[D3DRS_STENCILENABLE];
-    if (ds && first && (ds->lw(part) != first->lw(fp) || ds->lh(part) != first->lh(fp) || ds->samples != first->samples)) {
-        used_ds = NULL; small_ds = true;        /* Direct3D 11 wants the same size: another one, whose content nobody else sees */
-        if (needed) { used_ds = substitute(first, fp); part = 0; }
+    ID3D11RenderTargetView *v[4] = {}; ID3D11DepthStencilView *z = NULL; Tex *first = NULL; unsigned n = 0, fp = 0, part = ds_part; bool srgb = rs[D3DRS_SRGBWRITEENABLE] & 1, needed = rs[D3DRS_ZENABLE] || rs[D3DRS_STENCILENABLE];
+    for (int i = 0; i < 4 && !first; i++) if (rt[i] && rt[i]->res && !rt[i]->f->depth) { first = rt[i]; fp = rt_part[i]; }
+    bool other = ds && ds->res && first && (ds->lw(part) != first->lw(fp) || ds->lh(part) != first->lh(fp) || ds->samples != first->samples), big = other && ds->samples == 1 && first->samples == 1 && ds->lw(part) >= first->lw(fp) && ds->lh(part) >= first->lh(fp);
+    if (twins) { bool same = big && tw_ds == ds && tw_part == ds_part; for (int i = 0; i < 4 && same; i++) same = tw[i].of == rt[i] && (!rt[i] || tw[i].part == rt_part[i]); if (!same) untwin(); }
+    if (big && needed && !twins) {
+        ctx->OMSetRenderTargets(0, NULL, NULL); twins = true; tw_ds = ds; tw_part = ds_part;
+        for (int i = 0; i < 4; i++) {
+            Tex *t = rt[i]; if (!t || !t->res || t->f->depth) { tw[i].of = NULL; if (t) twins = false; continue; } Bytes k; k.add(i); k.add(t->f->f); k.add(ds->lw(part)); k.add(ds->lh(part)); Tex *&o = bigs[k.s];
+            if (!o) { o = new Tex; o->kind = 3; o->w = ds->lw(part); o->h = ds->lh(part); o->d = o->levels = 1; o->usage = D3DUSAGE_RENDERTARGET; o->f = t->f; if (!o->make()) { delete o; o = NULL; } } tw[i].of = t; tw[i].part = rt_part[i]; tw[i].big = o; if (!o) { twins = false; continue; }
+            D3D11_BOX b = { 0, 0, 0, t->lw(rt_part[i]), t->lh(rt_part[i]), 1 }; ctx->CopySubresourceRegion(o->res, 0, 0, 0, 0, t->res, t->sub(rt_part[i]), &b);
+        }
+        if (!twins) for (auto &x : tw) x.of = NULL;
     }
-    if (used_ds) z = used_ds->depth(part); ctx->OMSetRenderTargets(n, v, z); dirty &= ~D_RT; dirty |= D_DEPTH | D_RAST; dirty_tex = 0xfffff;
+    for (int i = 0; i < 4; i++) if (rt[i]) { v[i] = twins ? tw[i].big->target(0, srgb) : rt[i]->target(rt_part[i], srgb); if (v[i]) { n = i + 1; rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true; } }
+    used_ds = ds; small_ds = false; if (other && !twins) { used_ds = NULL; small_ds = !big; if (needed) { small_ds = true; used_ds = substitute(first, fp); part = 0; } }
+    if (used_ds) { bool read = false; if (used_ds == ds) for (Tex *t : tex) if (t == ds) read = true; z = used_ds->depth(part, read && !((rs[D3DRS_ZENABLE] && rs[D3DRS_ZWRITEENABLE]) || rs[D3DRS_STENCILENABLE])); } ctx->OMSetRenderTargets(n, v, z); dirty &= ~D_RT; dirty |= D_DEPTH | D_RAST; dirty_tex = 0xfffff;
 }
 
 /* ---- The fixed functions ---- */
@@ -474,8 +496,8 @@ void Device9::constants()
         if ((dirty & D_PB) && pv->nb) { memcpy(t, psb, sizeof psb); for (auto &c : pv->own[2]) if (c.RegIndex < 16) memcpy((BOOL *)t + c.RegIndex, c.Value, 4); ID3D11Buffer *b = cpb.put(t, sizeof psb); ctx->PSSetConstantBuffers(2, 1, &b); }
     }
     if (dirty & D_VX) {
-        ShaderConv::VSCBExtension x; memset(&x, 0, sizeof x); float w = vp.Width ? vp.Width : 1, h = vp.Height ? vp.Height : 1, z = vp.MaxZ - vp.MinZ; x.vViewPortScale[0] = 1 / w; x.vViewPortScale[1] = -1 / h; float mn = fl(rs[D3DRS_POINTSIZE_MIN]), mx = fl(rs[D3DRS_POINTSIZE_MAX]), s = fl(rs[D3DRS_POINTSIZE]); if (!(mn >= 1)) mn = 1; if (!(mx <= 256)) mx = 256; if (!(s >= 0 && s < 100000)) s = 1; x.vPointSize[0] = s; x.vPointSize[1] = mn; x.vPointSize[2] = mx;
-        x.vScreenToClipOffset[0] = .5f - (w / 2 + vp.X); x.vScreenToClipOffset[1] = .5f - (h / 2 + vp.Y); x.vScreenToClipOffset[2] = -vp.MinZ; x.vScreenToClipScale[0] = 2 / w; x.vScreenToClipScale[1] = -2 / h; x.vScreenToClipScale[2] = z != 0 ? 1 / z : 0;
+        ShaderConv::VSCBExtension x; memset(&x, 0, sizeof x); float w = vp.Width ? vp.Width : 1, h = vp.Height ? vp.Height : 1, lo, hi; zrange(lo, hi); float z = hi - lo; x.vViewPortScale[0] = 1 / w; x.vViewPortScale[1] = -1 / h; float mn = fl(rs[D3DRS_POINTSIZE_MIN]), mx = fl(rs[D3DRS_POINTSIZE_MAX]), s = fl(rs[D3DRS_POINTSIZE]); if (!(mn >= 1)) mn = 1; if (!(mx <= 256)) mx = 256; if (!(s >= 0 && s < 100000)) s = 1; x.vPointSize[0] = s; x.vPointSize[1] = mn; x.vPointSize[2] = mx;
+        x.vScreenToClipOffset[0] = .5f - (w / 2 + vp.X); x.vScreenToClipOffset[1] = .5f - (h / 2 + vp.Y); x.vScreenToClipOffset[2] = -lo; x.vScreenToClipScale[0] = 2 / w; x.vScreenToClipScale[1] = -2 / h; x.vScreenToClipScale[2] = z != 0 ? 1 / z : 0;
         for (int i = 0; i < 6; i++) {
             if (vs) memcpy(x.vClipPlanes[i], clip[i], 16);       /* with a program the planes are in the space behind it */
             else if (rs[D3DRS_CLIPPLANEENABLE] >> i & 1) {       /* else in the space of the world: turn them with the inverse of view x projection */
@@ -503,11 +525,11 @@ void Device9::textures()
     unsigned need = samplers_of_ps | 0xf0000;
     for (unsigned m = dirty_tex & need; m; m &= m - 1) {
         unsigned i = __builtin_ctz(m); Tex *t = tex[i]; ID3D11ShaderResourceView *v = NULL;
-        if (t) { bool bound = t == used_ds && (rs[D3DRS_ZWRITEENABLE] && rs[D3DRS_ZENABLE]); for (Tex *r : rt) if (r == t && t->levels == 1 && t->kind != 1) bound = true; if (!bound) { t->use_for_reading(); v = t->view(ss[i][D3DSAMP_SRGBTEXTURE] & 1); } }
+        if (t) { bool bound = t == used_ds && ((rs[D3DRS_ZWRITEENABLE] && rs[D3DRS_ZENABLE]) || rs[D3DRS_STENCILENABLE]); for (Tex *r : rt) if (r == t && t->levels == 1 && t->kind != 1) bound = true; if (!bound) { t->use_for_reading(); v = t->view(ss[i][D3DSAMP_SRGBTEXTURE] & 1); } }
         if (!v && i < 16) v = nothing(kinds_of_ps >> (i * 2) & 3); if (i < 16) ctx->PSSetShaderResources(i, 1, &v); else ctx->VSSetShaderResources(i - 16, 1, &v); dirty_tex &= ~(1u << i);
     }
     for (unsigned m = dirty_samp & need; m; m &= m - 1) {
-        unsigned i = __builtin_ctz(m); const DWORD *s = ss[i]; SampKey k; memset(&k, 0, sizeof k); k.u = s[1]; k.v = s[2]; k.w = s[3]; k.border = s[4]; k.mag = s[5]; k.min = s[6]; k.mip = s[7]; k.bias = fl(s[8]); if (!(k.bias > -100 && k.bias < 100)) k.bias = 0; k.top = s[9]; k.aniso = k.min == D3DTEXF_ANISOTROPIC || k.mag == D3DTEXF_ANISOTROPIC ? s[10] : 1; k.compare = tex[i] && tex[i]->shadow; if (k.u != 4 && k.v != 4 && k.w != 4) k.border = 0;
+        unsigned i = __builtin_ctz(m); const DWORD *s = ss[i]; SampKey k; memset(&k, 0, sizeof k); k.u = s[1]; k.v = s[2]; k.w = s[3]; k.border = s[4]; k.mag = s[5]; k.min = s[6]; k.mip = s[7]; k.bias = fl(s[8]); if (!(k.bias > -100 && k.bias < 100)) k.bias = 0; k.top = k.mip == D3DTEXF_NONE ? 0 : s[9]; if (tex[i] && tex[i]->lod > k.top) k.top = tex[i]->lod; k.aniso = k.min == D3DTEXF_ANISOTROPIC || k.mag == D3DTEXF_ANISOTROPIC ? s[10] : 1; k.compare = tex[i] && tex[i]->shadow; if (k.u != 4 && k.v != 4 && k.w != 4) k.border = 0;
         ID3D11SamplerState *x = samp_state(k); if (i < 16) ctx->PSSetSamplers(i, 1, &x); else ctx->VSSetSamplers(i - 16, 1, &x); dirty_samp &= ~(1u << i);
     }
 }
@@ -517,7 +539,7 @@ bool Device9::ready(UINT type)
 {
     if (type != prim) { bool a = type == D3DPT_POINTLIST, b = prim == D3DPT_POINTLIST, c = type >= D3DPT_TRIANGLELIST, d = prim >= D3DPT_TRIANGLELIST; prim = type; if (a != b || (c != d && rs[D3DRS_FILLMODE] == D3DFILL_POINT)) dirty |= D_PS | (vs ? 0 : D_VS); }
     if (dirty & D_RT) targets(); if (dirty & D_VS) vertex_program(); if (!vv || !vv->ok) return false; if (dirty & D_PS) pixel_program(); if (!pv || !pv->ok) return false;
-    if (dirty & D_VP) { D3D11_VIEWPORT v = { (float)vp.X, (float)vp.Y, (float)vp.Width, (float)vp.Height, vp.MinZ < 0 ? 0 : vp.MinZ > 1 ? 1 : vp.MinZ, vp.MaxZ < 0 ? 0 : vp.MaxZ > 1 ? 1 : vp.MaxZ }; if (v.MaxDepth < v.MinDepth) v.MaxDepth = v.MinDepth; ctx->RSSetViewports(1, &v); dirty &= ~D_VP; }
+    if (dirty & D_VP) { D3D11_VIEWPORT v = { (float)vp.X, (float)vp.Y, (float)vp.Width, (float)vp.Height, 0, 1 }; zrange(v.MinDepth, v.MaxDepth); ctx->RSSetViewports(1, &v); dirty &= ~D_VP; }
     if (dirty & D_SC) { ctx->RSSetScissorRects(1, &sc); dirty &= ~D_SC; }
     if (dirty & D_BLEND) {
         BlendKey k; memset(&k, 0, sizeof k); k.on = rs[D3DRS_ALPHABLENDENABLE] != 0; k.src = k.srca = 2; k.dst = k.dsta = 1; k.op = k.opa = 1;
@@ -531,7 +553,7 @@ bool Device9::ready(UINT type)
         ctx->OMSetDepthStencilState(depth_state(k), rs[D3DRS_STENCILREF] & 255); dirty &= ~D_DEPTH;
     }
     if (dirty & D_RAST) {
-        RastKey k; memset(&k, 0, sizeof k); k.fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 2 : 3; k.cull = rs[D3DRS_CULLMODE]; k.clip = rs[D3DRS_CLIPPING] && !flat; k.scissor = rs[D3DRS_SCISSORTESTENABLE] != 0; k.ms = rs[D3DRS_MULTISAMPLEANTIALIAS] != 0; k.aa = rs[D3DRS_ANTIALIASEDLINEENABLE] != 0; k.bias = fl(rs[D3DRS_DEPTHBIAS]); k.slope = fl(rs[D3DRS_SLOPESCALEDEPTHBIAS]); if (!(k.bias > -1000 && k.bias < 1000)) k.bias = 0; if (!(k.slope > -1000 && k.slope < 1000)) k.slope = 0;
+        RastKey k; memset(&k, 0, sizeof k); k.fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 2 : 3; k.cull = rs[D3DRS_CULLMODE]; k.clip = rs[D3DRS_CLIPPING] != 0; k.scissor = rs[D3DRS_SCISSORTESTENABLE] != 0; k.ms = rs[D3DRS_MULTISAMPLEANTIALIAS] != 0; k.aa = rs[D3DRS_ANTIALIASEDLINEENABLE] != 0; k.bias = fl(rs[D3DRS_DEPTHBIAS]); k.slope = fl(rs[D3DRS_SLOPESCALEDEPTHBIAS]); if (!(k.bias > -1000 && k.bias < 1000)) k.bias = 0; if (!(k.slope > -1000 && k.slope < 1000)) k.slope = 0;
         k.depth_bits = used_ds ? used_ds->f->depth == F_(D16_UNORM) ? 16 : used_ds->f->depth == F_(D32_FLOAT) ? 32 : 24 : 24; ctx->RSSetState(rast_state(k)); dirty &= ~D_RAST;
     }
     if (dirty & D_VB) { ID3D11Buffer *b[16]; UINT s[16], o[16]; for (int i = 0; i < 16; i++) { b[i] = st[i].b ? st[i].b->b : NULL; s[i] = st[i].stride; o[i] = st[i].offset; } ctx->IASetVertexBuffers(0, 16, b, s, o); dirty &= ~D_VB; }
@@ -599,13 +621,18 @@ static void colour_of(DWORD c, float *f) { f[0] = (c >> 16 & 255) / 255.f; f[1] 
 
 void Device9::clear(const uint32_t *p, unsigned n)
 {
-    DWORD flags = p[0]; float c[4], z = fl(p[2]); colour_of(p[1], c); unsigned rects = n > 4 ? (n - 4) / 4 : 0; const LONG *r = (const LONG *)(p + 4); if (dirty & D_RT) targets(); Tex *first = NULL; unsigned fp = 0; for (int i = 0; i < 4 && !first; i++) if (rt[i]) { first = rt[i]; fp = rt_part[i]; } if (!first) { first = used_ds; fp = ds_part; } if (!first) return;
-    LONG w = first->lw(fp), h = first->lh(fp), x0 = vp.X, y0 = vp.Y, x1 = vp.X + vp.Width, y1 = vp.Y + vp.Height; if (rs[D3DRS_SCISSORTESTENABLE]) { x0 = max(x0, sc.left); y0 = max(y0, sc.top); x1 = min(x1, sc.right); y1 = min(y1, sc.bottom); } if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x0 >= x1 || y0 >= y1) return; bool all = !rects && x0 <= 0 && y0 <= 0 && x1 >= w && y1 >= h, srgb = rs[D3DRS_SRGBWRITEENABLE] & 1;
-    std::vector<D3D11_RECT> l; if (!rects) { D3D11_RECT q = { x0, y0, x1, y1 }; l.push_back(q); } for (unsigned i = 0; i < rects; i++) { D3D11_RECT q = { max(r[i * 4], x0), max(r[i * 4 + 1], y0), min(r[i * 4 + 2], x1), min(r[i * 4 + 3], y1) }; if (q.left < q.right && q.top < q.bottom) { l.push_back(q); if (q.left <= 0 && q.top <= 0 && q.right >= w && q.bottom >= h) all = true; } } if (l.empty()) return;
-    if (flags & D3DCLEAR_TARGET) for (int i = 0; i < 4; i++) if (rt[i]) { ID3D11RenderTargetView *v = rt[i]->target(rt_part[i], srgb); if (!v) continue; rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true; if (all) ctx->ClearRenderTargetView(v, c); else if (ctx1) ctx1->ClearView(v, c, l.data(), l.size()); else for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, t = {}; quad_draw(v, NULL, w, h, a, t, NULL, false, c, 0, NULL, 0, NULL); AFTER_QUAD(*this); } }
+    DWORD flags = p[0]; float c[4], z = fl(p[2]); colour_of(p[1], c); unsigned rects = n > 4 ? (n - 4) / 4 : 0; const LONG *r = (const LONG *)(p + 4); if (dirty & D_RT) targets(); Tex *first = NULL; unsigned fp = 0; for (int i = 0; i < 4 && !first; i++) if (rt[i]) { first = rt[i]; fp = rt_part[i]; } if (!first) { first = ds; fp = ds_part; } if (!first) return;
+    LONG w = first->lw(fp), h = first->lh(fp), x0 = vp.X, y0 = vp.Y, x1 = vp.X + vp.Width, y1 = vp.Y + vp.Height; if (rs[D3DRS_SCISSORTESTENABLE]) { x0 = max(x0, sc.left); y0 = max(y0, sc.top); x1 = min(x1, sc.right); y1 = min(y1, sc.bottom); } if (x1 > w) x1 = w; if (y1 > h) y1 = h; if (x0 >= x1 || y0 >= y1) return; bool srgb = rs[D3DRS_SRGBWRITEENABLE] & 1;
+    std::vector<D3D11_RECT> l; if (!rects) { D3D11_RECT q = { x0, y0, x1, y1 }; l.push_back(q); } for (unsigned i = 0; i < rects; i++) { D3D11_RECT q = { max(r[i * 4], x0), max(r[i * 4 + 1], y0), min(r[i * 4 + 2], x1), min(r[i * 4 + 3], y1) }; if (q.left < q.right && q.top < q.bottom) l.push_back(q); } if (l.empty()) return;
+    auto whole = [&](LONG W, LONG H) { for (auto &q : l) if (q.left <= 0 && q.top <= 0 && q.right >= W && q.bottom >= H) return true; return false; }; bool all = whole(w, h);
+    if (flags & D3DCLEAR_TARGET) for (int i = 0; i < 4; i++) if (rt[i]) {
+        ID3D11RenderTargetView *v = twins ? tw[i].big->target(0, srgb) : rt[i]->target(rt_part[i], srgb); if (!v) continue; rt[i]->flat_old = true; if (!(rt_part[i] & 15)) rt[i]->old_mips = true;
+        if (all) ctx->ClearRenderTargetView(v, c); else if (ctx1) ctx1->ClearView(v, c, l.data(), l.size()); else { unsigned W = twins ? tw[i].big->w : w, H = twins ? tw[i].big->h : h; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, t = {}; quad_draw(v, NULL, W, H, a, t, NULL, false, c, 0, NULL, 0, NULL); } AFTER_QUAD(*this); }
+    }
     if ((flags & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && ds) {
-        Tex *t = used_ds ? used_ds : small_ds ? substitute(first, fp) : ds; if (!t) return; unsigned part = t == ds ? ds_part : 0; ID3D11DepthStencilView *v = t->depth(part); if (!v) return; if (all || (LONG)t->lw(part) != w) ctx->ClearDepthStencilView(v, (flags & D3DCLEAR_ZBUFFER ? D3D11_CLEAR_DEPTH : 0) | (flags & D3DCLEAR_STENCIL ? D3D11_CLEAR_STENCIL : 0), z < 0 ? 0 : z > 1 ? 1 : z, p[3]);
-        else { DepthKey k; memset(&k, 0, sizeof k); k.z = k.write = (flags & D3DCLEAR_ZBUFFER) != 0; k.func = 8; k.st = (flags & D3DCLEAR_STENCIL) != 0; k.fail = k.zfail = k.pass = k.cfail = k.czfail = k.cpass = 3; k.sfunc = k.cfunc = 8; k.mask = k.wmask = 255; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, n0 = {}; quad_draw(NULL, v, w, h, a, n0, NULL, false, NULL, z, depth_state(k), p[3] & 255, NULL); } AFTER_QUAD(*this); }
+        Tex *t = small_ds ? substitute(first, fp) : ds; if (!t) return; unsigned part = t == ds ? ds_part : 0; ID3D11DepthStencilView *v = t->depth(part); if (!v) return; LONG W = t->lw(part), H = t->lh(part);
+        if (whole(W, H)) ctx->ClearDepthStencilView(v, (flags & D3DCLEAR_ZBUFFER ? D3D11_CLEAR_DEPTH : 0) | (flags & D3DCLEAR_STENCIL ? D3D11_CLEAR_STENCIL : 0), z < 0 ? 0 : z > 1 ? 1 : z, p[3]);
+        else { DepthKey k; memset(&k, 0, sizeof k); k.z = k.write = (flags & D3DCLEAR_ZBUFFER) != 0; k.func = 8; k.st = (flags & D3DCLEAR_STENCIL) != 0; k.fail = k.zfail = k.pass = k.cfail = k.czfail = k.cpass = 3; k.sfunc = k.cfunc = 8; k.mask = k.wmask = 255; for (auto &q : l) { RectF a = { (float)q.left, (float)q.top, (float)q.right, (float)q.bottom }, n0 = {}; quad_draw(NULL, v, W, H, a, n0, NULL, false, NULL, z < 0 ? 0 : z > 1 ? 1 : z, depth_state(k), p[3] & 255, NULL); } AFTER_QUAD(*this); }
     }
 }
 /* One level or side of a texture, to read from */
@@ -617,21 +644,21 @@ static ID3D11ShaderResourceView *part_view(Tex *t, unsigned part)
 }
 void Device9::stretch(const uint32_t *p)
 {
-    Tex *s = (Tex *)get(p[0], T_TEX), *d = (Tex *)get(p[6], T_TEX); if (!s || !d || !s->res || !d->res) return; unsigned sp = p[1], dp = p[7]; RECT a, b; memcpy(&a, p + 2, 16); memcpy(&b, p + 8, 16); bool same = a.right - a.left == b.right - b.left && a.bottom - a.top == b.bottom - b.top; if (dp & 15) ; else d->old_mips = true;
+    Tex *s = (Tex *)get(p[0], T_TEX), *d = (Tex *)get(p[6], T_TEX); if (!s || !d || !s->res || !d->res) return; settle(s); settle(d); unsigned sp = p[1], dp = p[7]; RECT a, b; memcpy(&a, p + 2, 16); memcpy(&b, p + 8, 16); bool same = a.right - a.left == b.right - b.left && a.bottom - a.top == b.bottom - b.top; if (dp & 15) ; else d->old_mips = true;
     if (s->f->depth || d->f->depth) { if (s->f->res == d->f->res && s->w == d->w && s->h == d->h && s->samples == d->samples) { ctx->OMSetRenderTargets(0, NULL, NULL); dirty |= D_RT; ctx->CopyResource(d->res, s->res); } return; }
     if (same && s->f->res == d->f->res && d->samples == 1 && a.left >= 0 && a.top >= 0 && a.right <= (LONG)s->lw(sp) && a.bottom <= (LONG)s->lh(sp) && s != d) { s->use_for_reading(); D3D11_BOX x = { (UINT)a.left, (UINT)a.top, 0, (UINT)a.right, (UINT)a.bottom, 1 }; if (s->f->block == 4) { x.right = (x.right + 3) & ~3; x.bottom = (x.bottom + 3) & ~3; } ctx->CopySubresourceRegion(d->res, d->sub(dp), b.left, b.top, 0, s->samples > 1 ? s->flat : s->res, s->sub(sp), &x); d->flat_old = true; return; }
     ID3D11RenderTargetView *t = d->target(dp, false); ID3D11ShaderResourceView *v = part_view(s, sp); if (t && v) { float w = s->lw(sp), h = s->lh(sp); RectF to = { (float)b.left, (float)b.top, (float)b.right, (float)b.bottom }, from = { a.left / w, a.top / h, a.right / w, a.bottom / h }; quad_draw(t, NULL, d->lw(dp), d->lh(dp), to, from, v, p[12] >= D3DTEXF_LINEAR, NULL, 0, NULL, 0, NULL); AFTER_QUAD(*this); d->flat_old = true; } if (v) v->Release();
 }
 void Device9::fill(const uint32_t *p)
 {
-    Tex *t = (Tex *)get(p[0], T_TEX); if (!t) return; ID3D11RenderTargetView *v = t->target(p[1], false); if (!v) return; float c[4]; colour_of(p[6], c); D3D11_RECT r; memcpy(&r, p + 2, 16); t->flat_old = true; if (!(p[1] & 15)) t->old_mips = true;
+    Tex *t = (Tex *)get(p[0], T_TEX); if (!t) return; settle(t); ID3D11RenderTargetView *v = t->target(p[1], false); if (!v) return; float c[4]; colour_of(p[6], c); D3D11_RECT r; memcpy(&r, p + 2, 16); t->flat_old = true; if (!(p[1] & 15)) t->old_mips = true;
     if (r.left <= 0 && r.top <= 0 && r.right >= (LONG)t->lw(p[1]) && r.bottom >= (LONG)t->lh(p[1])) ctx->ClearRenderTargetView(v, c); else if (ctx1) ctx1->ClearView(v, c, &r, 1);
 }
 
 /* ---- Data ---- */
 void Device9::put_texture(const uint32_t *p, const uint8_t *data, size_t have)
 {
-    Tex *t = (Tex *)get(p[0], T_TEX); if (!t || !t->res) return; unsigned part = p[1], x = p[2], y = p[3], z = p[4], w = p[5], h = p[6], d = p[7], row = p[8], bl = t->f->block; if ((part & 15) >= t->levels || (part >> 4) >= t->faces || !w || !h || !d || t->samples > 1) return; unsigned lw = t->lw(part), lh = t->lh(part), ld = t->ld(part); if (x + w > lw || y + h > lh || z + d > ld || x % bl || y % bl) return;
+    Tex *t = (Tex *)get(p[0], T_TEX); if (!t || !t->res) return; settle(t); unsigned part = p[1], x = p[2], y = p[3], z = p[4], w = p[5], h = p[6], d = p[7], row = p[8], bl = t->f->block; if ((part & 15) >= t->levels || (part >> 4) >= t->faces || !w || !h || !d || t->samples > 1) return; unsigned lw = t->lw(part), lh = t->lh(part), ld = t->ld(part); if (x + w > lw || y + h > lh || z + d > ld || x % bl || y % bl) return;
     unsigned n = (w + bl - 1) / bl, rows = (h + bl - 1) / bl; if (row < n * t->f->bytes || (size_t)row * rows * d > have) return; UINT pitch = row; std::vector<uint8_t> tmp; if (t->f->conv) { pitch = n * t->f->out; tmp.resize((size_t)pitch * rows * d); for (unsigned i = 0; i < rows * d; i++) line_in(t->f->conv, data + i * row, &tmp[i * pitch], n); data = tmp.data(); }
     D3D11_BOX b = { x, y, z, x + w, y + h, z + d }; if (bl == 4) { b.right = (b.right + 3) & ~3; b.bottom = (b.bottom + 3) & ~3; } bool all = !x && !y && !z && w == lw && h == lh && d == ld; ctx->UpdateSubresource(t->res, t->sub(part), all ? NULL : &b, data, pitch, pitch * rows); if (!(part & 15)) t->old_mips = true;
 }
@@ -649,7 +676,7 @@ struct Guard { Guard() { EnterCriticalSection(&lock_); } ~Guard() { LeaveCritica
 static uint64_t key_of(uint32_t dev_, uint32_t id) { return (uint64_t)dev_ << 32 | id; }
 void Device9::read(const uint32_t *p)
 {
-    Tex *t = (Tex *)get(p[0], T_TEX); unsigned part = p[1], x = p[2], y = p[3], z = p[4], w = p[5], h = p[6], d = p[7]; Answer a; if (t && t->res && w && h && d && x + w <= t->lw(part) && y + h <= t->lh(part)) {
+    Tex *t = (Tex *)get(p[0], T_TEX); unsigned part = p[1], x = p[2], y = p[3], z = p[4], w = p[5], h = p[6], d = p[7]; Answer a; if (t) settle(t); if (t && t->res && w && h && d && x + w <= t->lw(part) && y + h <= t->lh(part)) {
         t->use_for_reading(); unsigned bl = t->f->block, n = (w + bl - 1) / bl, rows = (h + bl - 1) / bl; a.row = n * t->f->bytes; a.lines = rows * d; a.d.resize((size_t)a.row * a.lines); D3D11_TEXTURE2D_DESC s = { (n * bl), (rows * bl), 1, 1, t->f->res, { 1, 0 }, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ }; ID3D11Texture2D *st_ = NULL; D3D11_MAPPED_SUBRESOURCE m;
         if (t->kind != 2 && SUCCEEDED(dev->CreateTexture2D(&s, NULL, &st_))) { D3D11_BOX b = { x, y, 0, x + w, y + h, 1 }; if (bl == 4) { b.right = (b.right + 3) & ~3; b.bottom = (b.bottom + 3) & ~3; } bool whole = t->f->depth != 0; ctx->CopySubresourceRegion(st_, 0, 0, 0, 0, t->samples > 1 ? t->flat : t->res, t->sub(part), whole ? NULL : &b); if (SUCCEEDED(ctx->Map(st_, 0, D3D11_MAP_READ, 0, &m))) { for (unsigned i = 0; i < rows; i++) { const uint8_t *q = (const uint8_t *)m.pData + i * m.RowPitch; if (t->f->conv) line_out(t->f->conv, q, &a.d[i * a.row], n); else memcpy(&a.d[i * a.row], q, a.row); } ctx->Unmap(st_, 0); } st_->Release(); }
     }
@@ -673,7 +700,7 @@ bool Device9::arrive(double now)       /* pictures whose time has come */
 void Device9::present(const uint32_t *p)
 {
     Tex *b = (Tex *)get(p[0], T_TEX); Coming c; memset(&c, 0, sizeof c); static uint32_t pictures; double now = now_ms(), step = p[10] * 1000.0 / 60;
-    if (b && b->res && (p[9] & X3D_SHOWN)) {
+    if (b) settle(b); if (b && b->res && (p[9] & X3D_SHOWN)) {
         Shown &s = shown; if (s.w != b->w || s.hh != b->h) {
             arrive(1e300); { Guard g; outs.erase(id); } shown_free(s); s.w = b->w; s.hh = b->h; s.serial = picture_serial++; D3D11_TEXTURE2D_DESC t = { b->w, b->h, 1, 1, F_(B8G8R8A8_UNORM), { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0 };
             for (int i = 0; i < 3; i++) if (SUCCEEDED(dev->CreateTexture2D(&t, NULL, &s.t[i]))) dev->CreateRenderTargetView(s.t[i], NULL, &s.v[i]);
@@ -685,7 +712,7 @@ void Device9::present(const uint32_t *p)
 }
 Device9::~Device9()
 {
-    coming.clear(); { Guard g; outs.erase(id); } news = true; shown_free(shown); for (auto t : things) delete t; for (auto &o : other_ds) delete o.second; drop(up_vb); drop(up_ib); ctx->ClearState(); ctx->Flush(); for (auto &q : open_queries) if (q.second) q.second->Release();
+    coming.clear(); { Guard g; outs.erase(id); } news = true; shown_free(shown); for (auto t : things) delete t; for (auto &o : other_ds) delete o.second; for (auto &o : bigs) delete o.second; drop(up_vb); drop(up_ib); ctx->ClearState(); ctx->Flush(); for (auto &q : open_queries) if (q.second) q.second->Release();
     for (CBuf *b : { &cvf, &cvi, &cvb, &cvx, &cpf, &cpi, &cpb, &cpx, &cpx2 }) drop(b->b);
 }
 
@@ -700,7 +727,7 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_RS: NEED(2) set_rs(q[0], q[1]); break;
         case X3D_C_SS: NEED(3) if (q[0] < 20 && q[1] < 14) { ss[q[0]][q[1]] = q[2]; dirty_samp |= 1u << q[0]; if (q[1] == D3DSAMP_SRGBTEXTURE) dirty_tex |= 1u << q[0]; } break;
         case X3D_C_TSS: NEED(3) if (q[0] < 8 && q[1] < 33) { tss[q[0]][q[1]] = q[2]; unsigned t = q[1]; if (t == D3DTSS_CONSTANT) dirty |= D_PF; else if ((t >= D3DTSS_BUMPENVMAT00 && t <= D3DTSS_BUMPENVMAT11) || t == D3DTSS_BUMPENVLSCALE || t == D3DTSS_BUMPENVLOFFSET) dirty |= D_PF | D_PX2; else dirty |= D_VS | D_PS | D_FIX; } break;
-        case X3D_C_TEXTURE: NEED(2) if (q[0] < 20) { Tex *o = tex[q[0]], *t = (Tex *)get(q[1], T_TEX); tex[q[0]] = t; dirty_tex |= 1u << q[0]; if (!o != !t || (o && t && (o->kind != t->kind || o->shadow != t->shadow || o->f->swz != t->f->swz))) { dirty |= D_PS; dirty_samp |= 1u << q[0]; if (q[0] > 15) dirty |= D_VS; } } break;
+        case X3D_C_TEXTURE: NEED(2) if (q[0] < 20) { Tex *o = tex[q[0]], *t = (Tex *)get(q[1], T_TEX); tex[q[0]] = t; dirty_tex |= 1u << q[0]; if (ds && (o == ds) != (t == ds)) dirty |= D_RT; if ((o ? o->lod : 0) != (t ? t->lod : 0)) dirty_samp |= 1u << q[0]; if (!o != !t || (o && t && (o->kind != t->kind || o->shadow != t->shadow || o->f->swz != t->f->swz))) { dirty |= D_PS; dirty_samp |= 1u << q[0]; if (q[0] > 15) dirty |= D_VS; } } break;
         case X3D_C_STREAM: NEED(4) if (q[0] < 16) { auto &s = st[q[0]]; s.b = (Buf *)get(q[1], T_BUF); s.offset = q[2]; s.stride = q[3]; dirty |= D_VB; } break;
         case X3D_C_FREQ: NEED(2) if (q[0] < 16) { st[q[0]].freq = q[1]; dirty |= D_VS; } break;
         case X3D_C_INDICES: NEED(1) ib = (Buf *)get(q[0], T_BUF); if (ib && !ib->isize) ib = NULL; dirty |= D_IB; break;
@@ -730,18 +757,19 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_NEW_SHADER: { NEED(3) if (q[2] > dn / 4 || q[2] < 2) break; Program *x = new Program; x->pixel = q[1]; x->serial = serials++; x->code.assign((const DWORD *)d, (const DWORD *)d + q[2]); add(q[0], x); break; }
         case X3D_C_NEW_QUERY: { NEED(2) Question *x = new Question; x->t = (D3DQUERYTYPE)q[1]; add(q[0], x); break; }
         case X3D_C_FREE: NEED(1) forget(q[0]); break;
+        case X3D_C_LOD: { NEED(2) Tex *t = (Tex *)get(q[0], T_TEX); if (t) { t->lod = q[1]; for (int i = 0; i < 20; i++) if (tex[i] == t) dirty_samp |= 1u << i; } break; }
         case X3D_C_PUT_TEXTURE: NEED(9) put_texture(q, d, dn); break;
         case X3D_C_PUT_BUFFER: NEED(4) put_buffer(q, d, dn); break;
         case X3D_C_STRETCH: NEED(13) stretch(q); break;
         case X3D_C_FILL: NEED(7) fill(q); break;
-        case X3D_C_MIPS: { NEED(1) Tex *t = (Tex *)get(q[0], T_TEX); if (t) t->old_mips = true; for (int i = 0; i < 20; i++) if (t && tex[i] == t) dirty_tex |= 1u << i; break; }
+        case X3D_C_MIPS: { NEED(1) Tex *t = (Tex *)get(q[0], T_TEX); if (t) { settle(t); t->old_mips = true; } for (int i = 0; i < 20; i++) if (t && tex[i] == t) dirty_tex |= 1u << i; break; }
         case X3D_C_QUERY_BEGIN: { NEED(1) Question *x = (Question *)get(q[0], T_QUERY); if (x && x->t == D3DQUERYTYPE_OCCLUSION) { drop(x->q); x->q = new_query(D3D11_QUERY_OCCLUSION); if (x->q) ctx->Begin(x->q); } break; }
         case X3D_C_QUERY_END: {
             NEED(2) Question *x = (Question *)get(q[0], T_QUERY); if (!x) break; Asked a = { key_of(id, q[1]), NULL, x->t }; if (x->t == D3DQUERYTYPE_OCCLUSION) { a.q = x->q; x->q = NULL; } else if (x->t == D3DQUERYTYPE_EVENT) a.q = new_query(D3D11_QUERY_EVENT);
             if (a.q) { ctx->End(a.q); asked.push_back(a); } else { LARGE_INTEGER c; QueryPerformanceCounter(&c); Guard g; numbers[a.key] = x->t == D3DQUERYTYPE_TIMESTAMP ? c.QuadPart : x->t == D3DQUERYTYPE_TIMESTAMPFREQ ? qpf.QuadPart : 0; } break; }
         case X3D_C_PRESENT: NEED(12) counts.pictures++; present(q); break;
         case X3D_C_READ: NEED(9) counts.reads++; read(q); break;
-        case X3D_C_RESET: reset(); memset(rt, 0, sizeof rt); ds = NULL; break;
+        case X3D_C_RESET: untwin(); tw_ds = NULL; reset(); memset(rt, 0, sizeof rt); ds = NULL; break;
         case X3D_C_END: return true;
         }
     }
@@ -789,7 +817,7 @@ int x3dh_start(void *given)
     if (dev && SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11InfoQueue), (void **)&info_queue))) info_queue->SetMuteDebugOutput(TRUE);
 #endif
     if (FAILED(hr)) { say("no Direct3D 11 device: 0x%lx", (unsigned long)hr); return 0; }
-    ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&ctx1); InitializeCriticalSection(&lock_); InitializeConditionVariable(&wake_); HANDLE t = CreateThread(NULL, 1 << 20, worker, NULL, 0, NULL); if (!t) return 0; CloseHandle(t); state = 1; say("a Direct3D 9 program draws straight with the graphics card, level %x", got); return 1;
+    ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), (void **)&ctx1); if (GetProcAddress(GetModuleHandleA("ntdll.dll"), "wine_get_version")) drop(ctx1); /* ClearView is empty there */ InitializeCriticalSection(&lock_); InitializeConditionVariable(&wake_); HANDLE t = CreateThread(NULL, 1 << 20, worker, NULL, 0, NULL); if (!t) return 0; CloseHandle(t); state = 1; say("a Direct3D 9 program draws straight with the graphics card, level %x", got); return 1;
 #else
     return 0;
 #endif

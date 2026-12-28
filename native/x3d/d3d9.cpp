@@ -135,7 +135,7 @@ struct Pic {
     char *mem;                                  /* the picture in the memory of the program */
     D3DBOX *box;                                /* for each face and level: what the app has not got yet (empty: Right is 0) */
     uint16_t stale[6];                          /* levels that the app has drawn into: the memory here is old */
-    uint32_t bound, handle; DWORD lod; Device *dev; unsigned locks;
+    uint32_t bound, handle; DWORD lod; Device *dev; unsigned locks, evicted;
 
     void init(Device *dv, unsigned k, unsigned W, unsigned H, unsigned D, unsigned L, DWORD u, D3DFORMAT f, D3DPOOL p);
     void end();
@@ -146,6 +146,7 @@ struct Pic {
     HRESULT unlock(unsigned face, unsigned level);
     void upload(unsigned face, unsigned level, const D3DBOX &b);
     void upload_new();
+    void all_new() { for (unsigned f = 0; f < faces; f++) for (unsigned i = 0; i < levels; i++) touch(f, i, NULL); }
     void fetch(unsigned face, unsigned level);
     bool on_app() const { return pool == D3DPOOL_DEFAULT || pool == D3DPOOL_MANAGED; }
     char *at(unsigned face, unsigned level, unsigned x, unsigned y, unsigned z) { const Level &l = lv[level]; return mem + face * face_size + l.offset + z * l.slice + y / bh * l.pitch + x / bw * bytes; }
@@ -200,7 +201,7 @@ struct TexObject : Object {
 template<class I> struct Tex : I, TexObject {
     explicit Tex(Device *d) : TexObject(d) {}
     REFS() DEVICE() PRIVATE()
-    STDMETHODIMP_(DWORD) SetLOD(DWORD n) override { DWORD o = pic.lod; pic.lod = n < pic.levels ? n : pic.levels - 1; return o; }
+    STDMETHODIMP_(DWORD) SetLOD(DWORD n) override;
     STDMETHODIMP_(DWORD) GetLOD() override { return pic.lod; }
     STDMETHODIMP_(DWORD) GetLevelCount() override { return pic.autogen ? 1 : pic.levels; }
     STDMETHODIMP SetAutoGenFilterType(D3DTEXTUREFILTERTYPE f) override { gen = f; return D3D_OK; }
@@ -236,7 +237,7 @@ struct TexVolume : Tex<IDirect3DVolumeTexture9> {
     STDMETHODIMP GetVolumeLevel(UINT l, IDirect3DVolume9 **v) override { if (l >= pic.levels) return D3DERR_INVALIDCALL; *v = volume(l); (*v)->AddRef(); return D3D_OK; }
     STDMETHODIMP LockBox(UINT l, D3DLOCKED_BOX *r, const D3DBOX *b, DWORD f) override { return l < pic.levels ? volume(l)->LockBox(r, b, f) : D3DERR_INVALIDCALL; }
     STDMETHODIMP UnlockBox(UINT l) override { return l < pic.levels ? pic.unlock(0, l) : D3DERR_INVALIDCALL; }
-    STDMETHODIMP AddDirtyBox(const D3DBOX *b) override { pic.touch(0, 0, b); return D3D_OK; }
+    STDMETHODIMP AddDirtyBox(const D3DBOX *b) override;
 };
 static inline TexObject *tex_of(IDirect3DBaseTexture9 *t) { return t ? static_cast<TexObject *>(reinterpret_cast<Tex2D *>(t)) : NULL; }
 
@@ -244,9 +245,10 @@ static inline TexObject *tex_of(IDirect3DBaseTexture9 *t) { return t ? static_ca
 struct BufObject : Object {
     unsigned size = 0; DWORD usage = 0, fvf = 0; D3DPOOL pool = D3DPOOL_DEFAULT; D3DFORMAT fmt = D3DFMT_VERTEXDATA; char *mem = NULL; unsigned lo = ~0u, hi = 0; int locks = 0, how = 0;     /* how: 1 all is new, 2 only this part */
     explicit BufObject(Device *d) : Object(d) {}
-    ~BufObject() override { free(mem); }
+    ~BufObject() override;
     HRESULT lock(UINT o, UINT n, void **p, DWORD f);
     HRESULT unlock();
+    void push(unsigned from, unsigned to);
 };
 struct VBuf : IDirect3DVertexBuffer9, BufObject {
     using BufObject::BufObject;
@@ -376,7 +378,7 @@ struct SwapChain : IDirect3DSwapChain9Ex, Object {
     STDMETHODIMP QueryInterface(REFIID r, void **o) override { return is_one_of((IDirect3DSwapChain9Ex *)this, r, o, { &IID_IUnknown, &IID_IDirect3DSwapChain9, &IID_IDirect3DSwapChain9Ex }); }
     STDMETHODIMP Present(const RECT *s, const RECT *d, HWND w, const RGNDATA *, DWORD f) override;
     STDMETHODIMP GetFrontBufferData(IDirect3DSurface9 *) override;
-    STDMETHODIMP GetBackBuffer(UINT i, D3DBACKBUFFER_TYPE, IDirect3DSurface9 **s) override { if (i >= backs) return D3DERR_INVALIDCALL; *s = back[i]; back[i]->AddRef(); return D3D_OK; }
+    STDMETHODIMP GetBackBuffer(UINT i, D3DBACKBUFFER_TYPE, IDirect3DSurface9 **s) override { if (!s || i >= backs) return D3DERR_INVALIDCALL; *s = back[i]; back[i]->AddRef(); return D3D_OK; }
     STDMETHODIMP GetRasterStatus(D3DRASTER_STATUS *r) override;
     STDMETHODIMP GetDisplayMode(D3DDISPLAYMODE *m) override;
     STDMETHODIMP GetPresentParameters(D3DPRESENT_PARAMETERS *p) override { *p = pp; return D3D_OK; }
@@ -417,7 +419,7 @@ struct Device : IDirect3DDevice9Ex {
     volatile LONG ref = 1; D3D *d3d; bool ex, dying = false; D3DDEVICE_CREATION_PARAMETERS cp; CRITICAL_SECTION cs; bool many;     /* many: used by several threads */
     uint32_t id; uint32_t *buf, *cur, *end; uint32_t *spare = NULL; unsigned spares = 0, spare_max = 0; uint32_t next_handle = 1, next_question = 1;
     State st; StateBlock *rec = NULL; Surface *rt[4] = {}, *ds = NULL; SwapChain *chain = NULL; Surface *auto_ds = NULL;
-    uint32_t tex_new = 0; bool scene = false; UINT shown = 0, latency = 2; DWORD ref_dialog = 0; float npatch = 0; BOOL softvp = FALSE;
+    uint32_t tex_new = 0; unsigned evictions = 0, open_bufs = 0; bool scene = false; UINT shown = 0, latency = 2; DWORD ref_dialog = 0; float npatch = 0; BOOL softvp = FALSE;
     Decl **fvfs = NULL; unsigned nfvfs = 0;
     HWND win = NULL; WNDPROC proc = NULL; bool wide = false, repaint = true, full = false, away = false; unsigned fw = 0, fh = 0; LONG style = 0, exstyle = 0; DWORD painted = 0; HCURSOR cursor = NULL; BOOL cursor_on = FALSE;
 
@@ -438,7 +440,7 @@ struct Device : IDirect3DDevice9Ex {
     void read(uint32_t handle, unsigned part, const D3DBOX &b, void *to, unsigned row, unsigned rows, unsigned pitch, unsigned slice_pitch);
     void pull_new_textures();
     inline bool drawing() { if (__builtin_expect(tex_new != 0, 0)) pull_new_textures(); return true; }
-    void all_state();
+    void all_state(); void push_open(unsigned first, unsigned n, unsigned istart, unsigned icount);
 
     /* the window */
     void hook(HWND w); void unhook(); void paint_key(HWND w); void go_full(D3DPRESENT_PARAMETERS *p); void leave_full(); void place_full();
@@ -455,7 +457,7 @@ struct Device : IDirect3DDevice9Ex {
     STDMETHODIMP_(ULONG) Release() override;
     STDMETHODIMP TestCooperativeLevel() override { return D3D_OK; }
     STDMETHODIMP_(UINT) GetAvailableTextureMem() override { return 0x40000000; }
-    STDMETHODIMP EvictManagedResources() override { return D3D_OK; }
+    STDMETHODIMP EvictManagedResources() override;
     STDMETHODIMP GetDirect3D(IDirect3D9 **p) override { *p = d3d; d3d->AddRef(); return D3D_OK; }
     STDMETHODIMP GetDeviceCaps(D3DCAPS9 *c) override { return d3d->GetDeviceCaps(0, cp.DeviceType, c); }
     STDMETHODIMP GetDisplayMode(UINT, D3DDISPLAYMODE *m) override { return d3d->GetAdapterDisplayMode(0, m); }
@@ -464,11 +466,11 @@ struct Device : IDirect3DDevice9Ex {
     STDMETHODIMP_(void) SetCursorPosition(int x, int y, DWORD) override { POINT p; if (!GetCursorPos(&p) || p.x != x || p.y != y) SetCursorPos(x, y); }
     STDMETHODIMP_(BOOL) ShowCursor(BOOL on) override { BOOL o = cursor_on; cursor_on = on; if (cursor) ::SetCursor(on ? cursor : NULL); return o; }
     STDMETHODIMP CreateAdditionalSwapChain(D3DPRESENT_PARAMETERS *p, IDirect3DSwapChain9 **c) override;
-    STDMETHODIMP GetSwapChain(UINT i, IDirect3DSwapChain9 **c) override { if (i || !c) return D3DERR_INVALIDCALL; *c = chain; chain->AddRef(); return D3D_OK; }
+    STDMETHODIMP GetSwapChain(UINT i, IDirect3DSwapChain9 **c) override { if (!c) return D3DERR_INVALIDCALL; *c = NULL; if (i) return D3DERR_INVALIDCALL; *c = chain; chain->AddRef(); return D3D_OK; }
     STDMETHODIMP_(UINT) GetNumberOfSwapChains() override { return 1; }
     STDMETHODIMP Reset(D3DPRESENT_PARAMETERS *p) override;
     STDMETHODIMP Present(const RECT *s, const RECT *d, HWND w, const RGNDATA *r) override { return chain->Present(s, d, w, r, 0); }
-    STDMETHODIMP GetBackBuffer(UINT c, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface9 **s) override { return c ? D3DERR_INVALIDCALL : chain->GetBackBuffer(i, t, s); }
+    STDMETHODIMP GetBackBuffer(UINT c, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface9 **s) override { if (!s) return D3DERR_INVALIDCALL; *s = NULL; return c ? D3DERR_INVALIDCALL : chain->GetBackBuffer(i, t, s); }
     STDMETHODIMP GetRasterStatus(UINT, D3DRASTER_STATUS *r) override { return chain->GetRasterStatus(r); }
     STDMETHODIMP SetDialogBoxMode(BOOL) override { return D3D_OK; }
     STDMETHODIMP_(void) SetGammaRamp(UINT, DWORD, const D3DGAMMARAMP *) override { TODO(); }
@@ -653,9 +655,9 @@ void Pic::init(Device *dv, unsigned k, unsigned W, unsigned H, unsigned D, unsig
     levels = !L || L > most ? most : L; if (levels > 15) levels = 15; fmt_size(f, &bytes, &bw, &bh); autogen = u & D3DUSAGE_AUTOGENMIPMAP; if (autogen) levels = most > 15 ? 15 : most;
     for (unsigned i = 0; i < levels; i++) {
         Level &l = lv[i]; l.w = W >> i ? W >> i : 1; l.h = H >> i ? H >> i : 1; l.d = k == 2 && D >> i ? D >> i : 1;
-        l.pitch = ((l.w + bw - 1) / bw * bytes + 3) & ~3; l.slice = l.pitch * ((l.h + bh - 1) / bh); l.offset = off; off = (off + l.slice * l.d + 31) & ~31;
+        l.pitch = ((l.w + bw - 1) / bw * bytes + 3) & ~3; l.slice = l.pitch * ((l.h + bh - 1) / bh); l.offset = off; off += l.slice * l.d;
     }
-    face_size = off; box = (D3DBOX *)calloc(faces * levels, sizeof *box);
+    face_size = (off + 31) & ~31; box = (D3DBOX *)calloc(faces * levels, sizeof *box); if (p != D3DPOOL_DEFAULT) all_new(); evicted = dv->evictions;
 }
 void Pic::end() { if (handle) { dev->free_handle(handle); handle = 0; } if (mem) _aligned_free(mem); free(box); mem = NULL; box = NULL; }
 void Pic::need() { if (!mem) { size_t n = (size_t)faces * face_size; mem = (char *)_aligned_malloc(n, 32); if (!mem) { say("no memory for a texture of %u bytes", (unsigned)n); abort(); } memset(mem, 0, n); } }
@@ -682,9 +684,9 @@ HRESULT Pic::lock(unsigned face, unsigned level, void **bits, INT *pitch, INT *s
     if (!lockable) { *bits = NULL; *pitch = 0; return D3DERR_INVALIDCALL; }
     const Level &l = lv[level]; need();
     if (stale[face] >> level & 1) { if (flags & D3DLOCK_DISCARD) stale[face] &= ~(1 << level); else fetch(face, level); }
-    if (b && (b->Left >= b->Right || b->Top >= b->Bottom || b->Left >= l.w || b->Top >= l.h)) return D3DERR_INVALIDCALL;
+    if (b && (b->Left >= b->Right || b->Top >= b->Bottom || b->Front >= b->Back || b->Right > l.w || b->Bottom > l.h || b->Back > l.d)) { if (pool == D3DPOOL_DEFAULT) return D3DERR_INVALIDCALL; if (b->Left >= l.w || b->Top >= l.h || b->Front >= l.d) b = NULL; }       /* old programs give strange parts */
     *bits = b ? at(face, level, b->Left, b->Top, b->Front) : at(face, level, 0, 0, 0); *pitch = l.pitch; if (slice) *slice = l.slice;
-    if (!(flags & D3DLOCK_READONLY) && (pool == D3DPOOL_DEFAULT || !(flags & D3DLOCK_NO_DIRTY_UPDATE))) touch(face, level, b);
+    if (!(flags & D3DLOCK_READONLY) && (pool == D3DPOOL_DEFAULT || !(flags & D3DLOCK_NO_DIRTY_UPDATE))) { if (level || pool == D3DPOOL_DEFAULT) touch(face, level, b); else for (unsigned i = 0; i < levels; i++) { D3DBOX c; if (b) { unsigned m = (1u << i) - 1; c.Left = b->Left >> i; c.Top = b->Top >> i; c.Front = b->Front >> i; c.Right = (b->Right + m) >> i; c.Bottom = (b->Bottom + m) >> i; c.Back = (b->Back + m) >> i; } touch(face, i, b ? &c : NULL); } }
     locks++; return D3D_OK;
 }
 HRESULT Pic::unlock(unsigned face, unsigned level)
@@ -705,7 +707,7 @@ void Pic::upload(unsigned face, unsigned level, const D3DBOX &b)
 void Pic::upload_new()
 {
     if (!box || pool != D3DPOOL_MANAGED || locks || !mem) return;
-    bool any = false;
+    bool any = false; if (evicted != dev->evictions) { evicted = dev->evictions; all_new(); }
     for (unsigned f = 0; f < faces; f++) for (unsigned i = 0; i < levels; i++) { D3DBOX &b = dirty(f, i); if (b.Right) { if (!(autogen && i)) upload(f, i, b); b.Right = 0; any = true; } }
     if (any && autogen) dev->cmd1(X3D_C_MIPS, handle);
 }
@@ -762,30 +764,45 @@ Volume *TexVolume::volume(unsigned l)
     if (!part) part = (Object **)calloc(pic.levels, sizeof *part);
     if (!part[l]) part[l] = new Volume(dev, &pic, l, this, (IDirect3DVolumeTexture9 *)this); return static_cast<Volume *>(part[l]);
 }
+template<class I> DWORD STDMETHODCALLTYPE Tex<I>::SetLOD(DWORD n) { Lock g(dev); DWORD o = pic.lod; if (pic.pool != D3DPOOL_MANAGED) return 0; pic.lod = n < GetLevelCount() ? n : GetLevelCount() - 1; if (pic.lod != o) dev->cmd2(X3D_C_LOD, pic.handle, pic.lod); return o; }
 template<class I> void STDMETHODCALLTYPE Tex<I>::GenerateMipSubLevels() { Lock g(dev); if (pic.autogen) { pic.upload_new(); dev->cmd1(X3D_C_MIPS, pic.handle); } }
 static void dirty_all(Pic &p, unsigned face, const RECT *r)     /* level 0 changed in this part, and the smaller ones with it */
 {
     for (unsigned i = 0; i < p.levels; i++) { D3DBOX b; if (r) { b.Left = (r->left < 0 ? 0 : r->left) >> i; b.Top = (r->top < 0 ? 0 : r->top) >> i; b.Right = (r->right + (1 << i) - 1) >> i; b.Bottom = (r->bottom + (1 << i) - 1) >> i; b.Front = 0; b.Back = 1; } p.touch(face, i, r ? &b : NULL); }
     if (p.pool == D3DPOOL_MANAGED) p.dev->tex_new |= p.bound;
 }
-STDMETHODIMP Tex2D::AddDirtyRect(const RECT *r) { Lock g(dev); dirty_all(pic, 0, r); return D3D_OK; }
-STDMETHODIMP TexCube::AddDirtyRect(D3DCUBEMAP_FACES c, const RECT *r) { Lock g(dev); if ((unsigned)c > 5) return D3DERR_INVALIDCALL; dirty_all(pic, c, r); return D3D_OK; }
+static bool part_ok(const Pic &p, const RECT *r) { return !r || (r->left >= 0 && r->top >= 0 && r->left < r->right && r->top < r->bottom && r->right <= (LONG)p.w && r->bottom <= (LONG)p.h); }
+STDMETHODIMP Tex2D::AddDirtyRect(const RECT *r) { Lock g(dev); if (!part_ok(pic, r)) return D3DERR_INVALIDCALL; dirty_all(pic, 0, r); return D3D_OK; }
+STDMETHODIMP TexCube::AddDirtyRect(D3DCUBEMAP_FACES c, const RECT *r) { Lock g(dev); if ((unsigned)c > 5 || !part_ok(pic, r)) return D3DERR_INVALIDCALL; dirty_all(pic, c, r); return D3D_OK; }
+STDMETHODIMP TexVolume::AddDirtyBox(const D3DBOX *b)
+{
+    Lock g(dev); if (b && (b->Left >= b->Right || b->Top >= b->Bottom || b->Front >= b->Back || b->Right > pic.w || b->Bottom > pic.h || b->Back > pic.d)) return D3DERR_INVALIDCALL;
+    for (unsigned i = 0; i < pic.levels; i++) { D3DBOX c; if (b) { unsigned m = (1u << i) - 1; c.Left = b->Left >> i; c.Top = b->Top >> i; c.Front = b->Front >> i; c.Right = (b->Right + m) >> i; c.Bottom = (b->Bottom + m) >> i; c.Back = (b->Back + m) >> i; } pic.touch(0, i, b ? &c : NULL); }
+    if (pic.pool == D3DPOOL_MANAGED) dev->tex_new |= pic.bound; return D3D_OK;
+}
 
 /* ---------- buffers and questions ---------- */
+BufObject::~BufObject() { if (locks) dev->open_bufs--; free(mem); }
 HRESULT BufObject::lock(UINT o, UINT n, void **p, DWORD f)
 {
     Lock g(dev); if (!p) return D3DERR_INVALIDCALL; if (!mem) mem = (char *)calloc(1, size + 32);
     if (o >= size) o = 0; if (!n || n > size - o) n = size - o;
     *p = mem + o;
     if (!(f & D3DLOCK_READONLY)) {
-        if (usage & D3DUSAGE_DYNAMIC) { if (f & D3DLOCK_DISCARD) { how = 1; lo = ~0u; hi = 0; } else if (f & D3DLOCK_NOOVERWRITE) how = how ? how : 2; else { how = 1; lo = 0; hi = size; } }
+        if (usage & D3DUSAGE_DYNAMIC) { if ((f & D3DLOCK_DISCARD) && !(f & D3DLOCK_NOOVERWRITE)) { how = 1; lo = ~0u; hi = 0; } else if (f & D3DLOCK_NOOVERWRITE) how = how ? how : 2; else { how = 1; lo = 0; hi = size; } }
         if (o < lo) lo = o; if (o + n > hi) hi = o + n;
     }
-    locks++; return D3D_OK;
+    if (!locks++) dev->open_bufs++; return D3D_OK;
+}
+/* A part of a buffer that is still open, because something is drawn with it already */
+void BufObject::push(unsigned from, unsigned to)
+{
+    if (!locks || lo >= hi) return; if (from < lo) from = lo; if (to > hi) to = hi; if (from >= to) return; from &= ~3u; to = (to + 3) & ~3u; unsigned n = to - from, *p = n <= 1024 ? dev->cmd(X3D_C_PUT_BUFFER, 4 + n / 4) : dev->far_cmd(X3D_C_PUT_BUFFER, 4);
+    p[0] = handle; p[1] = from; p[2] = n; p[3] = how == 1; if (how == 1) how = 2; if (n <= 1024) memcpy(p + 4, mem + from, n); else dev->send(mem + from, n, 1, 1, n, n);
 }
 HRESULT BufObject::unlock()
 {
-    Lock g(dev); if (!locks) return D3D_OK; if (--locks) return D3D_OK;
+    Lock g(dev); if (!locks) return D3D_OK; if (--locks) return D3D_OK; dev->open_bufs--;
     if (lo < hi) {
         lo &= ~3u; hi = (hi + 3) & ~3u; unsigned n = hi - lo, *p = n <= 1024 ? dev->cmd(X3D_C_PUT_BUFFER, 4 + n / 4) : dev->far_cmd(X3D_C_PUT_BUFFER, 4); p[0] = handle; p[1] = lo; p[2] = n; p[3] = how == 1;
         if (n <= 1024) memcpy(p + 4, mem + lo, n); else dev->send(mem + lo, n, 1, 1, n, n);
@@ -847,7 +864,7 @@ STDMETHODIMP Device::SetStreamSource(UINT i, IDirect3DVertexBuffer9 *b, UINT o, 
 }
 STDMETHODIMP Device::SetStreamSourceFreq(UINT i, UINT f)
 {
-    G; if (i > 15) BAD; if (rec) { rec->st.stream[i].freq = f; rec->m.freq |= 1u << i; return D3D_OK; }
+    G; if (i > 15) BAD; if ((f & D3DSTREAMSOURCE_INSTANCEDATA) && (!i || (f & D3DSTREAMSOURCE_INDEXEDDATA))) BAD; if (!f) BAD; if (rec) { rec->st.stream[i].freq = f; rec->m.freq |= 1u << i; return D3D_OK; }
     if (st.stream[i].freq != f) { st.stream[i].freq = f; cmd2(X3D_C_FREQ, i, f); } return D3D_OK;
 }
 STDMETHODIMP Device::SetIndices(IDirect3DIndexBuffer9 *b)
@@ -957,14 +974,20 @@ HRESULT Device::set_ds(Surface *s)
 /* ---------- the device: drawing ---------- */
 STDMETHODIMP Device::Clear(DWORD n, const D3DRECT *r, DWORD f, D3DCOLOR c, float z, DWORD s)
 {
-    G; if (n && !r) n = 0; if ((f & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !ds) BAD;
+    G; if (!n && r) return D3D_OK; if (n && !r) BAD; if ((f & (D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL)) && !ds) BAD;
     for (;;) { unsigned k = n > 1000 ? 1000 : n; uint32_t *p = cmd(X3D_C_CLEAR, 4 + k * 4); p[0] = f; p[1] = c; memcpy(p + 2, &z, 4); p[3] = s; if (k) memcpy(p + 4, r, k * 16); n -= k; r += k; if (!n) break; }
     return D3D_OK;
 }
-STDMETHODIMP Device::DrawPrimitive(D3DPRIMITIVETYPE t, UINT s, UINT n) { G; if (n && drawing()) cmd3(X3D_C_DRAW, t, s, n); return D3D_OK; }
+static unsigned corners(D3DPRIMITIVETYPE t, unsigned n);
+void Device::push_open(unsigned first, unsigned n, unsigned istart, unsigned icount)      /* buffers that are open, but used already: only what this drawing needs */
+{
+    for (auto &x : st.stream) if (x.vb && x.vb->locks) { if (x.freq & D3DSTREAMSOURCE_INSTANCEDATA) x.vb->push(0, x.vb->size); else x.vb->push(x.offset + first * x.stride, x.offset + (first + n) * x.stride); }
+    if (icount && st.ib && st.ib->locks) { unsigned b = st.ib->fmt == D3DFMT_INDEX32 ? 4 : 2; st.ib->push(istart * b, (istart + icount) * b); }
+}
+STDMETHODIMP Device::DrawPrimitive(D3DPRIMITIVETYPE t, UINT s, UINT n) { G; if (n && drawing()) { if (open_bufs) push_open(s, corners(t, n), 0, 0); cmd3(X3D_C_DRAW, t, s, n); } return D3D_OK; }
 STDMETHODIMP Device::DrawIndexedPrimitive(D3DPRIMITIVETYPE t, INT b, UINT m, UINT v, UINT s, UINT n)
 {
-    G; if (!n) return D3D_OK; if (!st.ib) BAD; drawing(); uint32_t *p = cmd(X3D_C_DRAW_INDEXED, 6); p[0] = t; p[1] = b; p[2] = m; p[3] = v; p[4] = s; p[5] = n; return D3D_OK;
+    G; if (!n) return D3D_OK; if (!st.ib) BAD; drawing(); if (open_bufs) push_open(b + m, v, s, corners(t, n)); uint32_t *p = cmd(X3D_C_DRAW_INDEXED, 6); p[0] = t; p[1] = b; p[2] = m; p[3] = v; p[4] = s; p[5] = n; return D3D_OK;
 }
 static unsigned corners(D3DPRIMITIVETYPE t, unsigned n)
 {
@@ -1093,6 +1116,7 @@ STDMETHODIMP Device::CreateQuery(D3DQUERYTYPE t, IDirect3DQuery9 **q)
 }
 
 /* ---------- the device: copying ---------- */
+STDMETHODIMP Device::EvictManagedResources() { G; evictions++; for (unsigned i = 0; i < SAMPLERS; i++) if (st.tex[i] && tex_of(st.tex[i])->pic.pool == D3DPOOL_MANAGED) tex_new |= 1u << i; return D3D_OK; }
 STDMETHODIMP Device::UpdateSurface(IDirect3DSurface9 *si, const RECT *r, IDirect3DSurface9 *di, const POINT *at)
 {
     G; Surface *s = static_cast<Surface *>(si), *d = static_cast<Surface *>(di); if (!s || !d || s->pic->pool != D3DPOOL_SYSTEMMEM || d->pic->pool != D3DPOOL_DEFAULT || s->pic->fmt != d->pic->fmt) BAD;
@@ -1116,21 +1140,25 @@ STDMETHODIMP Device::UpdateTexture(IDirect3DBaseTexture9 *si, IDirect3DBaseTextu
 }
 STDMETHODIMP Device::GetRenderTargetData(IDirect3DSurface9 *si, IDirect3DSurface9 *di)
 {
-    G; Surface *s = static_cast<Surface *>(si), *d = static_cast<Surface *>(di); if (!s || !d || d->pic->pool != D3DPOOL_SYSTEMMEM || s->pic->fmt != d->pic->fmt) BAD;
+    G; Surface *s = static_cast<Surface *>(si), *d = static_cast<Surface *>(di); if (!s || !d || d->pic->pool != D3DPOOL_SYSTEMMEM || s->pic->fmt != d->pic->fmt || s->pic->ms || !(s->pic->usage & D3DUSAGE_RENDERTARGET)) BAD;
     const Level &l = s->pic->lv[s->level], &m = d->pic->lv[d->level]; if (l.w != m.w || l.h != m.h) BAD; D3DBOX b = { 0, 0, l.w, l.h, 0, 1 };
     d->pic->need(); read(s->pic->handle, s->level | s->face << 4, b, d->pic->at(d->face, d->level, 0, 0, 0), l.w * s->pic->bytes, l.h, m.pitch, m.slice); d->pic->touch(d->face, d->level, NULL); return D3D_OK;
 }
 STDMETHODIMP Device::StretchRect(IDirect3DSurface9 *si, const RECT *sr, IDirect3DSurface9 *di, const RECT *dr, D3DTEXTUREFILTERTYPE f)
 {
-    G; Surface *s = static_cast<Surface *>(si), *d = static_cast<Surface *>(di); if (!s || !d || s->pic->pool != D3DPOOL_DEFAULT || d->pic->pool != D3DPOOL_DEFAULT) BAD;
+    G; Surface *s = static_cast<Surface *>(si), *d = static_cast<Surface *>(di); if (!s || !d || s->pic->pool != D3DPOOL_DEFAULT || d->pic->pool != D3DPOOL_DEFAULT || (f != D3DTEXF_NONE && f != D3DTEXF_POINT && f != D3DTEXF_LINEAR)) BAD;
     const Level &l = s->pic->lv[s->level], &m = d->pic->lv[d->level]; RECT a = { 0, 0, (LONG)l.w, (LONG)l.h }, b = { 0, 0, (LONG)m.w, (LONG)m.h }; if (sr) a = *sr; if (dr) b = *dr;
-    if (a.left >= a.right || a.top >= a.bottom || b.left >= b.right || b.top >= b.bottom) BAD;
+    if (a.left >= a.right || a.top >= a.bottom || b.left >= b.right || b.top >= b.bottom || a.left < 0 || a.top < 0 || b.left < 0 || b.top < 0 || a.right > (LONG)l.w || a.bottom > (LONG)l.h || b.right > (LONG)m.w || b.bottom > (LONG)m.h) BAD;
+    if (is_depth(s->pic->fmt) || is_depth(d->pic->fmt)) { if (scene || !is_depth(s->pic->fmt) || !is_depth(d->pic->fmt) || l.w != m.w || l.h != m.h || a.left || a.top || b.left || b.top || a.right != (LONG)l.w || a.bottom != (LONG)l.h || b.right != (LONG)m.w || b.bottom != (LONG)m.h) BAD; }
+    else if (d->pic->kind != 3) { if (!(d->pic->usage & D3DUSAGE_RENDERTARGET)) BAD; }                 /* into a texture only if it is a target */
+    else if (!(d->pic->usage & D3DUSAGE_RENDERTARGET) && (s->pic->kind != 3 || (s->pic->usage & D3DUSAGE_RENDERTARGET) || a.right - a.left != b.right - b.left || a.bottom - a.top != b.bottom - b.top)) BAD;      /* plain surfaces only among themselves, in the same size */
     uint32_t *p = cmd(X3D_C_STRETCH, 13); p[0] = s->pic->handle; p[1] = s->level | s->face << 4; memcpy(p + 2, &a, 16); p[6] = d->pic->handle; p[7] = d->level | d->face << 4; memcpy(p + 8, &b, 16); p[12] = f;
     d->pic->stale[d->face] |= 1 << d->level; return D3D_OK;
 }
 STDMETHODIMP Device::ColorFill(IDirect3DSurface9 *si, const RECT *r, D3DCOLOR c)
 {
-    G; Surface *s = static_cast<Surface *>(si); if (!s || s->pic->pool != D3DPOOL_DEFAULT) BAD; const Level &l = s->pic->lv[s->level]; RECT a = { 0, 0, (LONG)l.w, (LONG)l.h }; if (r) a = *r;
+    G; Surface *s = static_cast<Surface *>(si); if (!s || s->pic->pool != D3DPOOL_DEFAULT || is_depth(s->pic->fmt) || (s->box_of && !(s->pic->usage & D3DUSAGE_RENDERTARGET) && s->pic->kind != 3)) BAD; const Level &l = s->pic->lv[s->level]; RECT a = { 0, 0, (LONG)l.w, (LONG)l.h }; if (r) a = *r;
+    if (s->pic->bw > 1 && ((a.left | a.right) % s->pic->bw || (a.top | a.bottom) % s->pic->bh) && r) BAD;
     uint32_t *p = cmd(X3D_C_FILL, 7); p[0] = s->pic->handle; p[1] = s->level | s->face << 4; memcpy(p + 2, &a, 16); p[6] = c; s->pic->stale[s->face] |= 1 << s->level; return D3D_OK;
 }
 

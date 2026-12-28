@@ -42,3 +42,6 @@ for t, f in (("int", "m_Value"), ("float", "m_Valuef")):
     }
 """ % (t, f, f, f, f))
 open(p, "w", encoding="utf-8", newline="\n").write(s)
+# vs_1_x: "mov a0.x" rounds down, only "mova" goes to the nearest number
+p = d + "/ShaderConv/context.cpp"; s = open(p, encoding="utf-8-sig").read(); i = s.index("CContext::Translate_MOV("); j = s.index("D3D10_SB_OPCODE_ROUND_NE", i); assert j - i < 900
+open(p, "w", encoding="utf-8", newline="\n").write(s[:j] + "D3D10_SB_OPCODE_ROUND_NI" + s[j + len("D3D10_SB_OPCODE_ROUND_NE"):])
