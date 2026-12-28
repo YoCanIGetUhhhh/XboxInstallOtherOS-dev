@@ -1,0 +1,22 @@
+name: Windows programs on a normal Linux
+on:
+  push:
+    branches: [umu-check]
+permissions:
+  contents: read
+jobs:
+  umu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start a program with the newest GE-Proton through umu, twice
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get -qq update; sudo apt-get -qq install -y xvfb fontconfig > /dev/null
+          u=$(gh api repos/Open-Wine-Components/umu-launcher/releases/latest --jq '.assets[] | select(.name|test("zipapp.tar$")) | .browser_download_url'); echo "$u"
+          wget -qO u.tar "$u"; mkdir u; tar xf u.tar -C u; f=$(find u -name umu-run | head -1); ls -l "$f"
+          mkdir -p old; cp native/gpu/video/win/libs932.exe old/; cd old
+          for i in 1 2; do echo "== run $i"; WINEPREFIX=$HOME/pfx GAMEID=umu-default PROTONPATH=GE-Proton UMU_LOG=1 timeout 900 xvfb-run -a python3 "../$f" "$PWD/libs932.exe" > out.txt 2>&1; echo "code $?"; grep -a -i "libs:\|LIBS\|fontconfig\|using runtime\|Running 'GE" out.txt | cut -c1-200 | tail -40; done
+        env:
+          GH_TOKEN: ${{ github.token }}
