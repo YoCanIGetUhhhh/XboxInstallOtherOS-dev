@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Start a program with the newest GE-Proton through umu, twice
         run: |
+          set +e
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           sudo apt-get -qq update; sudo apt-get -qq install -y xvfb fontconfig > /dev/null
           u=$(gh api repos/Open-Wine-Components/umu-launcher/releases/latest --jq '.assets[] | select(.name|test("zipapp.tar$")) | .browser_download_url'); echo "$u"
