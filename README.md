@@ -113,7 +113,7 @@ If a Windows game closes by itself, the log of the app has lines that begin with
 - GPU drawing (Virgl through ANGLE) is experimental, see **GPU mode** above. Without it there is no GPU acceleration. The emulated CPU stays slow, so only light or old 3D is realistic.
 - If the app will not open after a GPU session, delete `qemu-out.txt`, `checks.log`, `crash.txt`, `running.flag` and `screen.cfg` in LocalState with the Device Portal file explorer (your virtual disk is not touched).
 - The Linux network card can change name when virtual devices change (for example `ens3` becomes `ens4`). If the network stops working after changing settings, look at `ip a` and fix the name in `/etc/network/interfaces`.
-- The Xbox gives an app 5 GB of memory for everything together, so four CPUs or very large RAM settings can still crash the app. When the 5 GB are nearly full, Linux gives some of its memory back for a while (Settings > **Memory safety valve**, ON by default).
+- The Xbox gives an app 5 GB of memory for everything together, so four CPUs or very large RAM settings can still crash the app. When the 5 GB are nearly full, Linux gives some of its memory back for a while (Settings > **Memory safety valve**, ON by default). A game that loads a lot at once waits until there is room, and shortly after the last Windows game has ended its memory goes back.
 - A disk file only takes the space that Linux has written to. `sudo fstrim -av` inside Linux gives the space of deleted files back to the Xbox. When the storage of the app is full, Linux pauses until you delete something in LocalState.
 
 ## Build it yourself
