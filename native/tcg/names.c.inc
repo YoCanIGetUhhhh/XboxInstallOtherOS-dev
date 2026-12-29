@@ -74,7 +74,7 @@ static void cpu_answer_step(int64_t clock, bool gpu, bool main)
         if (clock - cpu_answer_from > ANSWER_TIME) {
             cpu_answer_from = 0;
         }
-    } else if (c != clicks && clock - picture > 300 * SCALE_MS && at < sizeof(cpu_answers) - 90) {
+    } else if (c != clicks && clock - picture > 100 * SCALE_MS && at < sizeof(cpu_answers) - 90) {
         cpu_answer_from = clock;
         pstrcat(cpu_answers, sizeof(cpu_answers), at ? ";" : "");
     }
