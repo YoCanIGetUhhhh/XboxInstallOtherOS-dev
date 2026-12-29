@@ -26,7 +26,7 @@ static void test(const char *name, DXGI_FORMAT f, unsigned size, unsigned total,
     }
     double t2 = ms(); int filled = mb(); if (filled > most) most = filled; finish(); int done = mb(); double t3 = ms();
     for (auto t : tex) t->Release(); ctx->ClearState(); ctx->Flush(); finish(); int gone = mb(); Sleep(300); int later = mb();
-    IDXGIDevice3 *x = NULL; if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice3), (void **)&x))) { x->Trim(); x->Release(); } HEAP_OPTIMIZE_RESOURCES_INFORMATION h = { HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0 }; HeapSetInformation(NULL, HeapOptimizeResources, &h, sizeof h); Sleep(100);
+    IDXGIDevice3 *x = NULL; if (SUCCEEDED(dev->QueryInterface(__uuidof(IDXGIDevice3), (void **)&x))) { x->Trim(); x->Release(); } struct { DWORD version, flags; } h = { 1, 0 }; HeapSetInformation(NULL, (HEAP_INFORMATION_CLASS)3, &h, sizeof h); Sleep(100);
     printf("%-34s %4u x %4u, %5.1f MB: start %d, made +%d (%.0f ms), at the most +%d, filled +%d (%.0f ms, waited %.0f), finished +%d (%.0f ms), released +%d, 0.3 s later +%d, trimmed +%d\n", name, (unsigned)tex.size(), size, sum / 1048576.0, start, made - start, t1 - t0, most - start, filled - start, t2 - t1, waited, done - start, t3 - t2, gone - start, later - start, mb() - start);
     fflush(stdout);
 }
