@@ -133,7 +133,7 @@ bool Tex::make()
         D3D11_TEXTURE2D_DESC t = { W_, H_, levels, faces, f->res, { samples, 0 }, D3D11_USAGE_DEFAULT, bind, 0, misc }; if (kind == 1) t.MiscFlags |= D3D11_RESOURCE_MISC_TEXTURECUBE; hr = dev->CreateTexture2D(&t, NULL, (ID3D11Texture2D **)&res);
         if (FAILED(hr) && samples > 1) { t.SampleDesc.Count = samples = 1; if (f->depth) t.BindFlags |= D3D11_BIND_SHADER_RESOURCE; hr = dev->CreateTexture2D(&t, NULL, (ID3D11Texture2D **)&res); }
     }
-    if (FAILED(hr)) { say("no texture: kind %u, %ux%ux%u, %u levels, format %lu, usage %lx: 0x%lx", kind, w, h, d, levels, f->f, usage, (unsigned long)hr); return false; }
+    if (FAILED(hr)) { static unsigned n; if (!(n & n++)) say("no texture: kind %u, %ux%ux%u, %u levels, format %lu, usage %lx: 0x%lx, number %u", kind, w, h, d, levels, f->f, usage, (unsigned long)hr, n); return false; }
     rtv.assign(faces * levels * 2, NULL); dsv.assign(faces * levels * 2, NULL); shadow = f->depth && f->f != MAKEFOURCC('I', 'N', 'T', 'Z') && (kind == 0); count(); return true;
 }
 ID3D11ShaderResourceView *Tex::view(bool srgb)
@@ -682,17 +682,28 @@ void Device9::fill(const uint32_t *p)
 }
 
 /* ---- Data ---- */
+/* What is handed over takes memory a second time until the graphics card has got it: a game that loads a new area needed some hundred MB more for that, and the
+   libraries kept them.  So after each part of this size the card must have reached the end of the part before. */
+#define PART_ON_THE_WAY (12u << 20)
+static struct { ID3D11Query *q[2]; unsigned at; size_t sum; bool used[2]; } way;
+static void on_the_way(size_t n)
+{
+    way.sum += n; if (way.sum < PART_ON_THE_WAY) return; way.sum = 0; D3D11_QUERY_DESC d = { D3D11_QUERY_EVENT, 0 }; ID3D11Query *&now = way.q[way.at], *&old = way.q[way.at ^ 1]; if (!now && FAILED(dev->CreateQuery(&d, &now))) { now = NULL; return; }
+    ctx->End(now); ctx->Flush(); way.used[way.at] = true;
+    if (way.used[way.at ^ 1]) { BOOL done = FALSE; LONGLONG start = now_ms(); unsigned k = 0; while (ctx->GetData(old, &done, sizeof done, 0) == S_FALSE && now_ms() - start < 1000) { if (++k < 50) SwitchToThread(); else Sleep(1); } counts.way_ms += (uint32_t)(now_ms() - start); counts.way++; }
+    way.at ^= 1;
+}
 void Device9::put_texture(const uint32_t *p, const uint8_t *data, size_t have)
 {
     Tex *t = (Tex *)get(p[0], T_TEX); if (!t || !t->res) return; settle(t); unsigned part = p[1], x = p[2], y = p[3], z = p[4], w = p[5], h = p[6], d = p[7], row = p[8], bl = t->f->block; if ((part & 15) >= t->levels || (part >> 4) >= t->faces || !w || !h || !d || t->samples > 1) return; unsigned lw = t->lw(part), lh = t->lh(part), ld = t->ld(part); if (x + w > lw || y + h > lh || z + d > ld || x % bl || y % bl) return;
     unsigned n = (w + bl - 1) / bl, rows = (h + bl - 1) / bl; if (row < n * t->f->bytes || (size_t)row * rows * d > have) return; UINT pitch = row; std::vector<uint8_t> tmp; if (t->f->conv) { pitch = n * t->f->out; tmp.resize((size_t)pitch * rows * d); for (unsigned i = 0; i < rows * d; i++) line_in(t->f->conv, data + i * row, &tmp[i * pitch], n); data = tmp.data(); }
-    D3D11_BOX b = { x, y, z, x + w, y + h, z + d }; if (bl == 4) { b.right = (b.right + 3) & ~3; b.bottom = (b.bottom + 3) & ~3; } bool all = !x && !y && !z && w == lw && h == lh && d == ld; ctx->UpdateSubresource(t->res, t->sub(part), all ? NULL : &b, data, pitch, pitch * rows); if (!(part & 15)) t->old_mips = true;
+    D3D11_BOX b = { x, y, z, x + w, y + h, z + d }; if (bl == 4) { b.right = (b.right + 3) & ~3; b.bottom = (b.bottom + 3) & ~3; } bool all = !x && !y && !z && w == lw && h == lh && d == ld; ctx->UpdateSubresource(t->res, t->sub(part), all ? NULL : &b, data, pitch, pitch * rows); if (!(part & 15)) t->old_mips = true; on_the_way((size_t)pitch * rows * d);
 }
 void Device9::put_buffer(const uint32_t *p, const uint8_t *data, size_t have)
 {
     Buf *b = (Buf *)get(p[0], T_BUF); unsigned off = p[1], n = p[2], how = p[3]; if (!b || n > have || off > b->size || n > b->size - off || !n) return; if (b->isize) memcpy(b->copy.data() + off, data, n); if (!b->b) return;
-    if (!b->b) return; if (b->dynamic) { D3D11_MAPPED_SUBRESOURCE m; bool whole = how == 1 || b->fresh; if (SUCCEEDED(ctx->Map(b->b, 0, whole ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) { memcpy((char *)m.pData + off, data, n); ctx->Unmap(b->b, 0); b->fresh = false; } }
-    else { D3D11_BOX x = { off, 0, 0, off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, off == 0 && n == b->size ? NULL : &x, data, n, n); }
+    size_t taken = n; if (b->dynamic) { D3D11_MAPPED_SUBRESOURCE m; bool whole = how == 1 || b->fresh; if (SUCCEEDED(ctx->Map(b->b, 0, whole ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) { memcpy((char *)m.pData + off, data, n); ctx->Unmap(b->b, 0); b->fresh = false; if (whole) taken = b->size; } }
+    else { D3D11_BOX x = { off, 0, 0, off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, off == 0 && n == b->size ? NULL : &x, data, n, n); } on_the_way(taken);
 }
 
 /* ---- Answers ---- */
@@ -815,6 +826,7 @@ static int work(double budget)
         X3DBlock *b; { Guard g; X3DBlock **q = &head; while (*q) { auto d = devices.find((*q)->device); if (d == devices.end() || !d->second->busy()) break; q = &(*q)->next; } b = *q; if (b && late) return 0; if (b) { *q = b->next; if (!b->next) tail = q; } }
         if (!b) break;
         Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) counts.longest = t; complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
+        { static bool lost; HRESULT hr; if (!lost && FAILED(hr = dev->GetDeviceRemovedReason())) { lost = true; say("THE GRAPHICS CARD IS GONE: 0x%lx. There were %u textures with %d MB, %u buffers with %d MB", (unsigned long)hr, counts.textures, (int)(counts.texture_bytes >> 20), counts.buffers, (int)(counts.buffer_bytes >> 20)); } }
         { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); last_call.erase(b->device); } waiting_bytes -= bytes_of(b); } x3dh_drop(b); now = now_ms(); late = now - begin > budget;
     }
     double soon = asked.empty() ? 1e9 : 1; for (auto &d : devices) if (!d.second->coming.empty()) soon = min(soon, max(d.second->coming.front().due - now, 0.0)); if (!asked.empty()) ctx->Flush();
