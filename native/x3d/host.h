@@ -10,6 +10,7 @@ extern "C" {
 typedef struct X3DBlock {       /* a piece of the stream, copied out of the memory of Linux */
     struct X3DBlock *next;
     uint32_t device, words, data_size, pictures;
+    uint32_t own;               /* 1: not from the heap, so that nothing of it is left behind */
     uint32_t *stream;           /* behind this structure */
     uint8_t *data;              /* data of the last command, lines without gaps */
 } X3DBlock;
@@ -44,6 +45,8 @@ int x3dh_pictures(X3DPicture *p, int most);
 #define X3D_MOST_WORDS (1u << 22)
 #define X3D_MOST_DATA  (1u << 28)
 #define X3D_NOTHING    0xffffffffu
+#define X3D_MANY       401                  /* a program that hears of more than 400 pieces waits before it sends more */
+#define X3D_MOST_WAITING (48u << 20)        /* and so it does if they have more bytes than this */
 typedef struct X3DCounts {      /* since the beginning, for the log */
     uint32_t pictures, draws, pieces, reads, programs;
     uint64_t bytes;
@@ -67,7 +70,7 @@ typedef struct X3DHost {
     void (*forget)(uint32_t device);                            /* 0: all of them */
     int (*devices)(void);
     int (*pictures)(X3DPicture *p, int most, int64_t ms);       /* also forgets programs that have not called for a long time */
-    void (*hooks)(void (*ready)(void), void (*say)(const char *text));
+    void (*hooks)(void (*ready)(void), void (*say)(const char *text), int (*room)(uint32_t mb));
     const char *(*file)(uint32_t number, uint32_t *size);        /* the libraries for Linux, X3D_F_... */
     void (*counts)(X3DCounts *c);
     void (*tidy)(void);                                         /* no program is left: gives back what was kept for the next one. In the thread of the graphics library */
@@ -76,6 +79,8 @@ typedef const X3DHost *(*X3DTableFn)(void);                     /* the only expo
 /* Tests: called when there is something new to show. Engine: call run() soon. */
 extern void (*x3dh_ready)(void);
 extern void (*x3dh_say)(const char *text);
+/* Is there memory for so many MB more?  Can wait for it.  0: no, do without. */
+extern int (*x3dh_room)(uint32_t mb);
 
 #ifdef __cplusplus
 }

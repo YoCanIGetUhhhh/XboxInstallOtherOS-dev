@@ -17,7 +17,7 @@ template<class A, class B> static inline auto max(A a, B b) -> decltype(a + b) {
 #include "dxbc.h"
 #include "fixed.h"
 
-void (*x3dh_ready)(void); void (*x3dh_say)(const char *text);
+void (*x3dh_ready)(void); void (*x3dh_say)(const char *text); int (*x3dh_room)(uint32_t mb);
 static void say(const char *f, ...) { char s[600]; va_list v; va_start(v, f); vsnprintf(s, sizeof s, f, v); va_end(v); if (x3dh_say) x3dh_say(s); else { fprintf(stderr, "x3d: %s\n", s); fflush(stderr); } }
 #define ONCE(...) do { static int once_; if (once_++ < 3) say(__VA_ARGS__); } while (0)
 void x9_bad(const char *file, int line) { const char *b = strrchr(file, '/'); ONCE("converter: %s line %d", b ? b + 1 : file, line); }
@@ -104,7 +104,7 @@ struct Tex : Thing {
     unsigned lw(unsigned part) const { unsigned v = w >> (part & 15); return v ? v : 1; }
     unsigned lh(unsigned part) const { unsigned v = h >> (part & 15); return v ? v : 1; }
     unsigned ld(unsigned part) const { unsigned v = kind == 2 ? d >> (part & 15) : 1; return v ? v : 1; }
-    void count() { for (unsigned l = 0; l < levels; l++) { unsigned x = lw(l), y = lh(l); if (f->block == 4) { x = (x + 3) / 4; y = (y + 3) / 4; } bytes += (int64_t)x * y * ld(l) * faces * samples * (f->out ? f->out : 4); } counts.textures++; counts.texture_bytes += bytes; }
+    int64_t size_of() const; void count() { bytes = size_of(); counts.textures++; counts.texture_bytes += bytes; }
     bool make(); ID3D11ShaderResourceView *view(bool srgb); ID3D11RenderTargetView *target(unsigned part, bool srgb); ID3D11DepthStencilView *depth(unsigned part, bool only_read = false); void use_for_reading();
 };
 struct Buf : Thing { ID3D11Buffer *b = NULL; unsigned size = 0, isize = 0; bool dynamic = false, fresh = true; std::vector<uint8_t> copy; Buf() : Thing(T_BUF) {} ~Buf() override { if (b) { counts.buffers--; counts.buffer_bytes -= size; } drop(b); } };       /* copy: of indices, for fans */
@@ -112,9 +112,19 @@ struct Decl : Thing { std::vector<D3DVERTEXELEMENT9> e; bool flat = false; uint3
 struct Program : Thing { bool pixel = false; std::vector<DWORD> code; uint32_t serial = 0; unsigned version() const { return code[0] & 0xffff; } Program() : Thing(T_PROG) {} };
 struct Question : Thing { D3DQUERYTYPE t = D3DQUERYTYPE_EVENT; ID3D11Query *q = NULL; bool begun = false; Question() : Thing(T_QUERY) {} ~Question() override { drop(q); } };
 static uint32_t serials = 1;
+/* Memory for something new.  Small things are added up. */
+static bool room(int64_t bytes)
+{
+    static int64_t sum; sum += bytes; if (sum < 1 << 20 || !x3dh_room) return true; uint32_t mb = (uint32_t)((sum + 0xfffff) >> 20); sum = 0; return x3dh_room(mb);
+}
+int64_t Tex::size_of() const
+{
+    int64_t n = 0; for (unsigned l = 0; l < levels; l++) { unsigned x = lw(l), y = lh(l); if (f->block == 4) { x = (x + 3) / 4; y = (y + 3) / 4; } n += (int64_t)x * y * ld(l) * faces * samples * (f->out ? f->out : 4); } return n;
+}
 
 bool Tex::make()
 {
+    if (!room(size_of())) { static unsigned n; if (!(n & n++)) say("no memory for a texture of %ux%u, number %u", w, h, n); return false; }
     HRESULT hr; UINT bind = 0, misc = 0; if (f->depth) bind = D3D11_BIND_DEPTH_STENCIL | (samples == 1 ? D3D11_BIND_SHADER_RESOURCE : 0);
     else { bind = D3D11_BIND_SHADER_RESOURCE; UINT s = 0; dev->CheckFormatSupport(f->view, &s); if ((s & D3D11_FORMAT_SUPPORT_RENDER_TARGET) && kind != 2 && ((usage & D3DUSAGE_RENDERTARGET) || autogen || kind == 3)) bind |= D3D11_BIND_RENDER_TARGET; if (autogen && (bind & D3D11_BIND_RENDER_TARGET)) misc |= D3D11_RESOURCE_MISC_GENERATE_MIPS; else autogen = false; }
     if (kind == 2) { D3D11_TEXTURE3D_DESC t = { w, h, d, levels, f->res, D3D11_USAGE_DEFAULT, bind, 0, misc }; hr = dev->CreateTexture3D(&t, NULL, (ID3D11Texture3D **)&res); }
@@ -681,12 +691,12 @@ void Device9::put_texture(const uint32_t *p, const uint8_t *data, size_t have)
 void Device9::put_buffer(const uint32_t *p, const uint8_t *data, size_t have)
 {
     Buf *b = (Buf *)get(p[0], T_BUF); unsigned off = p[1], n = p[2], how = p[3]; if (!b || n > have || off > b->size || n > b->size - off || !n) return; if (b->isize) memcpy(b->copy.data() + off, data, n); if (!b->b) return;
-    if (b->dynamic) { D3D11_MAPPED_SUBRESOURCE m; bool whole = how == 1 || b->fresh; if (SUCCEEDED(ctx->Map(b->b, 0, whole ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) { memcpy((char *)m.pData + off, data, n); ctx->Unmap(b->b, 0); b->fresh = false; } }
+    if (!b->b) return; if (b->dynamic) { D3D11_MAPPED_SUBRESOURCE m; bool whole = how == 1 || b->fresh; if (SUCCEEDED(ctx->Map(b->b, 0, whole ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) { memcpy((char *)m.pData + off, data, n); ctx->Unmap(b->b, 0); b->fresh = false; } }
     else { D3D11_BOX x = { off, 0, 0, off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, off == 0 && n == b->size ? NULL : &x, data, n, n); }
 }
 
 /* ---- Answers ---- */
-struct Answer { std::vector<uint8_t> d; uint32_t row = 0, lines = 0; }; static CRITICAL_SECTION lock_; static CONDITION_VARIABLE wake_; static std::map<uint64_t, Answer> answers; static std::map<uint64_t, uint64_t> numbers; static std::map<uint32_t, uint32_t> waiting_pictures, waiting_blocks; struct Asked { uint64_t key; ID3D11Query *q; D3DQUERYTYPE t; }; static std::deque<Asked> asked;
+struct Answer { std::vector<uint8_t> d; uint32_t row = 0, lines = 0; }; static CRITICAL_SECTION lock_; static CONDITION_VARIABLE wake_; static std::map<uint64_t, Answer> answers; static std::map<uint64_t, uint64_t> numbers; static std::map<uint32_t, uint32_t> waiting_pictures, waiting_blocks; static uint64_t waiting_bytes; static uint64_t bytes_of(const X3DBlock *b) { return b->words * 4ull + b->data_size; } struct Asked { uint64_t key; ID3D11Query *q; D3DQUERYTYPE t; }; static std::deque<Asked> asked;
 struct Guard { Guard() { EnterCriticalSection(&lock_); } ~Guard() { LeaveCriticalSection(&lock_); } };
 static uint64_t key_of(uint32_t dev_, uint32_t id) { return (uint64_t)dev_ << 32 | id; }
 void Device9::read(const uint32_t *p)
@@ -768,7 +778,7 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_DRAW_INDEXED: NEED(6) counts.draws++; draw_indexed(q); break;
         case X3D_C_DRAW_UP: NEED(7) counts.draws++; draw_up(q, d, dn); break;
         case X3D_C_NEW_TEXTURE: { NEED(9) Tex *t = new Tex; t->kind = q[1]; t->w = q[2]; t->h = q[3]; t->d = q[4]; t->levels = q[5]; t->usage = q[6]; t->f = format_of(q[7]); t->samples = q[8] >= 2 && q[8] <= 16 ? q[8] : 1; t->faces = t->kind == 1 ? 6 : 1; t->autogen = q[6] & D3DUSAGE_AUTOGENMIPMAP; if (!t->f || t->levels > 15 || !t->levels || t->w > 16384 || t->h > 16384 || t->d > 2048) { delete t; break; } add(q[0], t); t->make(); break; }
-        case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = dev->CreateBuffer(&x, NULL, &b->b); if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); else { counts.buffers++; counts.buffer_bytes += b->size; } add(q[0], b); break; }
+        case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = room(b->size) ? dev->CreateBuffer(&x, NULL, &b->b) : E_OUTOFMEMORY; if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); else { counts.buffers++; counts.buffer_bytes += b->size; } add(q[0], b); break; }
         case X3D_C_NEW_DECL: { NEED(1) Decl *x = new Decl; x->serial = serials++; for (unsigned i = 0; i + 2 < n + 1 && i / 2 < 64; i += 2) { D3DVERTEXELEMENT9 e; memcpy(&e, q + 1 + i, 8); if (e.Stream > 15) continue; if (e.Usage == D3DDECLUSAGE_POSITIONT && !e.UsageIndex) x->flat = true; x->e.push_back(e); } add(q[0], x); break; }
         case X3D_C_NEW_SHADER: { NEED(3) if (q[2] > dn / 4 || q[2] < 2) break; Program *x = new Program; x->pixel = q[1]; x->serial = serials++; x->code.assign((const DWORD *)d, (const DWORD *)d + q[2]); add(q[0], x); break; }
         case X3D_C_NEW_QUERY: { NEED(2) Question *x = new Question; x->t = (D3DQUERYTYPE)q[1]; add(q[0], x); break; }
@@ -805,7 +815,7 @@ static int work(double budget)
         X3DBlock *b; { Guard g; X3DBlock **q = &head; while (*q) { auto d = devices.find((*q)->device); if (d == devices.end() || !d->second->busy()) break; q = &(*q)->next; } b = *q; if (b && late) return 0; if (b) { *q = b->next; if (!b->next) tail = q; } }
         if (!b) break;
         Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) counts.longest = t; complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
-        { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); last_call.erase(b->device); } } free(b); now = now_ms(); late = now - begin > budget;
+        { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); last_call.erase(b->device); } waiting_bytes -= bytes_of(b); } x3dh_drop(b); now = now_ms(); late = now - begin > budget;
     }
     double soon = asked.empty() ? 1e9 : 1; for (auto &d : devices) if (!d.second->coming.empty()) soon = min(soon, max(d.second->coming.front().due - now, 0.0)); if (!asked.empty()) ctx->Flush();
     return soon > 1e8 ? -1 : (int)ceil(soon);
@@ -842,14 +852,14 @@ int x3dh_start(void *given)
 uint32_t x3dh_new_device(void) { static volatile LONG n; return InterlockedIncrement(&n); }
 X3DBlock *x3dh_block(uint32_t device, uint32_t words, uint32_t data_size)
 {
-    if (words > 1u << 24 || data_size > 1u << 30) return NULL; X3DBlock *b = (X3DBlock *)malloc(sizeof *b + 64 + (size_t)words * 4 + 32 + data_size); if (!b) return NULL; b->next = NULL; b->device = device; b->words = words; b->data_size = data_size; b->pictures = 0; b->stream = (uint32_t *)(((uintptr_t)(b + 1) + 31) & ~(uintptr_t)31); b->data = (uint8_t *)(((uintptr_t)(b->stream + words) + 31) & ~(uintptr_t)31); return b;
+    if (words > 1u << 24 || data_size > 1u << 30) return NULL; size_t n = sizeof(X3DBlock) + 64 + (size_t)words * 4 + 32 + data_size; bool own = n >= 1u << 17; X3DBlock *b = (X3DBlock *)(own ? VirtualAlloc(NULL, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) : malloc(n)); if (!b) return NULL; b->own = own; b->next = NULL; b->device = device; b->words = words; b->data_size = data_size; b->pictures = 0; b->stream = (uint32_t *)(((uintptr_t)(b + 1) + 31) & ~(uintptr_t)31); b->data = (uint8_t *)(((uintptr_t)(b->stream + words) + 31) & ~(uintptr_t)31); return b;
 }
-void x3dh_drop(X3DBlock *b) { free(b); }
+void x3dh_drop(X3DBlock *b) { if (b->own) VirtualFree(b, 0, MEM_RELEASE); else free(b); }
 void x3dh_push(X3DBlock *b)
 {
-    b->pictures = b->words >= 13 && b->stream[b->words - 13] == (X3D_C_PRESENT | 12 << 8); Guard g; waiting_blocks[b->device]++; waiting_pictures[b->device] += b->pictures; *tail = b; tail = &b->next; WakeConditionVariable(&wake_);
+    b->pictures = b->words >= 13 && b->stream[b->words - 13] == (X3D_C_PRESENT | 12 << 8); Guard g; waiting_bytes += bytes_of(b); waiting_blocks[b->device]++; waiting_pictures[b->device] += b->pictures; *tail = b; tail = &b->next; WakeConditionVariable(&wake_);
 }
-void x3dh_waiting(uint32_t device, uint32_t *pictures, uint32_t *blocks) { Guard g; auto p = waiting_pictures.find(device), b = waiting_blocks.find(device); *pictures = p == waiting_pictures.end() ? 0 : p->second; *blocks = b == waiting_blocks.end() ? 0 : b->second; }
+void x3dh_waiting(uint32_t device, uint32_t *pictures, uint32_t *blocks) { Guard g; auto p = waiting_pictures.find(device), b = waiting_blocks.find(device); *pictures = p == waiting_pictures.end() ? 0 : p->second; *blocks = b == waiting_blocks.end() ? 0 : b->second; if (*blocks && *blocks < X3D_MANY && waiting_bytes > X3D_MOST_WAITING) *blocks = X3D_MANY; }
 const uint8_t *x3dh_read(uint32_t device, uint32_t id, uint32_t *row, uint32_t *lines) { static const uint8_t empty[1] = {}; Guard g; auto a = answers.find(key_of(device, id)); if (a == answers.end()) return NULL; *row = a->second.row; *lines = a->second.lines; return a->second.d.empty() ? empty : a->second.d.data(); }
 void x3dh_read_done(uint32_t device, uint32_t id) { Guard g; answers.erase(key_of(device, id)); }
 int x3dh_query(uint32_t device, uint32_t id, uint64_t *value) { Guard g; auto a = numbers.find(key_of(device, id)); if (a == numbers.end()) return 0; *value = a->second; numbers.erase(a); return 1; }
@@ -892,6 +902,6 @@ static void t_tidy(void)
     all_vs.clear(); all_ps.clear(); all_gs.clear();
 }
 static void t_counts(X3DCounts *c) { counts.programs = programs_made; counts.kept = all_vs.size() + all_ps.size() + all_gs.size(); counts.programs_ms = programs_ms / 1000.0; *c = counts; counts.longest = 0; }
-static void t_hooks(void (*ready)(void), void (*text)(const char *)) { x3dh_ready = ready; x3dh_say = text; }
+static void t_hooks(void (*ready)(void), void (*text)(const char *), int (*memory)(uint32_t)) { x3dh_ready = ready; x3dh_say = text; x3dh_room = memory; }
 __declspec(dllexport) const X3DHost *x3dh_table(void) { static const X3DHost t = { sizeof(X3DHost), t_start, t_run, x3dh_new_device, t_block, x3dh_push, x3dh_drop, t_waiting, t_read, x3dh_read_done, t_query, t_alive, t_forget, t_devices, t_pictures, t_hooks, t_file, t_counts, t_tidy }; return &t; }
 }
