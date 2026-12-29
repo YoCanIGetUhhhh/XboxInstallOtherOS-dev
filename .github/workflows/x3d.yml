@@ -14,11 +14,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - name: Does the drawing library lose memory
+      - name: A long game with a vertex layout for each object, before and after
         timeout-minutes: 9
         run: |
-          set +e; cd native/gpu/x3d; mkdir -p load own; cp load9.exe load/; cp load9.exe own/; cp local_64.dll load/d3d9.dll
-          for w in load own; do echo "== $w: compressed"; (cd $w; timeout 200 ./load9.exe 90 5 300 100 2>&1 | tail -25); echo "== $w: plain"; (cd $w; timeout 200 ./load9.exe 60 5 300 300 plain 2>&1 | tail -20); done; exit 0
+          set +e; cd native/gpu/x3d; mkdir -p before after; cp load9.exe before/; cp load9.exe after/; cp local_64_before.dll before/d3d9.dll; cp local_64.dll after/d3d9.dll
+          for w in before after; do echo "== $w: layouts"; (cd $w; timeout 200 ./load9.exe 60 5 600 60 layouts 2>&1 | tail -25); echo "== $w: normal"; (cd $w; timeout 200 ./load9.exe 30 5 600 60 2>&1 | tail -20); done; exit 0
       - name: Direct3D's own checks
         shell: pwsh
         continue-on-error: true
