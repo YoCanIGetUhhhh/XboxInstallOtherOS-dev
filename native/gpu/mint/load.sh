@@ -7,8 +7,8 @@ echo test | sudo -S true 2>/dev/null; xset s off -dpms 2>/dev/null; pkill -f min
 export WINEDEBUG=-all STEAM_COMPAT_CLIENT_INSTALL_PATH=$HOME/.local/share/Steam SteamAppId=0 SteamGameId=0 PROTONFIXES_DISABLE=1 PROTON_USE_XALIA=0 STEAM_COMPAT_DATA_PATH=$HOME/pfx-a; mkdir -p ~/pfx-a; P="$HOME/ge/GE-Proton10-34/proton run"
 timeout 400 $P cmd /c echo hello > g.txt 2>&1
 wfor() { k=0; while [ $k -lt $3 ] && ! grep -q "$2" $1 2>/dev/null; do sleep 1; k=$((k+1)); done; }
-run() { n=$1; shift; rm -f o.txt; { echo "$n from $(up)"; free -m | sed -n 2p; timeout 300 $P cmd /c "Z:\\tmp\\load932.exe $* > Z:\\tmp\\o.txt" > g.txt 2>&1 & wfor o.txt "LOAD END" 280; tr -d '\r' < o.txt; echo "end $(up)"; free -m | sed -n 2p; sleep 20; free -m | sed -n 2p; } > r.txt 2>&1; post r.txt $n; }
-run light 25 8 60 0
+run() { n=$1; shift; rm -f o.txt; { echo "$n from $(up)"; free -m | sed -n 2p; timeout 200 $P cmd /c "Z:\\tmp\\load932.exe $* > Z:\\tmp\\o.txt" > g.txt 2>&1; tr -d '\r' < o.txt; echo "end $(up)"; free -m | sed -n 2p; sleep 20; free -m | sed -n 2p; } > r.txt 2>&1; post r.txt $n; }
+run light 25 8 60 20
 run first 45 8 150 300
 run second 45 8 150 300 quit
 sleep 30
