@@ -25,7 +25,7 @@ html{background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}body{margin:0;height:
 <script>
 // Laid out like the page of YouTube: which part of it makes a film disappear?  #file,seconds for each step
 const v=document.getElementById('v'),t=document.getElementById('t'),x=document.getElementById('c').getContext('2d'),[f,sec]=(location.hash||'#av1_480p.mp4').slice(1).split(',');
-const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':'video/webm; codecs="vp9"';
+const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.'+(/p10|hdr/.test(f)?'10':'08')+'"':'video/webm; codecs="vp9"';
 const steps=['','round','over','round over','round over glass','amb','round over glass amb','round over glass amb fade','round over glass amb mast','round fade over'];
 v.addEventListener('ended',()=>{v.currentTime=0;v.play()});
 (async()=>{const ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
