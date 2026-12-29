@@ -53,6 +53,7 @@ typedef struct X3DCounts {      /* since the beginning, for the log */
     double ms, longest, programs_ms;        /* longest: since the last time that somebody asked */
     uint32_t textures, buffers, kept;       /* what there is now; kept: programs of the graphics card */
     int64_t texture_bytes, buffer_bytes;
+    uint32_t way, way_ms;                   /* how many times and how long it waited until the graphics card had got the data */
 } X3DCounts;
 typedef struct X3DHost {
     uint32_t size;
