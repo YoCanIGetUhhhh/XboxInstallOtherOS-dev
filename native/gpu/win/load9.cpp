@@ -1,4 +1,4 @@
-// load9.exe seconds depth draws MB : work like a big game of 2006. A tree of objects over much memory (moved and culled for each picture), and for the graphics card
+// load9.exe seconds depth draws MB [plain] [quit]: work like a big game of 2006. A tree of objects over much memory (moved and culled for each picture), and for the graphics card
 // many textures, buffers and programs, of which a part is new every 5 s (another room). Says how fast it is, and how much of the CPU it needs.
 // i686-w64-mingw32-g++ -O2 -march=pentium4 -mfpmath=387 -static -s -o load932.exe load9.cpp -ld3d9 -lgdi32 -luser32
 #define WIN32_LEAN_AND_MEAN
@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
+#include <string.h>
 #include <vector>
 static unsigned seed = 12345; static unsigned rnd() { seed = seed * 1103515245 + 12345; return seed >> 8; }
 static float frnd(float a) { return (rnd() & 0xffff) / 65536.0f * a; }
@@ -36,8 +37,14 @@ static Obj *make(int depth)
     objects++; memset(&o->local, 0, sizeof o->local); float a = frnd(6.28f); o->local.r.m[0][0] = cosf(a); o->local.r.m[0][1] = -sinf(a); o->local.r.m[1][0] = sinf(a); o->local.r.m[1][1] = cosf(a); o->local.r.m[2][2] = 1; o->local.s = 1; o->local.t.x = frnd(200) - 100; o->local.t.y = frnd(200) - 100; o->local.t.z = frnd(50); o->br = 1 + frnd(20); o->what = rnd(); if (rnd() % 10 == 0) o->flags |= 16; return o;
 }
 static IDirect3DDevice9 *v; static std::vector<IDirect3DTexture9 *> tex; static std::vector<IDirect3DVertexBuffer9 *> vb; static std::vector<IDirect3DIndexBuffer9 *> ib; static std::vector<IDirect3DPixelShader9 *> ps; static double texmb;
+static bool plain;      /* textures without compression, in the memory of the graphics card only (the drawing by the processor on the test machines unpacks compressed ones once more) */
 static IDirect3DTexture9 *picture(bool big)
 {
+    if (plain) {
+        static IDirect3DTexture9 *from[2]; UINT s = big ? 1024 : 512; IDirect3DTexture9 *t = NULL, *&f = from[big]; if (!f) { v->CreateTexture(s, s, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &f, NULL); if (!f) return NULL; }
+        for (UINT l = 0; l < f->GetLevelCount(); l++) { D3DLOCKED_RECT r; UINT w = s >> l; if (!w) w = 1; if (SUCCEEDED(f->LockRect(l, &r, NULL, 0))) { for (UINT y = 0; y < w; y += 8) ((unsigned *)((char *)r.pBits + y * r.Pitch))[rnd() % w] = rnd() * 2654435761u; f->UnlockRect(l); } }
+        f->AddDirtyRect(NULL); if (FAILED(v->CreateTexture(s, s, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &t, NULL))) return NULL; v->UpdateTexture(f, t); texmb += s * s * 4 * 4 / 3 / 1048576.0; return t;
+    }
     UINT s = big ? 1024 : 512; D3DFORMAT f = big ? D3DFMT_DXT5 : D3DFMT_DXT1; IDirect3DTexture9 *t = NULL; if (FAILED(v->CreateTexture(s, s, 0, 0, f, D3DPOOL_MANAGED, &t, NULL))) return NULL;
     for (UINT l = 0; l < t->GetLevelCount(); l++) { D3DLOCKED_RECT r; UINT w = (s >> l) + 3 >> 2; if (!w) w = 1; if (SUCCEEDED(t->LockRect(l, &r, NULL, 0))) { for (UINT y = 0; y < w; y++) { unsigned *p = (unsigned *)((char *)r.pBits + y * r.Pitch); for (UINT i = 0; i < w * (big ? 4 : 2); i++) p[i] = rnd() * 2654435761u; } t->UnlockRect(l); texmb += w * w * (big ? 16 : 8) / 1048576.0; } }
     return t;
@@ -45,7 +52,7 @@ static IDirect3DTexture9 *picture(bool big)
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) { if (m == WM_CLOSE) { PostQuitMessage(0); return 0; } return DefWindowProcA(w, m, a, b); }
 int main(int argc, char **argv)
 {
-    double secs = argc > 1 ? atof(argv[1]) : 20; int depth = argc > 2 ? atoi(argv[2]) : 8; unsigned draws = argc > 3 ? atoi(argv[3]) : 300; double mb = argc > 4 ? atof(argv[4]) : 200; setvbuf(stdout, NULL, _IONBF, 0);
+    double secs = argc > 1 ? atof(argv[1]) : 20; int depth = argc > 2 ? atoi(argv[2]) : 8; unsigned draws = argc > 3 ? atoi(argv[3]) : 300; double mb = argc > 4 ? atof(argv[4]) : 200; bool quit = false; for (int i = 5; i < argc; i++) { if (!strcmp(argv[i], "quit")) quit = true; if (!strcmp(argv[i], "plain")) plain = true; } setvbuf(stdout, NULL, _IONBF, 0);
     WNDCLASSA c = { 0, proc, 0, 0, GetModuleHandleA(NULL), NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW), NULL, NULL, "load9" }; RegisterClassA(&c); HWND w = CreateWindowA("load9", "Direct3D 9 load", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 80, 500, 400, NULL, NULL, c.hInstance, NULL);
     IDirect3D9 *d = Direct3DCreate9(D3D_SDK_VERSION); if (!d) { printf("no Direct3D 9\nLOAD END\n"); return 1; }
     D3DPRESENT_PARAMETERS p; ZeroMemory(&p, sizeof p); p.BackBufferWidth = 480; p.BackBufferHeight = 360; p.BackBufferFormat = D3DFMT_X8R8G8B8; p.SwapEffect = D3DSWAPEFFECT_DISCARD; p.hDeviceWindow = w; p.Windowed = TRUE; p.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE; p.EnableAutoDepthStencil = TRUE; p.AutoDepthStencilFormat = D3DFMT_D24S8;
@@ -67,6 +74,6 @@ int main(int argc, char **argv)
         if (t - last >= 5) { double k = cpu(); printf("%5.0f s: %5.1f pictures/s, %5.1f ms of a CPU for each, longest %4.0f ms, %u seen, 0x%lx\n", t, (n - n0) / (t - last), (k - cpu0) / (n - n0), longest * 1000, (unsigned)seen.size(), (unsigned long)hr); last = t; n0 = n; cpu0 = k; longest = 0; }
         if (t >= change && mb > 0) { change += 5; for (size_t i = rnd() % 4; i < tex.size(); i += 4) { D3DSURFACE_DESC e; bool big = false; if (tex[i]) { tex[i]->GetLevelDesc(0, &e); big = e.Width == 1024; tex[i]->Release(); } tex[i] = picture(big); } for (int i = 0; i < 100; i++) { if (vb[i]) vb[i]->Release(); if (ib[i]) ib[i]->Release(); } vb.erase(vb.begin(), vb.begin() + 100); ib.erase(ib.begin(), ib.begin() + 100); for (int i = 0; i < 100; i++) shape(); }
     }
-    printf("all: %.1f pictures/s, 0x%lx\n", n / t, (unsigned long)hr); if (argc > 5) { printf("LOAD END\n"); ExitProcess(0); }
+    printf("all: %.1f pictures/s, 0x%lx\n", n / t, (unsigned long)hr); if (quit) { printf("LOAD END\n"); ExitProcess(0); }
     for (auto x : tex) if (x) x->Release(); for (auto x : vb) if (x) x->Release(); for (auto x : ib) if (x) x->Release(); for (auto x : ps) x->Release(); printf("device: %lu left\n", v->Release()); d->Release(); printf("LOAD END\n"); return 0;
 }
