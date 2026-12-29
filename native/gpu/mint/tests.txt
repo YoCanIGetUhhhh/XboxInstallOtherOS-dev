@@ -1,2 +1,3 @@
-# usual tests with the quick engine 52460749391: windows and a restart during a game
-quick|1500|direct3.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_VIDEO_MB=640 RST=1|c
+# usual tests with the quick engine 52460749391: clicks, place of the picture
+quick|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
+quick|640|place.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
