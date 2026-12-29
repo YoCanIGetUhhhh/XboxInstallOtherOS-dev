@@ -1,4 +1,2 @@
-# usual tests with the quick engine 52460749391: films, speed
-quick|600|films.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20|c
-quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
-base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
+# films with 854 x 480 dots, the size YouTube sent to his Xbox
+quick|520|size.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=5|c

@@ -15,6 +15,7 @@ async function go(){
   ms.endOfStream();
 }
 go().catch(e=>{err=' ERROR '+e});
+if(how=='full')setTimeout(()=>v.requestFullscreen().catch(e=>{err=' '+e}),16000);
 let n=0;
 setInterval(()=>{const a=q(),m=performance.now(),s=(m-lt)/1000,fps=(a.totalVideoFrames-l.totalVideoFrames)/s,dr=(a.droppedVideoFrames-l.droppedVideoFrames)/s;l=a;lt=m;n++;
  all.push((fps-dr).toFixed(0));
