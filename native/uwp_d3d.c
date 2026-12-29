@@ -188,6 +188,64 @@ static void uwp_d3d_look(ID3D11Device *a, IDXGIAdapter *adapter)
     if (b) ID3D11Device_Release(b);
 }
 
+/* The heaps of this program and of its libraries: malloc, new, the driver of the graphics card.  What was given back in small
+   pieces stays with the heap until somebody asks. */
+typedef struct { DWORD cb; SIZE_T allocated, committed, reserved, most; } UwpHeap;
+static BOOL (WINAPI *g_heap_set)(HANDLE, int, PVOID, SIZE_T);
+static DWORD (WINAPI *g_heap_all)(DWORD, PHANDLE);
+static SIZE_T (WINAPI *g_heap_compact)(HANDLE, DWORD);
+static BOOL (WINAPI *g_heap_look)(HANDLE, DWORD, UwpHeap *);
+
+static void uwp_heaps_find(void)
+{
+    static volatile LONG known;
+    HMODULE k;
+
+    if (known || !(k = GetModuleHandleW(L"kernelbase.dll"))) return;
+    g_heap_set = (void *)GetProcAddress(k, "HeapSetInformation");
+    g_heap_all = (void *)GetProcAddress(k, "GetProcessHeaps");
+    g_heap_compact = (void *)GetProcAddress(k, "HeapCompact");
+    g_heap_look = (void *)GetProcAddress(k, "HeapSummary");
+    InterlockedExchange(&known, 1);
+}
+
+/* All heaps give back their empty parts. */
+static void uwp_heaps_trim(void)
+{
+    struct { DWORD version, flags; } o = { 1, 0 };
+    HANDLE h[64];
+    DWORD i, n;
+
+    uwp_heaps_find();
+    if (g_heap_set) g_heap_set(NULL, 3 /* HeapOptimizeResources */, &o, sizeof o);
+    if (!g_heap_all || !g_heap_compact) return;
+    n = g_heap_all(64, h);
+    for (i = 0; i < n && i < 64; i++) g_heap_compact(h[i], 0);
+}
+
+/* For the log: how much memory the heaps have, and how much of it is in use.  A look can take 20 ms.  Any thread. */
+int uwp_heaps_text(char *s, int cap)
+{
+    unsigned long long all = 0, used = 0, big = 0, big_used = 0;
+    HANDLE h[64];
+    DWORD i, n;
+
+    uwp_heaps_find();
+    if (!g_heap_all || !g_heap_look) return 0;
+    n = g_heap_all(64, h);
+    for (i = 0; i < n && i < 64; i++) {
+        UwpHeap x;
+        ZeroMemory(&x, sizeof x);
+        x.cb = sizeof x;
+        if (!g_heap_look(h[i], 0, &x)) continue;
+        all += x.committed;
+        used += x.allocated;
+        if (x.committed > big) { big = x.committed; big_used = x.allocated; }
+    }
+    snprintf(s, cap, "%lu heaps have %llu MB, %llu MB of it in use (the largest %llu and %llu)", n, all >> 20, used >> 20, big >> 20, big_used >> 20);
+    return 1;
+}
+
 /* The device of the graphics library, for uwp_d3d_trim() */
 static ID3D11Device *g_dev;
 
@@ -205,19 +263,7 @@ void uwp_d3d_trim(void)
         IDXGIDevice3_Trim(d);
         IDXGIDevice3_Release(d);
     }
-    {
-        /* The heaps of the app and of the driver give back their empty parts, too (HeapOptimizeResources, for all of them). */
-        static BOOL (WINAPI *set)(HANDLE, int, PVOID, SIZE_T);
-        static BOOL known;
-        struct { DWORD version, flags; } o = { 1, 0 };
-
-        if (!known) {
-            HMODULE k = GetModuleHandleW(L"kernelbase.dll");
-            known = TRUE;
-            set = k ? (void *)GetProcAddress(k, "HeapSetInformation") : NULL;
-        }
-        if (set) set(NULL, 3, &o, sizeof o);
-    }
+    uwp_heaps_trim();
 }
 
 /* For the log: how many MB this app has from the graphics card, -1 if nobody knows.  Any thread. */

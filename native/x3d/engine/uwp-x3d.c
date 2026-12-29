@@ -117,6 +117,7 @@ void uwp_x3d_kick(void)
 }
 
 void uwp_d3d_trim(void);                    /* native/uwp_d3d.c */
+int uwp_heaps_text(char *s, int cap);
 
 /*
  * A program wants a texture or a buffer of this size.  In the thread of the graphics card, without the lock of all devices.
@@ -353,7 +354,7 @@ static int tidy(const struct X3DHost *h)
     static bool had;
     static int64_t next;
     static int left;
-    char before[80], after[80];
+    char before[80], after[80], heaps[120];
     int64_t now;
 
     if (h->devices()) {
@@ -372,9 +373,15 @@ static int tidy(const struct X3DHost *h)
     now = get_clock();
     if (now >= next) {
         uwp_memory_text(before, sizeof(before));
+        if (left == 3 && uwp_heaps_text(heaps, sizeof(heaps))) {
+            info_report("straight drawing: the last program has ended, %s", heaps);
+        }
         h->tidy();
         uwp_d3d_trim();
         info_report("straight drawing: tidied up after the last program, %s, before: %s", uwp_memory_text(after, sizeof(after)), before);
+        if (left == 1 && uwp_heaps_text(heaps, sizeof(heaps))) {
+            info_report("straight drawing: now %s", heaps);
+        }
         next = --left ? now + 3 * NANOSECONDS_PER_SECOND : 0;
     }
     return next ? MAX((next - now) / SCALE_MS, 1) : -1;
