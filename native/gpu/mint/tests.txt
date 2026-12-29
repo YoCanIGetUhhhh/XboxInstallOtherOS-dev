@@ -1,5 +1,5 @@
-# the larger table of addresses, interrupts without the lock: base = quick engine of #95's state
-base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
+# a program that needs memory like a big game, then a film: what stays in use; and the speed once more. base = quick engine of #95's state
+quick|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_TB_STORE=sq.bin|c
+base|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_TB_STORE=sb.bin|c
 quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
 base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
-quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
