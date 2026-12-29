@@ -19,6 +19,8 @@ int main()
     show("at the start"); std::vector<void *> v; unsigned seed = 1; auto rnd = [&] { seed = seed * 1103515245 + 12345; return seed >> 8; };
     for (size_t sum = 0; sum < 300u << 20;) { size_t n = 100 + rnd() % 6000; void *p = malloc(n); memset(p, 1, n); v.push_back(p); sum += n; } show("300 MB in small pieces");
     for (size_t sum = 0; sum < 300u << 20;) { size_t n = 20000 + rnd() % 200000; void *p = malloc(n); memset(p, 1, n); v.push_back(p); sum += n; } show("300 MB more in pieces up to 220 KB");
+    auto compact = [&] { HANDLE a[64]; DWORD n = GetProcessHeaps(64, a); double t = ms(); for (DWORD i = 0; i < n; i++) HeapCompact(a[i], 0); printf("HeapCompact: %.1f ms\n", ms() - t); }; compact();
+    for (size_t i = 0; i < v.size(); i++) if (rnd() % 2) { free(v[i]); v[i] = NULL; } show("half of the pieces are free again"); compact(); show("after that"); compact();
     for (size_t i = 0; i < v.size(); i++) if (rnd() % 100) { free(v[i]); v[i] = NULL; } show("99 of 100 pieces are free again");
     struct { DWORD version, flags; } h = { 1, 0 }; double t = ms(); BOOL ok = HeapSetInformation(NULL, (HEAP_INFORMATION_CLASS)3, &h, sizeof h); printf("HeapOptimizeResources: %d, %.1f ms\n", ok, ms() - t); show("after that");
     HANDLE a[64]; DWORD n = GetProcessHeaps(64, a); t = ms(); for (DWORD i = 0; i < n; i++) HeapCompact(a[i], 0); printf("HeapCompact: %.1f ms\n", ms() - t); show("after HeapCompact");
