@@ -1,3 +1,2 @@
-# the finished package of build 96: much memory, then a film; films with 854 x 480 dots
-turbo|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_TB_STORE=sq.bin|c
-turbo|520|size.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=5|c
+# a page laid out like YouTube's
+turbo|460|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=3|c

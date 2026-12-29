@@ -68,7 +68,7 @@ jobs:
           if [ -n "$DISK_RUN" ]; then python -m pip install -q zstandard; python ../native/gpu/mint/unpack.py ../kept/mint27.img.zst vm2.img; rm -rf ../kept; ls -las vm2.img
           else curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso; fi
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; python -m pip install -q pillow; cp ../native/gpu/mint/*.txt .
-          cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/video/*.mp4 ../native/gpu/mint/; cp -r ../native/gpu/video/win ../native/gpu/mint/
+          cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/like.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/video/*.mp4 ../native/gpu/mint/; cp -r ../native/gpu/video/win ../native/gpu/mint/
       - name: Linux Mint
         run: |
           cd test; grep -v "^#" ../native/gpu/mint/tests.txt | tr -d '\r' | while IFS='|' read -r e t s v b; do [ -n "$e" ] && bash ../native/gpu/mint/minttest.sh "$e" "$t" "$s" "$v" "$b" 2>&1 < /dev/null; done

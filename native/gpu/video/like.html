@@ -1,0 +1,37 @@
+<!doctype html><meta charset=utf-8><title>like</title>
+<style>
+html{background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}body{margin:0;height:2600px}
+#mast{position:fixed;top:0;left:0;right:0;height:56px;z-index:20;background:#0f0f0f;padding:18px;box-sizing:border-box}
+.mast #mast{background:rgba(15,15,15,.6);backdrop-filter:blur(24px)}
+#page{position:relative;padding:72px 0 0 24px}
+#cin{display:none;position:absolute;left:24px;top:72px;width:770px;height:433px;pointer-events:none;filter:blur(40px);transform:scale(1.25,1.4)}
+.amb #cin{display:block}#cin canvas{position:absolute;left:0;top:0;width:100%;height:100%}
+#pl{position:relative;width:770px;height:433px;background:#000;z-index:1;outline:0}
+.round #pl{border-radius:12px;overflow:hidden}
+#vc{position:relative;z-index:10}video{position:absolute;left:0;top:0;width:770px;height:433px;outline:0}
+#ov{display:none;position:absolute;inset:0;z-index:30;transition:opacity 1s}.over #ov{display:block}
+.fade #ov{opacity:.35}
+#gr{position:absolute;left:0;right:0;bottom:0;height:120px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#bar{position:absolute;left:12px;right:12px;bottom:52px;height:4px;background:rgba(255,255,255,.3)}#bar i{display:block;height:4px;background:#f03;width:30%}
+.pill{position:absolute;bottom:8px;height:36px;border-radius:18px;background:rgba(0,0,0,.35);padding:9px 14px;box-sizing:border-box}
+.glass .pill{backdrop-filter:blur(16px)}
+#side{position:absolute;left:820px;top:72px}#side div{width:380px;height:94px;border-radius:8px;margin-bottom:8px;background:#272727}
+#t{margin:14px 0;font-size:20px}
+</style>
+<div id=mast>like</div><div id=page><div id=cin><canvas id=c width=110 height=75></canvas></div>
+<div id=pl><div id=vc><video id=v muted playsinline></video></div>
+<div id=ov><div id=gr></div><div id=bar><i></i></div><div class=pill style="left:12px">&#9654; 0:12 / 3:45</div><div class=pill style="right:12px">CC HD &#9974;</div></div></div>
+<div id=t></div></div><div id=side><div></div><div></div><div></div><div></div><div></div><div></div></div>
+<script>
+// Laid out like the page of YouTube: which part of it makes a film disappear?  #file,seconds for each step
+const v=document.getElementById('v'),t=document.getElementById('t'),x=document.getElementById('c').getContext('2d'),[f,sec]=(location.hash||'#av1_480p.mp4').slice(1).split(',');
+const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.08"':'video/webm; codecs="vp9"';
+const steps=['','round','over','round over','round over glass','amb','round over glass amb','round over glass amb fade','round over glass amb mast','round fade over'];
+v.addEventListener('ended',()=>{v.currentTime=0;v.play()});
+(async()=>{const ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
+ const sb=ms.addSourceBuffer(type),d=new Uint8Array(await(await fetch(f)).arrayBuffer()),n=262144;
+ for(let i=0;i<d.length;i+=n){sb.appendBuffer(d.subarray(i,i+n));await new Promise(r=>sb.addEventListener('updateend',r,{once:true}));if(!i)v.play()}ms.endOfStream()})().catch(e=>{t.textContent='ERROR '+e});
+let i=-1;function next(){i=(i+1)%steps.length;document.body.className=steps[i];document.title=(i+1)+' '+(steps[i]||'plain')+' at '+v.currentTime.toFixed(1);document.getElementById('mast').textContent=t.textContent='step '+(i+1)+': '+(steps[i]||'plain')}
+next();setInterval(next,(sec||9)*1000);
+setInterval(()=>{if(document.body.classList.contains('amb'))try{x.drawImage(v,0,0,110,75)}catch(e){t.textContent='ERROR '+e}},1000);
+</script>
