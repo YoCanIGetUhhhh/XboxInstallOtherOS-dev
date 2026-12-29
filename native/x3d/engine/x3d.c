@@ -12,6 +12,7 @@
 #include "qemu/main-loop.h"
 #include "qemu/error-report.h"
 #include "system/reset.h"
+#include "system/uwp-memory.h"
 #include "cpu.h"
 #include "exec/exec-all.h"
 #include "exec/cpu_ldst.h"
@@ -89,6 +90,15 @@ static void reset_all(void *opaque)
 
     if (h) {
         h->forget(0);
+    }
+}
+
+/* How far behind the app is.  When memory is short, the program waits until all of its pieces are done. */
+static void waiting(const struct X3DHost *h, X3DCall *c)
+{
+    h->waiting(c->device, &c->result[0], &c->result[1]);
+    if (c->result[1] && uwp_memory_left() < 160) {
+        c->result[1] = MAX(c->result[1], X3D_MANY);
     }
 }
 
@@ -192,6 +202,13 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
             }
         }
         b = h->block(c.device, c.words, size);
+        for (i = 0; !b && i < 100; i++) {
+            /* No memory at all, for a moment: a texture without its picture would stay like that. */
+            uwp_memory_reserve_use();
+            uwp_memory_want(200 + (size >> 20));
+            g_usleep(10 * 1000);
+            b = h->block(c.device, c.words, size);
+        }
         if (!b) {
             break;
         }
@@ -206,7 +223,7 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
             }
         }
         h->push(b);
-        h->waiting(c.device, &c.result[0], &c.result[1]);
+        waiting(h, &c);
         gpu_thread_x3d(0);
         break;
     }
@@ -268,7 +285,7 @@ void x3d_call(CPUX86State *env, uintptr_t ra)
     }
 
     case X3D_STATE:
-        h->waiting(c.device, &c.result[0], &c.result[1]);
+        waiting(h, &c);
         break;
     }
 

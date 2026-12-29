@@ -48,6 +48,13 @@ int uwp_memory_wanted(void);
 extern void (*uwp_memory_kick)(void);
 /* One line for the log */
 const char *uwp_memory_text(char *buf, size_t size);
+/* 32 MB that nobody uses, for a moment without any memory.  Use: true if it was there.  Fill: for later.  Any thread. */
+bool uwp_memory_reserve_use(void);
+void uwp_memory_reserve_fill(void);
+#ifdef _WIN32
+/* Memory for a part of a table that has its addresses already.  Without it the app ends: this takes the reserve, then it waits.  Any thread. */
+bool uwp_memory_commit(void *p, size_t size);
+#endif
 
 /* Pages of the guest that are not in use.  With the lock of all devices. */
 bool uwp_ram_lend(RAMBlock *rb, ram_addr_t offset);
@@ -198,6 +205,66 @@ int uwp_memory_wanted(void)
     return qatomic_xchg(&memory_want, 0);
 }
 
+/* ---- For bad times ---- */
+
+#define MEMORY_RESERVE (32 * MiB)
+static void *memory_reserve;
+
+bool uwp_memory_reserve_use(void)
+{
+    void *p = qatomic_xchg(&memory_reserve, NULL);
+    char text[80];
+
+    if (!p) {
+        return false;
+    }
+#ifdef _WIN32
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    g_free(p);
+#endif
+    fprintf(stderr, "memory: the reserve is in use (%s)\n", uwp_memory_text(text, sizeof(text)));
+    fflush(stderr);
+    return true;
+}
+
+void uwp_memory_reserve_fill(void)
+{
+    void *p;
+
+    if (qatomic_read(&memory_reserve)) {
+        return;
+    }
+#ifdef _WIN32
+    p = VirtualAlloc(NULL, MEMORY_RESERVE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    p = g_try_malloc(MEMORY_RESERVE);
+#endif
+    if (p && qatomic_cmpxchg(&memory_reserve, NULL, p)) {
+#ifdef _WIN32
+        VirtualFree(p, 0, MEM_RELEASE);
+#else
+        g_free(p);
+#endif
+    }
+}
+
+#ifdef _WIN32
+bool uwp_memory_commit(void *p, size_t size)
+{
+    for (int wait = 0; !VirtualAlloc(p, size, MEM_COMMIT, PAGE_READWRITE); wait++) {
+        if (wait == 300) {
+            return false;
+        }
+        if (!uwp_memory_reserve_use()) {
+            uwp_memory_want(200);
+            Sleep(10);
+        }
+    }
+    return true;
+}
+#endif
+
 /* ---- Pages of the guest that are not in use ---- */
 
 static RAMBlock *lent_block;
@@ -249,6 +316,9 @@ static bool lent_back(unsigned long n, bool wait)
         qemu_mutex_unlock(&lent_lock);
         if (ok || !wait || i == 500) {
             break;
+        }
+        if (uwp_memory_reserve_use()) {
+            continue;
         }
         uwp_memory_want(200);
         g_usleep(10 * 1000);
@@ -515,6 +585,11 @@ static void valve_tick(void *opaque)
     }
     if (left == INT_MAX) {
         return;
+    }
+    if (left < 40) {
+        uwp_memory_reserve_use();
+    } else if (left > VALVE_GOAL) {
+        uwp_memory_reserve_fill();
     }
     if (lent != last_lent) {
         last_lent = lent;

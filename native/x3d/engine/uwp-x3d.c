@@ -116,6 +116,48 @@ void uwp_x3d_kick(void)
     gpu_thread_x3d(0);
 }
 
+void uwp_d3d_trim(void);                    /* native/uwp_d3d.c */
+
+/*
+ * A program wants a texture or a buffer of this size.  In the thread of the graphics card, without the lock of all devices.
+ * A game that comes into another area loads some hundred MB within a second.  When the memory of the app was full, the device
+ * of Direct3D was lost and the app ended.  So Linux is asked for memory in time, and the game waits until it is there.
+ */
+int uwp_x3d_room(uint32_t mb)
+{
+    static int64_t trimmed, tired;
+    static unsigned waited;
+    int need = MIN(mb, 1024), left = uwp_memory_left();
+    int64_t start, now;
+    char text[80];
+
+    if (left == INT_MAX || left > 280 + need) {
+        return 1;
+    }
+    uwp_memory_want(380 + need);
+    start = now = get_clock();
+    if (!trimmed || now - trimmed > 5 * NANOSECONDS_PER_SECOND) {
+        uwp_d3d_trim();
+        trimmed = get_clock();
+    }
+    if (now > tired) {
+        while (uwp_memory_left() < 200 + need && now - start < 2 * NANOSECONDS_PER_SECOND) {
+            g_usleep(4000);
+            now = get_clock();
+        }
+        if (now - start > 50 * SCALE_MS && (++waited <= 20 || !(waited & (waited - 1)))) {
+            info_report("straight drawing: waited %d ms for memory, number %u, %s", (int)((now - start) / SCALE_MS), waited,
+                        uwp_memory_text(text, sizeof(text)));
+        }
+    }
+    left = uwp_memory_left();
+    if (left < 200 + need) {
+        /* Linux has nothing more to give for now. */
+        tired = get_clock() + 3 * NANOSECONDS_PER_SECOND;
+    }
+    return left > 70 + need;
+}
+
 void *uwp_x3d_possible(void)
 {
     return gpu_thread_on() ? uwp_present_device() : NULL;
@@ -306,8 +348,6 @@ void uwp_x3d_over(egl_fb *out, egl_fb *desk, bool flip)
  * the Xbox about 1 GB after half an hour of a big game, and Linux and its browser had too little then.  They really delete
  * them some pictures later, so this is done three times.  Returns when to come again, -1: nothing to do.
  */
-void uwp_d3d_trim(void);                    /* native/uwp_d3d.c */
-
 static int tidy(const struct X3DHost *h)
 {
     static bool had;

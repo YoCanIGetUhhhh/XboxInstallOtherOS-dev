@@ -321,6 +321,21 @@ s = open(ROOT + "target/i386/tcg/system/excp_helper.c").read()
 s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#ifdef __AVX2__\n#include <immintrin.h>\n#endif\n', 1)
 open(ROOT + "target/i386/tcg/system/excp_helper.c", "w").write(s)
 
+# ---- no memory for a new part of these tables: see uwp_memory_commit() in patch_qemu_memory.py
+if os.path.exists(ROOT + "include/system/uwp-memory.h"):
+    sub("accel/tcg/flat.c.inc", [("""    return VirtualAlloc(p, FLAT_CHUNK, MEM_COMMIT, PAGE_READWRITE);
+""", """    return uwp_memory_commit(p, FLAT_CHUNK);
+"""), ("""#include "qemu/units.h"
+""", """#include "qemu/units.h"
+#include "system/uwp-memory.h"
+""")])
+    sub("accel/tcg/tb-jmp-cache.c", [("""#include "exec/cpu-common.h"
+""", """#include "exec/cpu-common.h"
+#include "system/uwp-memory.h"
+"""), ("""           VirtualAlloc((void *)(addr & -(uintptr_t)TB_LINK_PART), TB_LINK_PART, MEM_COMMIT, PAGE_READWRITE) &&
+""", """           uwp_memory_commit((void *)(addr & -(uintptr_t)TB_LINK_PART), TB_LINK_PART) &&
+""")])
+
 s = open(ROOT + "accel/tcg/cputlb.c").read()
 if '#include "qemu/timer.h"\n' not in s:
     s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#include "qemu/timer.h"\n', 1)
