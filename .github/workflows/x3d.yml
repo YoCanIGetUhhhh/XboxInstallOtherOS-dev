@@ -17,7 +17,7 @@ jobs:
       - name: Memory of textures
         timeout-minutes: 6
         run: |
-          set +e; [ -f native/gpu/x3d/mem/texmem.exe ] && timeout 300 native/gpu/x3d/mem/texmem.exe; exit 0
+          set +e; [ -f native/gpu/x3d/mem/heaps.exe ] && timeout 100 native/gpu/x3d/mem/heaps.exe; exit 0
       - name: Direct3D's own checks
         shell: pwsh
         continue-on-error: true
