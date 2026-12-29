@@ -4,7 +4,7 @@
 The table behind the generated code had 16384 entries for each address space, enough for 64 MB.  A game of 2006 walks
 through hundreds of MB for each picture: two of three accesses to another page threw away an entry that was needed soon
 after, and an access like that takes 150 to 350 ns in place of 30.  The table grows to 131072 entries now, if a program
-needs it (12 MB; only then, and only if there is memory).
+needs it (14 MB; only then, and only if there is memory): if it loses half as many entries as it has within 0.2 s.
 
 Linux says often that addresses of a program have changed; then all entries are compared with the page tables (keep.py),
 and each time a sixteenth of them was thrown away to get rid of old ones.  That is done much less often now, and to make up for
@@ -56,6 +56,11 @@ typedef struct CPUTLBGroup {
     uint64_t used;              /* one bit for each entry */
     uint64_t region;            /* the 256 KB they are for; -1: not all for the same, or not plain */
 } CPUTLBGroup;
+"""), ("""    /* Entries pushed out since the table was last enlarged. */
+    size_t n_evicted;
+""", """    /* Entries pushed out since this time: see tlb_install() */
+    size_t n_evicted;
+    int64_t evicted_since;
 """), ("""    CPUTLBCheck *check;
     /* One bit for the host pages""", """    CPUTLBCheck *check;
     CPUTLBGroup *group;         /* behind @check */
@@ -108,6 +113,26 @@ QEMU_BUILD_BUG_ON(CPU_TLB_DYN_MAX_BITS > TLB_WRITER_BITS - 1);
 """),
 ("""    if (last < tlb_writers_pages && cpu->cpu_index < 14) {
 """, """    if (last < tlb_writers_pages && cpu->cpu_index < TLB_WRITER_LAST) {
+"""),
+("""        desc->n_evicted /= 2;
+        desc->vindex = 0;
+""", """        desc->vindex = 0;
+"""),
+("""    if (unlikely(desc->n_evicted > tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) / 2) &&
+        tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) < 1 << CPU_TLB_DYN_MAX_BITS) {
+        tlb_mmu_grow(cpu, desc, &tlb->f[TLB_F(mmu_idx)]);
+    }
+""", """    if (unlikely(desc->n_evicted > tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) / 2)) {
+        int64_t now = get_clock();
+
+        /* ... if it loses them quickly.  If not, the memory is worth more. */
+        if (now - desc->evicted_since < 200 * SCALE_MS &&
+            tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) < 1 << CPU_TLB_DYN_MAX_BITS) {
+            tlb_mmu_grow(cpu, desc, &tlb->f[TLB_F(mmu_idx)]);
+        }
+        desc->n_evicted = 0;
+        desc->evicted_since = now;
+    }
 """),
 ("""        desc->vfulltlb[vidx] = desc->fulltlb[index];
         desc->n_evicted++;
@@ -295,6 +320,11 @@ bool x86_check_is_plain(uint64_t page, uint64_t pte)
 s = open(ROOT + "target/i386/tcg/system/excp_helper.c").read()
 s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#ifdef __AVX2__\n#include <immintrin.h>\n#endif\n', 1)
 open(ROOT + "target/i386/tcg/system/excp_helper.c", "w").write(s)
+
+s = open(ROOT + "accel/tcg/cputlb.c").read()
+if '#include "qemu/timer.h"\n' not in s:
+    s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#include "qemu/timer.h"\n', 1)
+open(ROOT + "accel/tcg/cputlb.c", "w").write(s)
 
 if os.path.exists(ROOT + "target/i386/tcg/system/names.c.inc"):
     s = open(ROOT + "target/i386/tcg/system/excp_helper.c").read()
