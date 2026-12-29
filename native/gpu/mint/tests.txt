@@ -1,3 +1,2 @@
-# a program that needs memory like a big game, then a film: with the guard for the memory; base = quick engine and drawing library of #95's state
-quick|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_TB_STORE=sq.bin|c
-base|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_TB_STORE=sb.bin|c
+# usual tests with the quick engine 52460749391: windows and a restart during a game
+quick|1500|direct3.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_VIDEO_MB=640 RST=1|c
