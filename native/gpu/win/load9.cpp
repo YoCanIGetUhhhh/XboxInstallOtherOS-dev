@@ -3,12 +3,14 @@
 // i686-w64-mingw32-g++ -O2 -march=pentium4 -mfpmath=387 -static -s -o load932.exe load9.cpp -ld3d9 -lgdi32 -luser32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <psapi.h>
 #include <d3d9.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #include <vector>
+static int memory_mb() { PROCESS_MEMORY_COUNTERS_EX c; ZeroMemory(&c, sizeof c); c.cb = sizeof c; return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&c, sizeof c) ? (int)(c.PrivateUsage >> 20) : 0; }
 static unsigned seed = 12345; static unsigned rnd() { seed = seed * 1103515245 + 12345; return seed >> 8; }
 static float frnd(float a) { return (rnd() & 0xffff) / 65536.0f * a; }
 struct Vec { float x, y, z; }; struct Mat { float m[3][3]; }; struct Xf { Mat r; Vec t; float s; };
@@ -71,7 +73,7 @@ int main(int argc, char **argv)
         seen.clear(); root->update(0.016f); root->cull(100 + n % 50); v->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff304050, 1, 0); v->BeginScene(); unsigned step = seen.size() > draws ? seen.size() / draws : 1;
         for (unsigned i = 0, k = 0; i < seen.size() && k < draws; i += step, k++) { Obj *o = seen[i]; const Xf &x = o->world; D3DMATRIX m; memset(&m, 0, sizeof m); for (int r = 0; r < 3; r++) for (int s = 0; s < 3; s++) m.m[r][s] = x.r.m[s][r]; m._41 = x.t.x * 0.5f; m._42 = x.t.y * 0.5f; m._43 = x.t.z; m._44 = 1; v->SetTransform(D3DTS_WORLD, &m); if (!tex.empty()) v->SetTexture(0, tex[(o->what + n / 30) % tex.size()]); if (!ps.empty()) v->SetPixelShader(ps[o->what / 7 % ps.size()]); unsigned q = o->what / 11 % vb.size(); v->SetStreamSource(0, vb[q], 0, sizeof(Corner)); v->SetIndices(ib[q]); v->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, N, 0, T); }
         v->EndScene(); hr = v->Present(NULL, NULL, NULL, NULL); n++; QueryPerformanceCounter(&b); double now = (double)(b.QuadPart - a.QuadPart) / f.QuadPart; if (now - tick > longest) longest = now - tick; tick = t = now;
-        if (t - last >= 5) { double k = cpu(); printf("%5.0f s: %5.1f pictures/s, %5.1f ms of a CPU for each, longest %4.0f ms, %u seen, 0x%lx\n", t, (n - n0) / (t - last), (k - cpu0) / (n - n0), longest * 1000, (unsigned)seen.size(), (unsigned long)hr); last = t; n0 = n; cpu0 = k; longest = 0; }
+        if (t - last >= 5) { double k = cpu(); printf("%5.0f s: %5.1f pictures/s, %5.1f ms of a CPU for each, longest %4.0f ms, %u seen, %d MB, 0x%lx\n", t, (n - n0) / (t - last), (k - cpu0) / (n - n0), longest * 1000, (unsigned)seen.size(), memory_mb(), (unsigned long)hr); last = t; n0 = n; cpu0 = k; longest = 0; }
         if (t >= change && mb > 0) { change += 5; for (size_t i = rnd() % 4; i < tex.size(); i += 4) { D3DSURFACE_DESC e; bool big = false; if (tex[i]) { tex[i]->GetLevelDesc(0, &e); big = e.Width == 1024; tex[i]->Release(); } tex[i] = picture(big); } for (int i = 0; i < 100; i++) { if (vb[i]) vb[i]->Release(); if (ib[i]) ib[i]->Release(); } vb.erase(vb.begin(), vb.begin() + 100); ib.erase(ib.begin(), ib.begin() + 100); for (int i = 0; i < 100; i++) shape(); }
     }
     printf("all: %.1f pictures/s, 0x%lx\n", n / t, (unsigned long)hr); if (quit) { printf("LOAD END\n"); ExitProcess(0); }
