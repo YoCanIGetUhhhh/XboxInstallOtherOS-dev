@@ -128,13 +128,18 @@ patch(f, """        } else if (gpu.cursor) {
             virtio_gpu_handle_cursor(vdev, g->cursor_vq);
         } else if (gpu.x3d && now""", """#ifdef _WIN32
         } else if (gpu.trim) {
+            static int shown;
             char before[80], after[80];
+            int had;
 
             gpu.trim = false;
             bql_unlock();
             uwp_memory_text(before, sizeof(before));
+            had = uwp_memory_left();
             uwp_d3d_trim();
-            info_report("graphics: gave back what it kept for later, %s, before: %s", uwp_memory_text(after, sizeof(after)), before);
+            if (uwp_memory_left() - had >= 16 || ++shown <= 8) {
+                info_report("graphics: gave back what it kept for later, %s, before: %s", uwp_memory_text(after, sizeof(after)), before);
+            }
             bql_lock();
 #endif
         } else if (gpu.cursor) {

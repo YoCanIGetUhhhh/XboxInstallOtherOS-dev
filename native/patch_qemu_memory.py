@@ -595,8 +595,11 @@ static void valve_tick(void *opaque)
         last_lent = lent;
         moved = now;
     }
-    /* First what nobody needs: a game can leave some hundred MB in the reserves of Direct3D. */
-    if (left < VALVE_LOW + 32 && uwp_graphics_trim && now - trimmed > 30000) {
+    /*
+     * First what nobody needs: a game can leave some hundred MB in the heaps and in the reserves of Direct3D.
+     * Again from time to time, as long as Linux has to do without a part of its memory.
+     */
+    if (uwp_graphics_trim && now - trimmed > (left < VALVE_LOW + 32 ? 30000 : 60000) && (left < VALVE_LOW + 32 || lent)) {
         trimmed = now;
         uwp_graphics_trim();
         if (left >= VALVE_LOW - 100 && !wanted) {

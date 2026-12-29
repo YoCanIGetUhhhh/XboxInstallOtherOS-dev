@@ -256,6 +256,9 @@ static void cpu_memory_line(void)
     char all[48] = "", card[48] = "";
 #ifdef _WIN32
     int uwp_d3d_used(void);                 /* native/uwp_d3d.c */
+    int uwp_heaps_text(char *s, int cap);
+    static unsigned looks;
+    char heaps[120];
     int used = uwp_d3d_used();
     static BOOL (WINAPI *info)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD);
     static bool known;
@@ -274,6 +277,9 @@ static void cpu_memory_line(void)
         snprintf(card, sizeof(card), ", all of Direct3D %d MB", used);
     }
     cpu_memory_areas();
+    if ((qatomic_read(&cpu_times_quit) || looks++ % 5 == 0) && uwp_heaps_text(heaps, sizeof(heaps))) {
+        fprintf(stderr, "memory: %s\\n", heaps);
+    }
 #endif
     fprintf(stderr, "memory: %sgraphics of Linux %d MB in %d pieces (most %d MB), tables %d + %d MB, jumps %d MB%s\\n",
             all, MB(GRAPHICS), (int)uwp_mem[UWP_MEM_PIECES], MB(GRAPHICS_MAX), MB(FLAT), MB(TLB), MB(JUMPS), card);
