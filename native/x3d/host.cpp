@@ -112,6 +112,12 @@ struct Decl : Thing { std::vector<D3DVERTEXELEMENT9> e; bool flat = false; uint3
 struct Program : Thing { bool pixel = false; std::vector<DWORD> code; uint32_t serial = 0; unsigned version() const { return code[0] & 0xffff; } Program() : Thing(T_PROG) {} };
 struct Question : Thing { D3DQUERYTYPE t = D3DQUERYTYPE_EVENT; ID3D11Query *q = NULL; bool begun = false; Question() : Thing(T_QUERY) {} ~Question() override { drop(q); } };
 static uint32_t serials = 1;
+/* The same vertex layout or program has the same number, no matter how many times a game makes it: Oblivion makes a layout for each object of the world, and each of
+   them had its own program for the graphics card, thousands of the same kind. */
+static uint32_t serial_of(char kind, const void *p, size_t n)
+{
+    static std::unordered_map<std::string, uint32_t> known; std::string k(1, kind); k.append((const char *)p, n); uint32_t &v = known[k]; if (!v) v = serials++; return v;
+}
 /* Memory for something new.  Small things are added up. */
 static bool room(int64_t bytes)
 {
@@ -196,7 +202,7 @@ static std::vector<Sig> link_sig(const VSOutputDecls &o, bool in)
 }
 static uint32_t link_id(const VSOutputDecls &o)
 {
-    static std::unordered_map<std::string, uint32_t> ids; Bytes b; for (unsigned i = 0; i < o.GetSize(); i++) b.add(o[i]); uint64_t c = o.CentroidMask; b.add(c); auto &v = ids[b.s]; if (!v) v = ids.size(); return v;
+    static std::unordered_map<std::string, uint32_t> ids; Bytes b; for (unsigned i = 0; i < o.GetSize(); i++) b.add((uint32_t)(o[i].Usage | o[i].UsageIndex << 5 | o[i].RegIndex << 9 | o[i].WriteMask << 13)); uint64_t c = o.CentroidMask; b.add(c); auto &v = ids[b.s]; if (!v) v = ids.size(); return v;
 }
 static DXGI_FORMAT vertex_format(BYTE t, unsigned *type, unsigned *conv_)
 {
@@ -493,6 +499,7 @@ void Device9::pixel_program()
     r.FillMode = fillp ? D3DFILL_POINT : D3DFILL_SOLID; r.ShadeMode = rs[D3DRS_SHADEMODE] == D3DSHADE_FLAT ? D3DSHADE_FLAT : D3DSHADE_GOURAUD; r.PrimitiveType = points ? D3DPT_POINTLIST : D3DPT_TRIANGLELIST; r.PointSpriteEnable = (points || fillp) && rs[D3DRS_POINTSPRITEENABLE]; { float mn, mx; r.PointSizeEnable = points && point_size(mn, mx) > 1; } r.HasTLVertices = flat;
     bool cover = rs[D3DRS_ADAPTIVETESS_Y] == MAKEFOURCC('A', 'T', 'O', 'C') || rs[D3DRS_POINTSIZE] == MAKEFOURCC('A', '2', 'M', '1'); r.AlphaTestEnable = rs[D3DRS_ALPHATESTENABLE] && !cover && rs[D3DRS_ALPHAFUNC] != D3DCMP_ALWAYS; r.AlphaFunc = r.AlphaTestEnable ? rs[D3DRS_ALPHAFUNC] & 15 : D3DCMP_ALWAYS;
     r.FogEnable = rs[D3DRS_FOGENABLE] && version < 0x300; if (r.FogEnable) { r.FogTableMode = rs[D3DRS_FOGTABLEMODE] & 3; r.WFogEnable = r.FogTableMode && perspective(tr[1]); }
+    for (auto &x : r.PSSamplers) x.Value &= 63;        /* the two bits without a name were never set, and each of their values was another program */
     /* points with a size, and coordinates that go around, need a program in between */
     bool wrap = false; for (unsigned i = 0, m = vv->out.TexCoords; i < 8; i++) if ((m >> i & 1) && r.PSSamplers[i].TexCoordWrap) wrap = true; GVar *g = NULL;
     if (fillp || wrap || ((r.PointSizeEnable || r.PointSpriteEnable || vv->out.PointSize) && points)) { Bytes q; q.add(vv->out_id); q.add(&r, sizeof r); auto &x = all_gs[q.s]; if (!x) x = make_gs(r, vv->out); if (x->ok) g = x; }
@@ -790,8 +797,8 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_DRAW_UP: NEED(7) counts.draws++; draw_up(q, d, dn); break;
         case X3D_C_NEW_TEXTURE: { NEED(9) Tex *t = new Tex; t->kind = q[1]; t->w = q[2]; t->h = q[3]; t->d = q[4]; t->levels = q[5]; t->usage = q[6]; t->f = format_of(q[7]); t->samples = q[8] >= 2 && q[8] <= 16 ? q[8] : 1; t->faces = t->kind == 1 ? 6 : 1; t->autogen = q[6] & D3DUSAGE_AUTOGENMIPMAP; if (!t->f || t->levels > 15 || !t->levels || t->w > 16384 || t->h > 16384 || t->d > 2048) { delete t; break; } add(q[0], t); t->make(); break; }
         case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = room(b->size) ? dev->CreateBuffer(&x, NULL, &b->b) : E_OUTOFMEMORY; if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); else { counts.buffers++; counts.buffer_bytes += b->size; } add(q[0], b); break; }
-        case X3D_C_NEW_DECL: { NEED(1) Decl *x = new Decl; x->serial = serials++; for (unsigned i = 0; i + 2 < n + 1 && i / 2 < 64; i += 2) { D3DVERTEXELEMENT9 e; memcpy(&e, q + 1 + i, 8); if (e.Stream > 15) continue; if (e.Usage == D3DDECLUSAGE_POSITIONT && !e.UsageIndex) x->flat = true; x->e.push_back(e); } add(q[0], x); break; }
-        case X3D_C_NEW_SHADER: { NEED(3) if (q[2] > dn / 4 || q[2] < 2) break; Program *x = new Program; x->pixel = q[1]; x->serial = serials++; x->code.assign((const DWORD *)d, (const DWORD *)d + q[2]); add(q[0], x); break; }
+        case X3D_C_NEW_DECL: { NEED(1) Decl *x = new Decl; for (unsigned i = 0; i + 2 < n + 1 && i / 2 < 64; i += 2) { D3DVERTEXELEMENT9 e; memcpy(&e, q + 1 + i, 8); if (e.Stream > 15) continue; if (e.Usage == D3DDECLUSAGE_POSITIONT && !e.UsageIndex) x->flat = true; x->e.push_back(e); } x->serial = serial_of('l', x->e.data(), x->e.size() * sizeof(D3DVERTEXELEMENT9)); add(q[0], x); break; }
+        case X3D_C_NEW_SHADER: { NEED(3) if (q[2] > dn / 4 || q[2] < 2) break; Program *x = new Program; x->pixel = q[1]; x->code.assign((const DWORD *)d, (const DWORD *)d + q[2]); x->serial = serial_of(q[1] ? 'p' : 'v', d, q[2] * 4); add(q[0], x); break; }
         case X3D_C_NEW_QUERY: { NEED(2) Question *x = new Question; x->t = (D3DQUERYTYPE)q[1]; add(q[0], x); break; }
         case X3D_C_FREE: NEED(1) forget(q[0]); break;
         case X3D_C_LOD: { NEED(2) Tex *t = (Tex *)get(q[0], T_TEX); if (t) { t->lod = q[1]; for (int i = 0; i < 20; i++) if (tex[i] == t) dirty_samp |= 1u << i; } break; }
