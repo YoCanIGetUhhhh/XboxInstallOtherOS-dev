@@ -205,6 +205,44 @@ void uwp_d3d_trim(void)
         IDXGIDevice3_Trim(d);
         IDXGIDevice3_Release(d);
     }
+    {
+        /* The heaps of the app and of the driver give back their empty parts, too (HeapOptimizeResources, for all of them). */
+        static BOOL (WINAPI *set)(HANDLE, int, PVOID, SIZE_T);
+        static BOOL known;
+        struct { DWORD version, flags; } o = { 1, 0 };
+
+        if (!known) {
+            HMODULE k = GetModuleHandleW(L"kernelbase.dll");
+            known = TRUE;
+            set = k ? (void *)GetProcAddress(k, "HeapSetInformation") : NULL;
+        }
+        if (set) set(NULL, 3, &o, sizeof o);
+    }
+}
+
+/* For the log: how many MB this app has from the graphics card, -1 if nobody knows.  Any thread. */
+int uwp_d3d_used(void)
+{
+    static IDXGIAdapter3 *ad;
+    static BOOL known;
+    DXGI_QUERY_VIDEO_MEMORY_INFO v;
+
+    if (!g_dev) return -1;
+    if (!known) {
+        IDXGIDevice *x = NULL;
+        IDXGIAdapter *a = NULL;
+        known = TRUE;
+        if (SUCCEEDED(ID3D11Device_QueryInterface(g_dev, &UWP_IID_IDXGIDevice, (void **)&x)) && x) {
+            if (SUCCEEDED(IDXGIDevice_GetAdapter(x, &a)) && a) {
+                IDXGIAdapter_QueryInterface(a, &UWP_IID_IDXGIAdapter3, (void **)&ad);
+                IDXGIAdapter_Release(a);
+            }
+            IDXGIDevice_Release(x);
+        }
+    }
+    ZeroMemory(&v, sizeof v);
+    if (!ad || FAILED(IDXGIAdapter3_QueryVideoMemoryInfo(ad, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &v))) return -1;
+    return (int)(v.CurrentUsage >> 20);
 }
 
 /* Returns the back buffer texture (ID3D11Texture2D*) or NULL. Called on QEMU's main loop thread. */

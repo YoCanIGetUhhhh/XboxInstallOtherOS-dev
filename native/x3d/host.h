@@ -48,6 +48,8 @@ typedef struct X3DCounts {      /* since the beginning, for the log */
     uint32_t pictures, draws, pieces, reads, programs;
     uint64_t bytes;
     double ms, longest, programs_ms;        /* longest: since the last time that somebody asked */
+    uint32_t textures, buffers, kept;       /* what there is now; kept: programs of the graphics card */
+    int64_t texture_bytes, buffer_bytes;
 } X3DCounts;
 typedef struct X3DHost {
     uint32_t size;
@@ -68,6 +70,7 @@ typedef struct X3DHost {
     void (*hooks)(void (*ready)(void), void (*say)(const char *text));
     const char *(*file)(uint32_t number, uint32_t *size);        /* the libraries for Linux, X3D_F_... */
     void (*counts)(X3DCounts *c);
+    void (*tidy)(void);                                         /* no program is left: gives back what was kept for the next one. In the thread of the graphics library */
 } X3DHost;
 typedef const X3DHost *(*X3DTableFn)(void);                     /* the only export of x3d.dll: x3dh_table */
 /* Tests: called when there is something new to show. Engine: call run() soon. */

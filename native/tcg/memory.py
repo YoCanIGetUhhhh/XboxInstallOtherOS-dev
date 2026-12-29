@@ -253,8 +253,10 @@ static void cpu_memory_areas(void)
 static void cpu_memory_line(void)
 {
 #define MB(x) (int)((qatomic_read(&uwp_mem[UWP_MEM_##x]) + 524288) >> 20)
-    char all[48] = "";
+    char all[48] = "", card[48] = "";
 #ifdef _WIN32
+    int uwp_d3d_used(void);                 /* native/uwp_d3d.c */
+    int used = uwp_d3d_used();
     static BOOL (WINAPI *info)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD);
     static bool known;
     PROCESS_MEMORY_COUNTERS_EX c = { .cb = sizeof(c) };
@@ -268,10 +270,13 @@ static void cpu_memory_line(void)
     if (info && info(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&c, sizeof(c))) {
         snprintf(all, sizeof(all), "%d MB in all: ", (int)(c.PrivateUsage >> 20));
     }
+    if (used >= 0) {
+        snprintf(card, sizeof(card), ", all of Direct3D %d MB", used);
+    }
     cpu_memory_areas();
 #endif
-    fprintf(stderr, "memory: %sgraphics of Linux %d MB in %d pieces (most %d MB), tables %d + %d MB, jumps %d MB\\n",
-            all, MB(GRAPHICS), (int)uwp_mem[UWP_MEM_PIECES], MB(GRAPHICS_MAX), MB(FLAT), MB(TLB), MB(JUMPS));
+    fprintf(stderr, "memory: %sgraphics of Linux %d MB in %d pieces (most %d MB), tables %d + %d MB, jumps %d MB%s\\n",
+            all, MB(GRAPHICS), (int)uwp_mem[UWP_MEM_PIECES], MB(GRAPHICS_MAX), MB(FLAT), MB(TLB), MB(JUMPS), card);
     fflush(stderr);
 #undef MB
 }

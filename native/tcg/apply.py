@@ -84,6 +84,10 @@
             (the game itself, Direct3D, OpenGL, Linux ...).
   writers   When a page with new code is protected, only the tables that allow writes to it are searched, not those of all
             sixteen programs.
+  reach     The table of known addresses can grow to 512 MB of memory: a game that walks through hundreds of MB for each
+            picture looked up most of its addresses again and again.
+  irq       A virtual CPU looks at its interrupts, ends them, sets its timer and calls other CPUs without the lock of all
+            devices.
   sweep     A thread makes space for translated code before it is needed.  Up to now all virtual CPUs stopped for this and
             forgot where all other blocks were.  Also a rare error of QEMU itself: a jump to a block that was gone.
   crc       CRC32 is one instruction of the host: Linux needs it for each block of the file system that changes.
@@ -94,7 +98,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "sweep", "crc", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "sweep", "crc", "flags") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

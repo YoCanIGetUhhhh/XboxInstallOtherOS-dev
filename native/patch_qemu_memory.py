@@ -476,11 +476,13 @@ patch(B, """static void virtio_balloon_device_realize(DeviceState *dev, Error **
  */
 #define VALVE_LOW   320     /* less is left: Linux gives something */
 #define VALVE_GOAL  480     /* ... until this is left */
-#define VALVE_HIGH  800     /* more is left: Linux gets something back */
+#define VALVE_HIGH  640     /* more is left: Linux gets something back */
 #define VALVE_MS    250
 
 static QEMUTimer *valve_timer;
 static bool valve_loaded;
+/* The thread of the graphics card gives back what Direct3D only keeps for later; NULL: there is none.  See patch_qemu_x3d.py */
+void (*uwp_graphics_trim)(void);
 
 static void valve_kick(void)
 {
@@ -491,7 +493,7 @@ static void valve_tick(void *opaque)
 {
     VirtIOBalloon *s = VIRTIO_BALLOON(opaque);
     VirtIODevice *vdev = VIRTIO_DEVICE(s);
-    static int64_t wait_until, moved, said, rest_until;
+    static int64_t wait_until, moved, said, rest_until, trimmed = -100000;
     static int last_lent, said_want, lines;
     int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     int left = uwp_memory_left(), wanted = uwp_memory_wanted();
@@ -518,6 +520,14 @@ static void valve_tick(void *opaque)
         last_lent = lent;
         moved = now;
     }
+    /* First what nobody needs: a game can leave some hundred MB in the reserves of Direct3D. */
+    if (left < VALVE_LOW + 32 && uwp_graphics_trim && now - trimmed > 30000) {
+        trimmed = now;
+        uwp_graphics_trim();
+        if (left >= VALVE_LOW - 100 && !wanted) {
+            return;
+        }
+    }
     /* What Linux has not given yet.  If it has nothing more, it is left alone for a while. */
     coming = want > lent ? want - lent : 0;
     if (coming && now - moved > 3000) {
@@ -533,8 +543,8 @@ static void valve_tick(void *opaque)
             moved = now;
         }
     } else if (left > VALVE_HIGH && want > 0 && now > wait_until) {
-        want = MAX(want - MIN(QEMU_ALIGN_UP(left - VALVE_HIGH, 32), 64), 0);
-        wait_until = now + 2000;
+        want = MAX(want - MIN(QEMU_ALIGN_UP(left - VALVE_HIGH, 32), left > 1000 ? 128 : 64), 0);
+        wait_until = now + (left > 1000 ? 500 : 2000);
     }
     if (want != old) {
         virtio_balloon_to_target(s, (ram_addr_t)(ram - want) << 20);
