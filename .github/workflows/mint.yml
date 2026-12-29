@@ -29,6 +29,14 @@ jobs:
           path: quick
           run-id: ${{ env.ENGINE_RUN }}
           github-token: ${{ github.token }}
+      # an older quick engine for comparisons, `base` in tests.txt
+      - uses: actions/download-artifact@v4
+        if: env.BASE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: base
+          run-id: ${{ env.BASE_RUN }}
+          github-token: ${{ github.token }}
       # DISK_RUN: go on with the installed Mint that this run has kept
       - uses: actions/download-artifact@v4
         if: env.DISK_RUN != ''
@@ -54,7 +62,8 @@ jobs:
               else: dlls(z)
           PYEOF
           [ -f quick/qemu.dll ] && cp quick/qemu.dll test/app/qemu_quick.dll
-          [ -n "$X3D" ] && cp native/gpu/x3d/x3d.dll test/app/x3d.dll
+          [ -f base/qemu.dll ] && cp base/qemu.dll test/app/qemu_base.dll
+          [ -n "$X3D" ] && { cp test/app/x3d.dll test/x3d_other.dll; cp native/gpu/x3d/x3d.dll test/x3d_quick.dll; }
           df -h . /c | cat; cd test
           if [ -n "$DISK_RUN" ]; then python -m pip install -q zstandard; python ../native/gpu/mint/unpack.py ../kept/mint27.img.zst vm2.img; rm -rf ../kept; ls -las vm2.img
           else curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso; fi

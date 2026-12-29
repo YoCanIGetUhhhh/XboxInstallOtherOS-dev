@@ -1,2 +1,5 @@
-# the finished package of build 95: the Steam client, run 2
-turbo|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_TB_STORE=st.bin|c
+# the larger table of addresses, interrupts without the lock: base = quick engine of #95's state
+base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
+quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
+base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
+quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
