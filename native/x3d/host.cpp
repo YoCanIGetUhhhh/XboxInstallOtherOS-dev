@@ -775,7 +775,7 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_STREAM: NEED(4) if (q[0] < 16) { auto &s = st[q[0]]; s.b = (Buf *)get(q[1], T_BUF); s.offset = q[2]; s.stride = q[3]; dirty |= D_VB; } break;
         case X3D_C_FREQ: NEED(2) if (q[0] < 16) { st[q[0]].freq = q[1]; dirty |= D_VS; } break;
         case X3D_C_INDICES: NEED(1) ib = (Buf *)get(q[0], T_BUF); if (ib && !ib->isize) ib = NULL; dirty |= D_IB; break;
-        case X3D_C_DECL: NEED(1) decl = (Decl *)get(q[0], T_DECL); dirty |= D_VS; break;
+        case X3D_C_DECL: { NEED(1) uint32_t o = decl ? decl->serial : 0; decl = (Decl *)get(q[0], T_DECL); if (o != (decl ? decl->serial : 0)) dirty |= D_VS; break; }
         case X3D_C_VS: NEED(1) vs = (Program *)get(q[0], T_PROG); if (vs && vs->pixel) vs = NULL; dirty |= D_VS | D_VF | D_VX | D_FIX; break;
         case X3D_C_PS: { NEED(1) Program *o = ps; ps = (Program *)get(q[0], T_PROG); if (ps && !ps->pixel) ps = NULL; dirty |= D_PS | D_PF; if (!o != !ps && !vs) dirty |= D_VS; break; }
         case X3D_C_VSF: NEED(1) if (q[0] < 256) { unsigned k = (n - 1) * 4; if (k > (256 - q[0]) * 16) k = (256 - q[0]) * 16; memcpy(vsf[q[0]], q + 1, k); dirty |= vs ? D_VF : 0; } break;
