@@ -29,6 +29,7 @@ edit("src/vrend/virgl_video.h",
       r"\1        const void *data;       /* the plane in memory, from uwp_video.c */\n        uint32_t w, h;          /* its size */\n        int values, bytes;      /* values for a dot, bytes for a value */\n", "plane"),
      (r"(\n#endif /\* VIRGL_VIDEO_H \*/)", r"""
 /* uwp_video.c */
+extern unsigned uwp_video_seen;         /* pictures of videos that Linux has looked at */
 void uwp_video_open(struct virgl_video_codec *c, const void *data, size_t size);
 struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct virgl_video_buffer *target);
 int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *target, struct virgl_video_buffer *goal);
@@ -40,15 +41,15 @@ void uwp_video_done(struct virgl_video_buffer *b);
 \1""", "declaration"))
 edit("src/vrend/vrend_renderer.h",
      (r"(\nstruct vrend_resource \{\n   struct pipe_resource base;\n)",
-      r"\1   bool uwp_saved;            /* ptr has what was in the memory of the guest before it was taken away */\n   void *uwp_pending;         /* the video buffer whose picture is still being decoded for this texture */\n", "resource"),
+      r"\1   bool uwp_saved;            /* ptr has what was in the memory of the guest before it was taken away */\n   void *uwp_pending;         /* the video buffer whose picture is still being decoded for this texture */\n   bool uwp_new;              /* a picture of a video that nothing has read yet */\n", "resource"),
      (r"(\n#define VIRGL_TEXTURE_NEED_SWIZZLE )", r"""
 #ifdef ENABLE_VIDEO
 /* vrend_video.c: before something reads or writes a texture, the picture that is decoded for it must be there */
-extern int uwp_video_pending;
+extern int uwp_video_pending, uwp_video_new;
 void uwp_video_need(struct vrend_resource *res);
 void uwp_video_gone(struct vrend_resource *res);
 void uwp_video_poll(void);
-#define UWP_VIDEO_NEED(res) do { if (uwp_video_pending && (res)->uwp_pending) uwp_video_need(res); } while (0)
+#define UWP_VIDEO_NEED(res) do { if ((uwp_video_pending || uwp_video_new) && ((res)->uwp_pending || (res)->uwp_new)) uwp_video_need(res); } while (0)
 #else
 #define UWP_VIDEO_NEED(res) do { } while (0)
 #endif
@@ -66,6 +67,7 @@ edit("src/vrend/vrend_video.c",
      (r"(\nstatic struct vrend_video_codec \*vrend_video_codec\()", r"""
 /* ---- Pictures that are decoded in the background (uwp_video.c) ---- */
 int uwp_video_pending;                  /* how many are not in their textures yet */
+int uwp_video_new;                      /* how many are there, but nothing has read them */
 static struct list_head uwp_list;       /* their buffers, the oldest first */
 
 /* Puts the picture into the textures of the buffer when it is ready (wait: when it is). Whatever OpenGL context is in use. */
@@ -90,6 +92,10 @@ static void uwp_put(struct vrend_video_buffer *buf, bool wait)
         glPixelStorei(GL_UNPACK_ROW_LENGTH, p->pitch / (p->values * p->bytes));
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, MIN2(p->w, res->base.width0), MIN2(p->h, res->base.height0),
                         p->values == 2 ? GL_RG : GL_RED, p->bytes == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE, p->data);
+        if (!i && !res->uwp_new) {
+            res->uwp_new = true;
+            uwp_video_new++;
+        }
     }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -103,7 +109,12 @@ static void uwp_put(struct vrend_video_buffer *buf, bool wait)
 
 void uwp_video_need(struct vrend_resource *res)
 {
-    uwp_put(res->uwp_pending, true);
+    if (res->uwp_pending) uwp_put(res->uwp_pending, true);
+    if (res->uwp_new) {
+        res->uwp_new = false;
+        uwp_video_new--;
+        uwp_video_seen++;       /* for the log: does Linux show the pictures? */
+    }
 }
 
 /* The texture is deleted */
@@ -114,6 +125,10 @@ void uwp_video_gone(struct vrend_resource *res)
     for (i = 0; buf && i < ARRAY_SIZE(buf->planes); i++)
         if (buf->planes[i].pending == res) buf->planes[i].pending = NULL;
     res->uwp_pending = NULL;
+    if (res->uwp_new) {
+        res->uwp_new = false;
+        uwp_video_new--;
+    }
 }
 
 /* Now and then: what is ready */
@@ -186,7 +201,7 @@ edit("src/vrend/vrend_renderer.c",
      (r"(\n   if \(has_bit\(res->storage_bits, VREND_STORAGE_HOST_SYSTEM_MEMORY\)\) \{\n)(\s*vrend_read_from_iovec\(res->iov, res->num_iovs, 0,\s*res->ptr, res->base\.width0\);)",
       r"\1      res->uwp_saved = true;\n\2", "detach"),
      # Where textures are used
-     (r"(\nint vrend_draw_vbo\(struct vrend_context \*ctx,.*?\n   if \(ctx->in_error\)\n      return \w+;\n)", r"\1\n#ifdef ENABLE_VIDEO\n   if (uwp_video_pending)\n      uwp_need_for_draw(ctx->sub);\n#endif\n", "draw"),
+     (r"(\nint vrend_draw_vbo\(struct vrend_context \*ctx,.*?\n   if \(ctx->in_error\)\n      return \w+;\n)", r"\1\n#ifdef ENABLE_VIDEO\n   if (uwp_video_pending || uwp_video_new)\n      uwp_need_for_draw(ctx->sub);\n#endif\n", "draw"),
      (r"(\nint vrend_draw_vbo\(struct vrend_context \*ctx,)", r"""
 #ifdef ENABLE_VIDEO
 static void uwp_need_for_draw(struct vrend_sub_context *sub_ctx)
@@ -208,7 +223,7 @@ static void uwp_need_for_draw(struct vrend_sub_context *sub_ctx)
      (r"(\nstatic int vrend_renderer_transfer_internal\(struct vrend_context \*ctx,.*?)(\n   switch \(transfer_mode\) \{)", r"\1\n   UWP_VIDEO_NEED(res);\n\2", "transfer"),
      (r"(\nint vrend_renderer_copy_transfer3d\(struct vrend_context \*ctx,[^{]*\{\n)", r"\1   UWP_VIDEO_NEED(dst_res);\n", "copy transfer"),
      (r"(\nint vrend_renderer_copy_transfer3d_from_host\(struct vrend_context \*ctx,[^{]*\{\n)", r"\1   UWP_VIDEO_NEED(src_res);\n", "copy transfer from host"),
-     (r"(\nvoid vrend_renderer_resource_destroy\(struct vrend_resource \*res\)\n\{\n)", r"\1#ifdef ENABLE_VIDEO\n   if (res->uwp_pending)\n      uwp_video_gone(res);\n#endif\n", "destroy"))
+     (r"(\nvoid vrend_renderer_resource_destroy\(struct vrend_resource \*res\)\n\{\n)", r"\1#ifdef ENABLE_VIDEO\n   if (res->uwp_pending || res->uwp_new)\n      uwp_video_gone(res);\n#endif\n", "destroy"))
 edit("src/vrend/vrend_decode.c",
      (r"(\nstatic int vrend_decode_ctx_submit_cmd\([^{]*\{\n.*?)(\n   (?:bret|ret) = vrend_hw_switch_context\(|\n   if \(!vrend_hw_switch_context\()", r"\1\n#ifdef ENABLE_VIDEO\n   if (uwp_video_pending)\n      uwp_video_poll();\n#endif\n\2", "poll"))
 print("video: decoders of the host's processor")
