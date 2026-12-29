@@ -9,8 +9,9 @@ timeout 400 $P cmd /c echo hello > g.txt 2>&1
 wfor() { k=0; while [ $k -lt $3 ] && ! grep -q "$2" $1 2>/dev/null; do sleep 1; k=$((k+1)); done; }
 run() { n=$1; shift; rm -f o.txt; { echo "$n from $(up)"; free -m | sed -n 2p; timeout 200 $P cmd /c "Z:\\tmp\\load932.exe $* > Z:\\tmp\\o.txt" > g.txt 2>&1; tr -d '\r' < o.txt; echo "end $(up)"; free -m | sed -n 2p; sleep 20; free -m | sed -n 2p; } > r.txt 2>&1; post r.txt $n; }
 run light 25 8 60 20
-run first 45 8 150 300
-run second 45 8 150 300 quit
+run layouts 40 8 400 60 layouts
+run much 60 8 150 900 plain
+run again 40 8 150 700 plain quit
 sleep 30
 mkdir -p ~/ffp; echo 'user_pref("full-screen-api.allow-trusted-requests-only", false); user_pref("browser.aboutwelcome.enabled", false); user_pref("datareporting.policy.dataSubmissionEnabled", false); user_pref("browser.shell.checkDefaultBrowser", false);' > ~/ffp/user.js
 (firefox --profile ~/ffp $H/film.html > /dev/null 2>&1 &); sleep 75; free -m > r.txt; post r.txt firefox
