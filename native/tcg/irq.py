@@ -16,6 +16,7 @@ The interrupt controller of a CPU belongs to this CPU.  Others only add an inter
 An interrupt for a CPU that runs only stops its generated code, it does not go through its main loop any more.  A CPU that
 sleeps is still woken with the lock (cpu_quiet_kick).  Everything else, for example the old interrupt controller during the
 start, the VAPIC of old Windows systems and nested guests, takes the old way.  UWP_QUIET=0 switches it off.
+In case an interrupt gets lost all the same, apic_quiet_look() finds it twice a second and says so in the log.
 """
 import re
 import sys
@@ -63,6 +64,7 @@ sub("hw/core/cpu-common.c", [("""    bool need_lock = !bql_locked();
 # ---- a CPU that waits
 sub("include/hw/core/cpu.h", [("""    bool mwait_watch;       /* another CPU sleeps in MWAIT: see x86_mwait_look() */
 """, """    bool quiet_sleeps;      /* the thread sleeps, or is about to: see cpu_quiet_kick() */
+    unsigned quiet_woken;   /* how many times it has slept */
     bool mwait_watch;       /* another CPU sleeps in MWAIT: see x86_mwait_look() */
 """), ("""void cpu_times_start(void);
 """, """void cpu_times_start(void);
@@ -115,7 +117,10 @@ void cpu_quiet_kick(CPUState *cpu)
         uwp_bql_file = NULL;
 """), ("""    if (start) {
         int64_t time = get_clock() - start;
-""", """    qatomic_set(&cpu->quiet_sleeps, false);
+""", """    if (cpu->quiet_sleeps) {
+        qatomic_set(&cpu->quiet_sleeps, false);
+        qatomic_set(&cpu->quiet_woken, cpu->quiet_woken + 1);
+    }
     if (start) {
         int64_t time = get_clock() - start;
 """)])
@@ -351,6 +356,41 @@ static bool apic_quiet_read(void *opaque, hwaddr addr, uint32_t *val)
     }
 }
 
+/* Twice a second: does a CPU sleep although an interrupt waits for it, and did it at the last look?  With the lock of all devices. */
+static QEMUTimer *quiet_timer;
+
+static void apic_quiet_look(void *opaque)
+{
+    static struct { bool stuck; unsigned woken; } last[256];
+    static unsigned count;
+
+    for (int i = 0; i < MIN(max_apics, ARRAY_SIZE(last)); i++) {
+        APICCommonState *s = local_apics[i];
+        CPUState *cpu = s ? CPU(s->cpu) : NULL;
+        bool stuck = false;
+        unsigned woken = 0;
+
+        if (cpu && runstate_is_running() && qatomic_read(&cpu->quiet_sleeps) && cpu->halted && !cpu->stopped &&
+            apic_quiet((DeviceState *)s)) {
+            uint32_t r = qatomic_read(&cpu->interrupt_request);
+
+            woken = qatomic_read(&cpu->quiet_woken);
+            stuck = (r & CPU_INTERRUPT_POLL) || (!(r & CPU_INTERRUPT_HARD) && apic_irq_pending(s) > 0);
+            if (stuck && last[i].stuck && last[i].woken == woken) {
+                if (++count <= 20 || !(count & (count - 1))) {
+                    warn_report("CPU %d slept although interrupt 0x%x was waiting (0x%x), number %u", cpu->cpu_index,
+                                apic_irq_pending(s), r, count);
+                }
+                qatomic_or(&cpu->interrupt_request, CPU_INTERRUPT_POLL);
+                cpu_quiet_kick(cpu);
+            }
+        }
+        last[i].stuck = stuck;
+        last[i].woken = woken;
+    }
+    timer_mod(quiet_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 500);
+}
+
 static void apic_pre_save(APICCommonState *s)
 {
 """), ("""    s->io_memory.disable_reentrancy_guard = true;
@@ -364,6 +404,12 @@ static void apic_pre_save(APICCommonState *s)
         s->io_memory.quiet_write = apic_quiet_write;
     }
     qemu_mutex_init(&s->timer_lock);
+"""), ("""    local_apics[s->initial_apic_id] = s;
+""", """    local_apics[s->initial_apic_id] = s;
+    if (quiet_on && !quiet_timer) {
+        quiet_timer = timer_new_ms(QEMU_CLOCK_REALTIME, apic_quiet_look, NULL);
+        timer_mod(quiet_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 500);
+    }
 """), ("""    timer_free(s->timer);
     local_apics[s->initial_apic_id] = NULL;
 """, """    timer_free(s->timer);
@@ -371,7 +417,7 @@ static void apic_pre_save(APICCommonState *s)
     local_apics[s->initial_apic_id] = NULL;
 """)])
 s = open(ROOT + "hw/intc/apic.c").read()
-for inc in ('#include "system/tcg.h"\n', '#include "hw/core/cpu.h"\n', '#include "qemu/atomic.h"\n'):
+for inc in ('#include "system/tcg.h"\n', '#include "system/runstate.h"\n', '#include "qemu/error-report.h"\n', '#include "hw/core/cpu.h"\n', '#include "qemu/atomic.h"\n'):
     if inc not in s:
         s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n' + inc, 1)
 open(ROOT + "hw/intc/apic.c", "w").write(s)
