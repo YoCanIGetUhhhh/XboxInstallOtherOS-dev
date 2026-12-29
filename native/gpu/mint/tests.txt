@@ -1,3 +1,4 @@
-# usual tests with the quick engine 52460749391: Steam, Lutris
-quick|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=30 UWP_TB_STORE=st.bin|c
-quick|480|libs.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
+# usual tests with the quick engine 52460749391: films, speed
+quick|600|films.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20|c
+quick|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sq.bin|c
+base|700|speed.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_TB_STORE=sb.bin|c
