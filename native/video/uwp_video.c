@@ -86,9 +86,11 @@ struct virgl_video_codec {
     struct job *queue, *last;
     int ahead;
     /* for the log */
-    unsigned pictures, errors, waits;
+    unsigned pictures, errors, waits, seen0;
     int64_t work_us, wait_us, opened_us;
 };
+
+unsigned uwp_video_seen;
 
 static struct virgl_video_callbacks *callbacks;
 static uint32_t next_id = 1;
@@ -340,6 +342,7 @@ void uwp_video_open(struct virgl_video_codec *c, const void *data, size_t size)
     if (c->opened) return;
     c->opened = true;
     c->opened_us = now_us();
+    c->seen0 = uwp_video_seen;
     c->kind = which(c->number, data, size);
     /* a second thread works on another tile or slice of a big picture */
     if (c->kind == UWP_VDEC_AV1) c->av1 = uwp_av1_open(c->width >= 1600 ? 2 : 1);
@@ -369,8 +372,8 @@ void virgl_video_destroy_codec(struct virgl_video_codec *c)
     if (!c) return;
     close_decoder(c);                       /* works off what is still in the queue */
     for (b = buffers_list; b; b = b->next) if (b->job && b->job->codec == c) uwp_video_done(b);
-    if (c->pictures) virgl_error("video: decoder closed after %u pictures in %.1f s, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total\n",
-                                 c->pictures, (now_us() - c->opened_us) / 1e6, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000));
+    if (c->pictures) virgl_error("video: decoder closed after %u pictures in %.1f s, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total; Linux has shown %u of them\n",
+                                 c->pictures, (now_us() - c->opened_us) / 1e6, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000), uwp_video_seen - c->seen0);
     free_jobs(c->unused);
     free_jobs(c->now);
     cnd_destroy(&c->done);
