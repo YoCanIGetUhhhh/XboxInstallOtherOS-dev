@@ -90,6 +90,15 @@ static bool uwp_own_place(const char *text, int sampler, char *place, size_t siz
    return false;
 }
 
+/* Is the picture never transparent?  Then nothing of the program's own end is needed, and no value that is the same for all dots */
+static bool uwp_own_solid(const char *text)
+{
+   static const char one[] = "fsout_c0.w = float((uwp_float(uvec4(1065353216U,";
+   const char *p = strstr(text, "fsout_c0.w = ");
+
+   return p && !strncmp(p, one, strlen(one)) && !strstr(p + 1, "fsout_c0.w = ") && !strstr(text, "fsout_c0 = vec4");
+}
+
 /* textureSize(vssamp0, ...) -> uwp_size0: also the size comes from here */
 static char *uwp_own_corners(const char *text)
 {
@@ -492,10 +501,13 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    uwp_colour_corner(sub->hw_rs_state.flatshade_first);
 
    vs2 = uwp_own_corners(vs);
+   if (uwp_own_solid(fs))
+      fs2[m - fs] = 0;
    sprintf(fs2 + strlen(fs2), "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp int uwp_three;\n"
-           "void main(void)\n{\n   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n   vec3 c;\n"
+           "void main(void)\n{\n%s   vec3 c;\n"
            "   c.x = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).x;\n"
-           "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n", place[0], place[1]);
+           "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n",
+           uwp_own_solid(fs) ? "   float a = 1.0;\n" : "   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n", place[0], place[1]);
    if (place[2][0])
       sprintf(fs2 + strlen(fs2), "   if (uwp_three != 0)\n"
               "      c.z = texture(fssamp2, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).x;\n", place[2]);
