@@ -46,6 +46,7 @@ sub("tcg/region.c", [
     /* padding to avoid false sharing is computed at run-time */
 """, """    void *cold_start, *cold_end;
     bool renew;             /* see tcg_region_renew() */
+    bool quit;              /* see tcg_region_quit() */
     /* padding to avoid false sharing is computed at run-time */
 """),
 ("""bool tcg_region_alloc(TCGContext *s)
@@ -103,6 +104,9 @@ void tcg_region_quit(TCGContext *s)
 {
     qemu_mutex_lock(&region.lock);
     if (s->region_nr >= 0) {
+        struct tcg_region_blocks *rb = region_blocks + s->region_nr * blocks_size;
+
+        rb->quit = true;    /* it has space left, see store_save_region() */
         tcg_region_close(s);
     }
     tcg_region_none(s);
@@ -114,7 +118,18 @@ bool tcg_region_alloc(TCGContext *s)
     struct tcg_region_blocks *rb = NULL;
     size_t r;
 """),
+("""        rb->last_use = ++region.clock;
+        qatomic_set(&rb->state, REGION_OPEN);
+""", """        rb->last_use = ++region.clock;
+        rb->quit = false;
+        qatomic_set(&rb->state, REGION_OPEN);
+"""),
 ])
+# A region that was left before it was full is used again after the next start.  So its last block is not saved, as in one that is
+# still in use: then the block before it leads to the place where the next one will be.
+sub("tcg/store.c.inc", [("""        if (!n2 && state == REGION_OPEN) {
+""", """        if (!n2 && (state == REGION_OPEN || rb->quit)) {
+""")])
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 2. A block that is looked for
