@@ -36,6 +36,8 @@ static int64_t now_us(void)
     return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
 }
 
+int64_t uwp_video_now(void) { return now_us(); }
+
 #define MAX_CODED (32u << 20)
 #define MAX_AHEAD 24            /* pictures of one decoder that may wait */
 
@@ -86,11 +88,12 @@ struct virgl_video_codec {
     struct job *queue, *last;
     int ahead;
     /* for the log */
-    unsigned pictures, errors, waits, seen0;
+    unsigned pictures, errors, waits, seen0, grain, guesses;
+    bool bits10;
     int64_t work_us, wait_us, opened_us;
 };
 
-unsigned uwp_video_seen;
+unsigned uwp_video_seen, uwp_video_drawn;
 
 static struct virgl_video_callbacks *callbacks;
 static uint32_t next_id = 1;
@@ -343,6 +346,7 @@ void uwp_video_open(struct virgl_video_codec *c, const void *data, size_t size)
     c->opened = true;
     c->opened_us = now_us();
     c->seen0 = uwp_video_seen;
+    uwp_video_drawn = 0;
     c->kind = which(c->number, data, size);
     /* a second thread works on another tile or slice of a big picture */
     if (c->kind == UWP_VDEC_AV1) c->av1 = uwp_av1_open(c->width >= 1600 ? 2 : 1);
@@ -372,8 +376,10 @@ void virgl_video_destroy_codec(struct virgl_video_codec *c)
     if (!c) return;
     close_decoder(c);                       /* works off what is still in the queue */
     for (b = buffers_list; b; b = b->next) if (b->job && b->job->codec == c) uwp_video_done(b);
-    if (c->pictures) virgl_error("video: decoder closed after %u pictures in %.1f s, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total; Linux has shown %u of them\n",
-                                 c->pictures, (now_us() - c->opened_us) / 1e6, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000), uwp_video_seen - c->seen0);
+    if (c->pictures) virgl_error("video: decoder closed after %u pictures in %.1f s, %u with errors, %.1f ms for a picture; %u times something had to wait for one, %d ms in total; Linux has shown %u of them, %u by drawing%s\n",
+                                 c->pictures, (now_us() - c->opened_us) / 1e6, c->errors, c->work_us / 1000.0 / c->pictures, c->waits, (int)(c->wait_us / 1000), uwp_video_seen - c->seen0, uwp_video_drawn,
+                                 c->bits10 ? "; 10 bits" : "");
+    if (c->grain) virgl_error("video: %u of these pictures had film grain, for %u the buffer was only a guess\n", c->grain, c->guesses);
     free_jobs(c->unused);
     free_jobs(c->now);
     cnd_destroy(&c->done);
@@ -643,7 +649,7 @@ int virgl_video_decode_bitstream(struct virgl_video_codec *c, struct virgl_video
         if (!j->av1) j->av1 = malloc(sizeof(*j->av1));
         if (!j->av1) return -1;
         *j->av1 = desc->av1;
-        j->first_new = next_id;
+        if (!j->size) j->first_new = next_id;
     }
     for (i = 0; i < num_buffers; i++) {
         if (c->kind == UWP_VDEC_H264 && j->size == 0) {
@@ -685,6 +691,7 @@ struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct vi
         target->guess = false;
         return target;
     }
+    c->grain++;
     if (d->film_grain_target && (b = buffer_by_id(d->film_grain_target))) return b;
     for (b = buffers_list; b; b = b->next) {
         if (b == target || uwp_video_ctx(NULL, b) != uwp_video_ctx(c, NULL)) continue;
@@ -698,6 +705,7 @@ struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct vi
         target->surface = (target->guess ? top : id) + 1;
     }
     if (fresh && known) known->surface = 0;
+    if (!fresh && !known) c->guesses++;
     if (!fresh) fresh = known ? known : likely;
     if (!fresh) return target;
     fresh->surface = id;
@@ -718,6 +726,7 @@ int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *
     c->now = NULL;
     j->target = target->id;
     j->format = goal->format;
+    c->bits10 = goal->format == PIPE_FORMAT_P010;
     j->result = -1;
     j->next = NULL;
     goal->job = j;

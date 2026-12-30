@@ -37,7 +37,7 @@ s = open(ROOT + "include/tcg/tcg.h").read()
 i = s.rindex("#endif /* TCG_H */")
 s = s[:i] + r'''/* For tcg/direct.c.inc: where a x86 guest has its registers, and the numbers of the kinds of flags */
 typedef struct TCGDirectEnv {
-    intptr_t regs, eip, cc_dst, cc_src, cc_op, fs_base, gs_base, xmm, xmm_size;
+    intptr_t regs, eip, cc_dst, cc_src, cc_op, fs_base, gs_base, xmm, xmm_size, fpu_host;
     int cc_eflags, cc_addb, cc_subb, cc_logicb, cc_shlb, cc_sarb, cc_mulb, cc_incb, cc_decb;
 } TCGDirectEnv;
 
@@ -56,6 +56,7 @@ typedef struct TCGDirect {
     bool no_group;              /* CF_NO_GROUP: each access has a check of its own */
     bool code32;                /* 32 bit code, all segments but FS and GS start at 0 */
     bool no_sse;
+    bool fpu;                   /* the host can execute x87 instructions of the guest */
     /* Are the flags overwritten at @pc before something reads them? */
     bool (*flags_dead)(const struct TCGDirect *d, uint64_t pc);
 } TCGDirect;
@@ -270,6 +271,7 @@ static int x86_direct_code(CPUState *cpu, TranslationBlock *tb, vaddr pc,
         .gs_base = offsetof(CPUX86State, segs[R_GS].base),
         .xmm = offsetof(CPUX86State, xmm_regs),
         .xmm_size = sizeof(ZMMReg),
+        .fpu_host = offsetof(CPUX86State, x87_host),
         .cc_eflags = CC_OP_EFLAGS,
         .cc_addb = CC_OP_ADDB,
         .cc_subb = CC_OP_SUBB,
@@ -293,6 +295,7 @@ static int x86_direct_code(CPUState *cpu, TranslationBlock *tb, vaddr pc,
         .cc_op = env->cc_op,
         .code32 = !code64,
         .no_sse = (tb->flags & (HF_OSFXSR_MASK | HF_EM_MASK | HF_TS_MASK)) != HF_OSFXSR_MASK,
+        .fpu = tcg_x86_simd_ok && !(tb->flags & (HF_X87_EMUL_MASK | HF_EM_MASK | HF_TS_MASK)),
         .flags_dead = direct_flags_dead,
     };
 

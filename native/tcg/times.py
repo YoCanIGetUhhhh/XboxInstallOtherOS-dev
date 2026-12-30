@@ -612,6 +612,31 @@ static void cpu_net_line(double secs)
 }
 #endif
 
+/*
+ * Waits for 2 to 6 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
+ * timer interrupts of the guest, so Linux was seen at work six times as often as it is.
+ */
+static void cpu_times_pause(void)
+{
+    static uint32_t r = 1;
+
+    r = r * 1103515245 + 12345;
+#ifdef _WIN32
+    static HANDLE timer;
+    static bool tried;
+    LARGE_INTEGER due = { .QuadPart = -(int64_t)(20000 + (r >> 8) % 40000) };
+
+    if (!tried) {
+        tried = true;
+        timer = CreateWaitableTimerExW(NULL, NULL, 2 /* high resolution */, TIMER_ALL_ACCESS);
+    }
+    if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(timer, 50) == WAIT_OBJECT_0) {
+        return;
+    }
+#endif
+    g_usleep(2000 + (r >> 8) % 4000);
+}
+
 static void *cpu_times_thread(void *opaque)
 {
     static CPUWhere main_does[CPU_WHERES], gpu_does[CPU_WHERES], lock_of[CPU_WHERES], main_lock[CPU_WHERES];
@@ -630,7 +655,7 @@ static void *cpu_times_thread(void *opaque)
         const void *fn;
         int line;
 
-        g_usleep(4000);
+        cpu_times_pause();
         in = uwp_main_in;
         fn = uwp_main_fn;
         file = uwp_bql_file;

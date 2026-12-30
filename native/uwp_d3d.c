@@ -195,6 +195,7 @@ static BOOL (WINAPI *g_heap_set)(HANDLE, int, PVOID, SIZE_T);
 static DWORD (WINAPI *g_heap_all)(DWORD, PHANDLE);
 static SIZE_T (WINAPI *g_heap_compact)(HANDLE, DWORD);
 static BOOL (WINAPI *g_heap_look)(HANDLE, DWORD, UwpHeap *);
+static BOOL (WINAPI *g_heap_ask)(HANDLE, int, PVOID, SIZE_T, PSIZE_T);
 
 static void uwp_heaps_find(void)
 {
@@ -206,10 +207,38 @@ static void uwp_heaps_find(void)
     g_heap_all = (void *)GetProcAddress(k, "GetProcessHeaps");
     g_heap_compact = (void *)GetProcAddress(k, "HeapCompact");
     g_heap_look = (void *)GetProcAddress(k, "HeapSummary");
+    g_heap_ask = (void *)GetProcAddress(k, "HeapQueryInformation");
     InterlockedExchange(&known, 1);
 }
 
-/* All heaps give back their empty parts. */
+/* The heaps that may be looked at from here.  Not those without a lock: they belong to one thread (and never have the front end for small
+   pieces, kind 2).  And only those that were there the last time, too: others may be gone at any moment. */
+static DWORD uwp_heaps(HANDLE *out, DWORD cap)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static HANDLE old[64];
+    static DWORD olds;
+    HANDLE now[64];
+    DWORD i, k, n, m = 0;
+
+    uwp_heaps_find();
+    if (!g_heap_all || !g_heap_ask) return 0;
+    AcquireSRWLockExclusive(&lock);
+    n = g_heap_all(64, now);
+    if (n > 64) n = 64;
+    for (i = 0; i < n; i++) {
+        ULONG kind = 0;
+        for (k = 0; k < olds && old[k] != now[i]; k++) { }
+        if (k == olds && now[i] != GetProcessHeap()) continue;
+        if (m < cap && g_heap_ask(now[i], 0 /* HeapCompatibilityInformation */, &kind, sizeof kind, NULL) && kind == 2) out[m++] = now[i];
+    }
+    CopyMemory(old, now, n * sizeof *now);
+    olds = n;
+    ReleaseSRWLockExclusive(&lock);
+    return m;
+}
+
+/* The heaps give back their empty parts. */
 static void uwp_heaps_trim(void)
 {
     struct { DWORD version, flags; } o = { 1, 0 };
@@ -218,9 +247,8 @@ static void uwp_heaps_trim(void)
 
     uwp_heaps_find();
     if (g_heap_set) g_heap_set(NULL, 3 /* HeapOptimizeResources */, &o, sizeof o);
-    if (!g_heap_all || !g_heap_compact) return;
-    n = g_heap_all(64, h);
-    for (i = 0; i < n && i < 64; i++) g_heap_compact(h[i], 0);
+    n = g_heap_compact ? uwp_heaps(h, 64) : 0;
+    for (i = 0; i < n; i++) g_heap_compact(h[i], 0);
 }
 
 /* For the log: how much memory the heaps have, and how much of it is in use.  A look can take 20 ms.  Any thread. */
@@ -230,10 +258,9 @@ int uwp_heaps_text(char *s, int cap)
     HANDLE h[64];
     DWORD i, n;
 
-    uwp_heaps_find();
-    if (!g_heap_all || !g_heap_look) return 0;
-    n = g_heap_all(64, h);
-    for (i = 0; i < n && i < 64; i++) {
+    n = uwp_heaps(h, 64);
+    if (!n || !g_heap_look) return 0;
+    for (i = 0; i < n; i++) {
         UwpHeap x;
         ZeroMemory(&x, sizeof x);
         x.cb = sizeof x;
