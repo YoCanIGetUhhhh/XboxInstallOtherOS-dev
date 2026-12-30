@@ -14,7 +14,7 @@
 #define M32 (sizeof(void *) == 4)
 #define NR  (M32 ? 8 : 16)      /* registers */
 #define WS  ((int)sizeof(void *))
-typedef struct { uint64_t g[16], fl, rsp0; uint8_t x[16][16]; uint64_t sig, rip; } St;
+typedef struct { uint64_t g[16], fl, rsp0; uint8_t x[16][16]; uint64_t sig, rip; uint8_t fp[112]; } St;
 #define CODE  0x10000000ul
 #define DATA  0x20000000ul
 #define STK   0x28000000ul
@@ -28,6 +28,7 @@ static int known[16]; static uint64_t val[16];
 static int undef;               /* flags that have no defined value now */
 static int depth, inner, fault_ok;
 static int first_after_jump;
+static int fpon, fpd, fpc;     /* x87: used in this program, registers with a value, C0 to C3 have a value */
 enum { CF = 1, PF = 4, AF = 16, ZF = 64, SF = 128, OF = 0x800, ALLF = 0x8d5 };
 
 static void e8(int v) { *cp++ = v; }
@@ -135,8 +136,75 @@ static void alu(int op, int sz, Opd *o, int r, int dir)
 static void imm(int sz, int64_t v) { if (sz == 0) e8(v); else if (sz == 1) e16(v); else e32(v); }
 static int64_t rimm(void) { return pick(3) ? (int8_t)rnd() : pick(2) ? pick(5000) : (int32_t)rnd(); }
 
+/* x87: only what gives the same digits on all CPUs */
+static void fr(int b, int m) { e8(b); e8(m); }
+static void fm(int b, int reg, int size) { Opd o = mem(size, 1); rexop(0, 0, reg, &o, 0, 0, 0, b); modrm(reg, &o, 0); }
+static void x87(void)
+{
+    static const uint8_t ar[6] = { 0, 1, 4, 5, 6, 7 }, sz[4] = { 4, 4, 8, 2 };
+    int t = pick(21), i, p = pick(2);
+
+    if (fpd < 2 || (fpd < 7 && t < 5)) {                /* loads */
+        fpc = 0;
+        switch (pick(9)) {
+        case 0: case 1: fm(0xd9, 0, 4); break;
+        case 2: fm(0xdd, 0, 8); break;
+        case 3: fm(0xdb, 0, 4); break;
+        case 4: fm(0xdf, 0, 2); break;
+        case 5: fm(0xdf, 5, 8); break;
+        case 6: if (fpd) { fr(0xd9, 0xc0 | pick(fpd)); break; }
+        default: fr(0xd9, 0xe8 + pick(7)); break;
+        }
+        fpd++;
+    } else if (t < 9) {         /* stores */
+        static const uint8_t st[12][4] = { { 0xd9, 2, 4, 0 }, { 0xd9, 3, 4, 1 }, { 0xdd, 2, 8, 0 }, { 0xdd, 3, 8, 1 }, { 0xdb, 2, 4, 0 }, { 0xdb, 3, 4, 1 },
+                                           { 0xdf, 2, 2, 0 }, { 0xdf, 3, 2, 1 }, { 0xdf, 7, 8, 1 }, { 0xdb, 1, 4, 1 }, { 0xdf, 1, 2, 1 }, { 0xdd, 1, 8, 1 } };
+        i = pick(12); fm(st[i][0], st[i][1], st[i][2]); fpd -= st[i][3]; fpc = 0;
+    } else if (t < 13) {        /* arithmetic with memory */
+        i = pick(4); fm(0xd8 + 2 * i, ar[pick(6)], sz[i]); fpc = 0;
+    } else if (t < 16) {        /* with registers */
+        int o = ar[pick(6)] << 3;
+        i = pick(fpd); fpc = 0;
+        switch (pick(4)) { case 0: fr(0xd8, 0xc0 | o | i); break; case 1: fr(0xdc, 0xc0 | o | i); break; case 2: fr(0xde, 0xc0 | o | (i ? i : 1)); fpd--; break; default: fr(0xd9, 0xc8 | i); break; }
+    } else if (t < 18) {        /* comparisons and what follows them */
+        switch (pick(9)) {
+        case 0: fr(0xd8, 0xd0 | p << 3 | pick(fpd)); fpd -= p; break;
+        case 1: fr(0xdd, 0xe0 | p << 3 | pick(fpd)); fpd -= p; break;
+        case 2: fr(0xde, 0xd9); fpd -= 2; break;
+        case 3: fr(0xda, 0xe9); fpd -= 2; break;
+        case 4: fm(0xd8, 2 + p, 4); fpd -= p; break;
+        case 5: fm(0xdc, 2 + p, 8); fpd -= p; break;
+        case 6: fr(0xd9, 0xe4 | p); break;                                              /* FTST, FXAM */
+        case 7: fr(p ? 0xdf : 0xdb, (pick(2) ? 0xf0 : 0xe8) | pick(fpd)); fpd -= p; undef = 0; fpc = 0; return;     /* FCOMI */
+        default: if (undef & (CF | ZF | PF)) return; fr(p ? 0xdb : 0xda, 0xc0 | pick(4) << 3 | pick(fpd)); return;  /* FCMOV */
+        }
+        fpc = 1;
+        switch (pick(6)) {
+        case 0: fm(0xdd, 7, 2); break;
+        case 1: break;
+        case 2: fr(0xdf, 0xe0); clobber(0); break;
+        case 3: fr(0xdf, 0xe0); clobber(0); e8(0x9e); undef &= OF; break;               /* SAHF */
+        default: fr(0xdf, 0xe0); clobber(0); e8(0xf6); e8(0xc4); { static const uint8_t m[4] = { 0x41, 0x05, 0x01, 0x44 }; e8(m[pick(4)]); } undef = AF; break;
+        }
+    } else if (t == 18) fr(0xd9, 0xe0 | p);             /* FCHS, FABS */
+    else if (t == 19) {
+        static const uint8_t m[5] = { 0xfa, 0xfc, 0xfd, 0xf8, 0xf5 };                   /* FSQRT, FRNDINT, FSCALE, FPREM, FPREM1 */
+        fr(0xd9, m[pick(5)]); fpc = 0;
+    } else {
+        Opd o;
+        switch (pick(6)) {
+        case 0: fm(0xd9, 7, 2); break;                                                  /* FNSTCW */
+        case 1: case 2: o = mem(2, 1); rexop(0x66, 0, 0, &o, 0, 0, 0, 0xc7); modrm(0, &o, 2); e16(0x7f | (pick(3) ? 2 + pick(2) : 0) << 8 | pick(4) << 10); rexop(0, 0, 5, &o, 0, 0, 0, 0xd9); modrm(5, &o, 0); break;
+        case 3: e8(0x9b); break;
+        case 4: fr(0xdb, 0xe2); break;                                                  /* FNCLEX */
+        default: o = mem(10, 1); rexop(0, 0, 7, &o, 0, 0, 0, 0xdb); modrm(7, &o, 0); rexop(0, 0, 5, &o, 0, 0, 0, 0xdb); modrm(5, &o, 0); fpc = 0; break;    /* FSTP, FLD with 10 bytes */
+        }
+    }
+}
+
 static void insn(void)
 {
+    if (fpon && pick(3) < fpon) { x87(); return; }
     int k = pick(100), sz = pick(3) ? 2 + pick(2) : pick(4), a = anyreg(), pre = sz == 1 ? 0x66 : 0;
     Opd o;
 
@@ -340,14 +408,16 @@ static void insn(void)
     }
 }
 
-static void forget(void) { for (int r = 0; r < NR; r++) if (r != 4) known[r] = 0; }
+static void forget(void) { fpc = 0; for (int r = 0; r < NR; r++) if (r != 4) known[r] = 0; }
 static void jcc(int cc, uint8_t **fix) { if (pick(4)) { e8(0x0f); e8(0x80 | cc); *fix = cp; e32(0); } else { e8(0x0f); e8(0x80 | cc); *fix = cp; e32(0); } }
 static void patch(uint8_t *fix) { uint32_t n = cp - fix - 4; memcpy(fix, &n, 4); }
 
 static int body(int n)          /* instructions that leave the stack as it was; returns the flags that may be undefined */
 {
-    int d0 = depth; uint64_t s0 = val[4];
+    int d0 = depth, f0 = fpd; uint64_t s0 = val[4];
     for (int i = 0; i < n; i++) insn();
+    for (; fpd > f0; fpd--) fr(0xdd, 0xd8);
+    for (; fpd < f0; fpd++) fr(0xd9, 0xee);
     while (depth > d0) { int r; do r = pick(NR); while (r == 4 || (inner && r == inner)); if (r & 8) e8(0x41); e8(0x58 | (r & 7)); clobber(r); depth--; val[4] += WS; }
     if (depth < d0) { int k = d0 - depth; rexw(4); e8(0x8d); e8(0x64); e8(0x24); e8(-WS * k); depth = d0; val[4] -= WS * k; }
     return undef;
@@ -403,7 +473,8 @@ static uint8_t *build(int items, int upto)
     for (int x = 0; x < NR; x++) absx(1, x, OF_(x) + x * 16);
     e8(0xff); if (M32) e8(0x35); else { e8(0x34); e8(0x25); } e32(OF_(fl)); e8(0x9d);
     for (int r = 0; r < NR; r++) absreg(1, r, OF_(g) + r * 8);
-    memset(known, 0, sizeof known); known[4] = 1; val[4] = start_rsp; undef = 0; depth = 0; inner = 0;
+    memset(known, 0, sizeof known); known[4] = 1; val[4] = start_rsp; undef = 0; depth = 0; inner = 0; fpd = fpc = 0;
+    fr(0xdb, 0xe3);
     if (pick(3)) { rexw(0); e8(0x39); e8(0xd8); }
     for (int i = 0; i < items && i < upto; i++) item();
     final_undef = undef;
@@ -413,6 +484,7 @@ static uint8_t *build(int items, int upto)
     for (int r = 0; r < NR; r++) if (r != 4) absreg(0, r, OF_(g) + r * 8);
     for (int x = 0; x < NR; x++) absx(0, x, OF_(x) + x * 16);
     absreg(1, 4, OF_(rsp0));
+    e8(0xdd); if (M32) e8(0x35); else { e8(0x34); e8(0x25); } e32(OF_(fp));                                               /* FNSAVE */
     for (int r = NR - 1; r >= 3; r--) if (r == 3 || r == 5 || r >= (M32 ? 6 : 12)) { if (r & 8) e8(0x41); e8(0x58 | (r & 7)); }
     e8(0xc3);
     return start;
@@ -431,6 +503,11 @@ static void onsig(int s, siginfo_t *si, void *u)
     ucontext_t *c = u;
     if (S->sig) { printf("signal %d outside of a test at %llx\n", s, (long long)c->uc_mcontext.gregs[IP]); _exit(3); }
     for (int i = 0; i < NR; i++) S->g[i] = (uintptr_t)c->uc_mcontext.gregs[m[i]];
+#ifdef __i386__
+    memcpy(S->fp, c->uc_mcontext.fpregs, 108);
+#else
+    { uint8_t *f = (void *)c->uc_mcontext.fpregs; memset(S->fp, 0, 28); memcpy(S->fp, f, 2); memcpy(S->fp + 4, f + 2, 2); for (int i = 0; i < 8; i++) if (!(f[4] >> i & 1)) S->fp[8 + i / 4] |= 3 << i % 4 * 2; for (int i = 0; i < 8; i++) memcpy(S->fp + 28 + 10 * i, f + 32 + 16 * i, 10); }
+#endif
     S->fl = 0; S->sig = s; S->rip = (uintptr_t)c->uc_mcontext.gregs[IP]; siglongjmp(jb, 1);
 }
 static uint64_t hash(uint64_t h, const void *p, size_t n) { const uint64_t *w = p; for (size_t i = 0; i < n / 8; i++) { h = (h ^ w[i]) * 1099511628211ull; h ^= h >> 29; } return h; }
@@ -445,12 +522,17 @@ static uint64_t run(int k, int upto)
     for (int i = 0; i < SZ; i += 8) { uint64_t v = i < 4096 || i % 512 < 32 ? rnd() : rs * i; memcpy((char *)DATA + i, &v, 8); memcpy((char *)STK + i, &v, 8); }
     if (M32) for (int i = 0; i < 16; i++) S->g[i] = i < 8 ? (uint32_t)S->g[i] : 0;
     start_rsp = STK + 4096 + (pick(2) ? 4096 - 8 * pick(12) : 8 * (pick(900) + 20)); S->g[4] = start_rsp; S->fl = 0x202 | (rnd() & ALLF); S->sig = 0; S->rip = 0;
-    fault_ok = pick(4) == 0; items = 2 + pick(pick(3) ? 14 : 40);
+    fault_ok = pick(4) == 0; fpon = pick(5) < 3 ? 0 : 1 + pick(2); items = 2 + pick(pick(3) ? 14 : 40);
     f = build(items, upto);
     if (pick(3) == 0) { madvise((void *)DATA, SZ, MADV_DONTNEED); madvise((void *)STK, SZ, MADV_DONTNEED); }
     if (!sigsetjmp(jb, 1)) ((void (*)(void))f)();
     S->fl &= S->sig ? 0 : ALLF & ~final_undef; S->rsp0 = 0;
     if (S->sig) memset(S->x, 0, sizeof S->x);          /* the value that the failing instruction would have replaced can be missing */
+    S->fp[5] &= 0xb8; for (int i = 2; i < 12; i++) if (i & 2) S->fp[i] = 0;                                               /* C0 to C3; not used; the last instruction and its address */
+    { int tag = S->fp[8] | S->fp[9] << 8, top = S->fp[5] >> 3 & 7;                                                        /* what is left in empty registers is not compared */
+      for (int i = 0; i < 8; i++) if ((tag >> ((top + i) % 8 * 2) & 3) == 3) memset(S->fp + 28 + i * 10, 0, 10);
+      if (S->sig) for (int i = 0; i < 8; i++) if ((tag >> i * 2 & 3) != 3) S->fp[8 + i / 4] &= ~(3 << i % 4 * 2); }
+    memset(S->fp + 12, 0, 16); memset(S->fp + 108, 0, 4);
     if (!S->sig) *(uintptr_t *)(uintptr_t)(S->g[4] - WS) = 0;        /* PUSHF at the end: flags that have no defined value */
     h = hash(1469598103934665603ull, S, sizeof *S); h = hash(h, (void *)DATA, SZ); h = hash(h, (void *)STK, SZ);
     return h;
@@ -480,7 +562,7 @@ int main(int c, char **v)
             uint64_t h = run(trace, n);
             printf("TR %2d %016llx fl %03llx/%03x sig %lld rip %llx end %llx", n, (long long)h, (long long)S->fl, ALLF & ~final_undef, (long long)S->sig, (long long)S->rip, (long long)cp);
             for (int i = 0; i < 16; i++) printf(" %llx", (long long)S->g[i]);
-            printf(" x %llx d %llx s %llx\n", (long long)hash(1, S->x, 256), (long long)hash(1, (void *)DATA, SZ), (long long)hash(1, (void *)STK, SZ));
+            printf(" x %llx d %llx s %llx\n", (long long)hash(1, S->x, 256) ^ (long long)hash(1, S->fp, 112), (long long)hash(1, (void *)DATA, SZ), (long long)hash(1, (void *)STK, SZ));
         }
         printf("CODE %llx ", (long long)code0); for (uint8_t *p = code0; p < cp; p++) printf("%02x", *p); printf("\n");
         gt_end(0);
