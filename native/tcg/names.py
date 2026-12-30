@@ -147,15 +147,15 @@ static void *cpu_times_thread(void *opaque)
                 } else if (names) {
                     cpu_task_look(cs);
                 }
-"""), ("""        if (uwp_main_busy) {
-            cpu_where_add(main_does, in, fn, 0, 1);
+"""), ("""        /* each time */
+        if (!cpu_times_look()) {
+            continue;
         }
-""", """        cpu_answer_step(now.clock, gpu != 0, uwp_main_busy);
+""", """        gpu = uwp_gpu_in;
         if (uwp_main_busy) {
-            cpu_where_add(main_does, in, fn, 0, 1);
             run = uwp_main_seq == seq ? run + 1 : 1;
             seq = uwp_main_seq;
-            cpu_long_add(cpu_long_main, in, fn, run);
+            cpu_long_add(cpu_long_main, uwp_main_in, uwp_main_fn, run);
         } else {
             run = 0;
         }
@@ -176,7 +176,11 @@ static void *cpu_times_thread(void *opaque)
         }
         if (!uwp_gpu_open || uwp_gpu_done != gpu_done) {
             gpu_done = uwp_gpu_done;
-            gpu_since = now.clock;
+            gpu_since = get_clock();
+        }
+        cpu_answer_step(get_clock(), gpu != 0, uwp_main_busy);
+        if (!cpu_times_look() && !cpu_answer_from) {
+            continue;
         }
 """), ("""                cpu_programs_line();
                 cpu_memory_line();
