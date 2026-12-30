@@ -17,6 +17,9 @@ html{background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}body{margin:0;height:
 .glass .pill{backdrop-filter:blur(16px)}
 #side{position:absolute;left:820px;top:72px}#side div{width:380px;height:94px;border-radius:8px;margin-bottom:8px;background:#272727}
 #t{margin:14px 0;font-size:20px}
+/* as with the light colours of YouTube */
+html.light{background:#fff;color:#0f0f0f}.light #mast{background:#fff}.light .mast #mast{background:rgba(255,255,255,.6)}.light #side div{background:#f2f2f2}
+.w #pl{background:#fff}.n #pl{background:none}
 </style>
 <div id=mast>like</div><div id=page><div id=cin><canvas id=c width=110 height=75></canvas></div>
 <div id=pl><div id=vc><video id=v muted playsinline></video></div>
@@ -24,9 +27,10 @@ html{background:#0f0f0f;color:#f1f1f1;font:14px sans-serif}body{margin:0;height:
 <div id=t></div></div><div id=side><div></div><div></div><div></div><div></div><div></div><div></div></div>
 <script>
 // Laid out like the page of YouTube: which part of it makes a film disappear?  #file,seconds for each step
-const v=document.getElementById('v'),t=document.getElementById('t'),x=document.getElementById('c').getContext('2d'),[f,sec]=(location.hash||'#av1_480p.mp4').slice(1).split(',');
+const v=document.getElementById('v'),t=document.getElementById('t'),x=document.getElementById('c').getContext('2d'),[f,sec,light]=(location.hash||'#av1_480p.mp4').slice(1).split(',');
 const type=f.startsWith('h264')?'video/mp4; codecs="avc1.640028"':f.startsWith('av1')?'video/mp4; codecs="av01.0.08M.'+(/p10|hdr/.test(f)?'10':'08')+'"':'video/webm; codecs="vp9"';
-const steps=['','round','over','round over','round over glass','amb','round over glass amb','round over glass amb fade','round over glass amb mast','round fade over'];
+if(light)document.documentElement.className='light';
+const steps=light?['','w','n','round','w round','n round','n over','n round over','n round over glass','n round over fade']:['','round','over','round over','round over glass','amb','round over glass amb','round over glass amb fade','round over glass amb mast','round fade over'];
 v.addEventListener('ended',()=>{v.currentTime=0;v.play()});
 (async()=>{const ms=new MediaSource();v.src=URL.createObjectURL(ms);await new Promise(r=>ms.addEventListener('sourceopen',r,{once:true}));
  const sb=ms.addSourceBuffer(type),d=new Uint8Array(await(await fetch(f)).arrayBuffer()),n=262144;
