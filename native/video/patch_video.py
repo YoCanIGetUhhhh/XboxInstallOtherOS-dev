@@ -52,6 +52,7 @@ void uwp_video_need(struct vrend_resource *res);
 void uwp_video_gone(struct vrend_resource *res);
 void uwp_video_poll(void);
 void uwp_video_pass(struct vrend_resource *res);
+void uwp_look_poll(void);
 #define UWP_VIDEO_COPY(src, dst) do { bool new_ = (src)->uwp_new; UWP_VIDEO_NEED(src); UWP_VIDEO_NEED(dst); if (new_ && (src) != (dst)) uwp_video_pass(dst); } while (0)
 #define UWP_VIDEO_NEED(res) do { if ((uwp_video_pending || uwp_video_new) && ((res)->uwp_pending || (res)->uwp_new)) uwp_video_need(res); } while (0)
 #else
