@@ -1,5 +1,5 @@
 # Video decoding on the host's processor for virglrenderer: puts uwp_video.c in the place of virgl_video.c (VA-API).
-# Usage: python patch_video.py <virgl-src> <folder with uwp_video.c, uwp_vdec.h and uwp_av1.h>
+# Usage: python patch_video.py <virgl-src> <folder with uwp_video.c, uwp_vdec.h, uwp_av1.h and uwp_colours.c.inc>
 import re, shutil, sys
 src, own = sys.argv[1], sys.argv[2]
 
@@ -14,7 +14,7 @@ def edit(path, *subs):
     open(p, "w", encoding="utf-8", newline="\n").write(t)
 
 
-for f in ("uwp_video.c", "uwp_vdec.h", "uwp_av1.h"):
+for f in ("uwp_video.c", "uwp_vdec.h", "uwp_av1.h", "uwp_colours.c.inc"):
     shutil.copy(own + "/" + f, src + "/src/vrend/" + f)
 edit("meson.build",
      (r"  libva_dep = dependency\('libva'\)\n  libvadrm_dep = dependency\('libva-drm'\)\n", "", "libva"),
@@ -38,12 +38,13 @@ int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *
 const void *uwp_video_ctx(struct virgl_video_codec *c, struct virgl_video_buffer *b);           /* in vrend_video.c */
 const struct virgl_video_codec *uwp_video_codec(const struct virgl_video_buffer *b);
 bool uwp_video_full(const struct virgl_video_codec *c);
+int uwp_video_colours(const struct virgl_video_buffer *b);                                      /* number of the matrix, as in the standards; 0: not known */
 const struct virgl_video_dma_buf *uwp_video_take(struct virgl_video_buffer *b, bool wait);
 void uwp_video_done(struct virgl_video_buffer *b);
 \1""", "declaration"))
 edit("src/vrend/vrend_renderer.h",
      (r"(\nstruct vrend_resource \{\n   struct pipe_resource base;\n)",
-      r"\1   bool uwp_saved;            /* ptr has what was in the memory of the guest before it was taken away */\n   void *uwp_pending;         /* the video buffer whose picture is still being decoded for this texture */\n   bool uwp_new;              /* a picture of a video that nothing has read yet */\n", "resource"),
+      r"\1   bool uwp_saved;            /* ptr has what was in the memory of the guest before it was taken away */\n   void *uwp_pending;         /* the video buffer whose picture is still being decoded for this texture */\n   bool uwp_new;              /* a picture of a video that nothing has read yet */\n   uint32_t uwp_w, uwp_h;     /* how much of the texture is picture */\n   int uwp_colours;           /* uwp_video_colours() */\n", "resource"),
      (r"(\n#define VIRGL_TEXTURE_NEED_SWIZZLE )", r"""
 #ifdef ENABLE_VIDEO
 /* vrend_video.c: before something reads or writes a texture, the picture that is decoded for it must be there */
@@ -51,9 +52,9 @@ extern int uwp_video_pending, uwp_video_new;
 void uwp_video_need(struct vrend_resource *res);
 void uwp_video_gone(struct vrend_resource *res);
 void uwp_video_poll(void);
-void uwp_video_pass(struct vrend_resource *res);
+void uwp_video_pass(struct vrend_resource *from, struct vrend_resource *res);
 void uwp_look_poll(void);
-#define UWP_VIDEO_COPY(src, dst) do { bool new_ = (src)->uwp_new; UWP_VIDEO_NEED(src); UWP_VIDEO_NEED(dst); if (new_ && (src) != (dst)) uwp_video_pass(dst); } while (0)
+#define UWP_VIDEO_COPY(src, dst) do { bool new_ = (src)->uwp_new; UWP_VIDEO_NEED(src); UWP_VIDEO_NEED(dst); if (new_ && (src) != (dst)) uwp_video_pass(src, dst); } while (0)
 #define UWP_VIDEO_NEED(res) do { if ((uwp_video_pending || uwp_video_new) && ((res)->uwp_pending || (res)->uwp_new)) uwp_video_need(res); } while (0)
 #else
 #define UWP_VIDEO_NEED(res) do { } while (0)
@@ -98,6 +99,9 @@ static void uwp_put(struct vrend_video_buffer *buf, bool wait)
         glPixelStorei(GL_UNPACK_ROW_LENGTH, p->pitch / (p->values * p->bytes));
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, MIN2(p->w, res->base.width0), MIN2(p->h, res->base.height0),
                         p->values == 2 ? GL_RG : GL_RED, p->bytes == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE, p->data);
+        res->uwp_w = MIN2(p->w, res->base.width0);
+        res->uwp_h = MIN2(p->h, res->base.height0);
+        res->uwp_colours = uwp_video_colours(buf->buffer);
         if (!i && !res->uwp_new) {
             res->uwp_new = true;
             uwp_video_new++;
@@ -124,8 +128,11 @@ void uwp_video_need(struct vrend_resource *res)
 }
 
 /* The picture was only copied, to this texture. */
-void uwp_video_pass(struct vrend_resource *res)
+void uwp_video_pass(struct vrend_resource *from, struct vrend_resource *res)
 {
+    res->uwp_w = from->uwp_w;
+    res->uwp_h = from->uwp_h;
+    res->uwp_colours = from->uwp_colours;
     if (!res->uwp_new) {
         res->uwp_new = true;
         uwp_video_new++;
@@ -448,8 +455,13 @@ static void uwp_need_for_draw(struct vrend_sub_context *sub_ctx)
          uwp_look_before(sub_ctx, seen);
    }
 }
+#include "uwp_colours.c.inc"
 #endif
 \1""", "draw, function"),
+     (r"(\n   bool reads_drawid;\n)", r"\1#ifdef ENABLE_VIDEO\n   struct uwp_own *uwp_own;             /* see uwp_colours.c.inc */\n   bool uwp_own_no;\n#endif\n", "own colours, program"),
+     (r"(\nstatic void vrend_destroy_program\(struct vrend_linked_shader_program \*ent\);\n)", r"\1#ifdef ENABLE_VIDEO\nstatic void uwp_own_free(struct vrend_linked_shader_program *prog);\n#endif\n", "own colours, declaration"),
+     (r"(\nstatic void vrend_destroy_program\(struct vrend_linked_shader_program \*ent\)\n\{\n   int i;\n)", r"\1#ifdef ENABLE_VIDEO\n   uwp_own_free(ent);\n#endif\n", "own colours, end"),
+     (r"(\n   /\* set the vertex state up now on a delay \*/\n)(   if \(!info->indexed\) \{)", r"\1#ifdef ENABLE_VIDEO\n   if (!sub_ctx->prog->uwp_own_no && !indirect_handle && !cso && uwp_own_draw(sub_ctx, info)) {\n      /* a video, with own colours */\n   } else\n#endif\n\2", "own colours, draw"),
      (r"(\nvoid vrend_renderer_resource_get_info\(struct pipe_resource \*pres,.*?\n   int elsize;\n)", r"\1\n#ifdef ENABLE_VIDEO\n   uwp_look.screen = res;\n#endif\n", "screen"),
      (r"(\nvoid vrend_renderer_blit\(struct vrend_context \*ctx,.*?\n   if \(ctx->in_error\)\n      return;\n)", r"\1\n   UWP_VIDEO_COPY(src_res, dst_res);\n", "blit"),
      (r"(\nvoid vrend_renderer_resource_copy_region\(struct vrend_context \*ctx,.*?)(\n   if \(!resource_contains_box\(src_res, src_box, src_level\)\) \{)", r"\1\n   UWP_VIDEO_COPY(src_res, dst_res);\n\2", "copy"),
