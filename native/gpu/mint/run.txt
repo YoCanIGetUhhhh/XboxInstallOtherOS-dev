@@ -1,8 +1,8 @@
 RUN=52466092270
-ENGINE_RUN=52700710970
+ENGINE_RUN=52701273125
 X3D=
 ISO=https://mirrors.edge.kernel.org/linuxmint/stable/27/linuxmint-27-xfce-64bit.iso
 DISK_RUN=51908236512
 DISK_NAME=mint27-steam2
 KEEP=
-BASE_RUN=52460749391
+D3D_DEBUG=1
