@@ -8,6 +8,9 @@
  * So when such a program draws for the first time, it first draws a test picture into a texture of our own.  If that has one
  * colour only, the program gets a copy with an own end: it reads the textures at the same places, but the numbers come from
  * here.  The copy draws from then on.  What the dots got from the corners is written to the log once, as raw bits.
+ *
+ * If that comes out in one colour, too, there is a slow way: the processor makes a texture with red, green and blue of each
+ * picture, like the textures that everything else in Firefox is drawn from.
  */
 #include <ctype.h>
 
@@ -15,6 +18,10 @@ struct uwp_own {
    GLuint program;                      /* the copy, 0: not made yet */
    unsigned draws;                      /* before that */
    bool later;                          /* there was too little to see */
+   bool slow;                           /* the processor makes the colours */
+   GLuint rgb;                          /* ... in this texture of that size */
+   int rgb_w, rgb_h;
+   GLint unit;                          /* where the program looks for the first texture */
    GLint matrix, zeros, inside, three, size[3], consts[2];
 };
 
@@ -238,25 +245,98 @@ static bool uwp_own_planes(const struct vrend_sub_context *sub, struct vrend_res
    return one[0] == 1 && one[1] == 1 && one[2] == 1;
 }
 
-/* Everything that the copy needs for this picture */
-static void uwp_own_use(const struct vrend_sub_context *sub, const struct uwp_own *own, struct vrend_resource *t[3])
+/* From the numbers in the textures (0 to 1) to red, green and blue: matrix * (number - zeros) */
+static void uwp_own_numbers(const struct vrend_resource *t, float matrix[9], float zeros[3])
+{
+   /* one step of 256: textures with 16 bits hold 10 or 12 bits in their upper part */
+   const float step = t->base.format == PIPE_FORMAT_R16_UNORM ? 256.f / 65535 : 1.f / 255;
+   const int code = t->uwp_colours & 255;
+   const float kr = code == 5 || code == 6 ? .299f : code == 9 || code == 10 ? .2627f : .2126f;
+   const float kb = code == 5 || code == 6 ? .114f : code == 9 || code == 10 ? .0593f : .0722f;
+   const float kg = 1 - kr - kb, y = 1 / (219 * step), c = 1 / (224 * step);
+
+   memcpy(matrix, (float[9]) { y, y, y, 0, -2 * kb * (1 - kb) / kg * c, 2 * (1 - kb) * c, 2 * (1 - kr) * c, -2 * kr * (1 - kr) / kg * c, 0 },
+          9 * sizeof(float));
+   memcpy(zeros, (float[3]) { 16 * step, 128 * step, 128 * step }, 3 * sizeof(float));
+}
+
+/* The slow way: all colours of a picture by the processor */
+static bool uwp_own_convert(struct uwp_own *own, struct vrend_resource *t[3], const GLuint id[3])
+{
+   const int w = t[0]->base.width0, h = t[0]->base.height0, cw = t[1]->base.width0, ch = t[1]->base.height0;
+   uint8_t *y = uwp_look_read(id[0], 0, w, h), *u = uwp_look_read(id[1], 0, cw, ch), *v = t[2] ? uwp_look_read(id[2], 0, cw, ch) : NULL;
+   const bool ok = y && u && (v || !t[2]), half = cw < w && cw * 2 >= w;
+   GLint bound = 0, pbo = 0;
+   float m[9], zeros[3];
+   int k[9];
+
+   uwp_own_numbers(t[0], m, zeros);
+   for (int i = 0; i < 9; i++)
+      k[i] = (int)lroundf(m[i] * 256);
+   for (int j = 0; ok && j < h; j++) {
+      uint8_t *d = y + (size_t)j * w * 4;
+      const uint8_t *a = u + (size_t)(j * ch / h) * cw * 4, *b = v ? v + (size_t)(j * ch / h) * cw * 4 : a + 1;
+
+      for (int i = 0; i < w; i++, d += 4) {
+         const int at = (half ? i >> 1 : i * cw / w) * 4, p = d[0] - 16, q = a[at] - 128, r = b[at] - 128;
+
+         d[0] = CLAMP((k[0] * p + k[3] * q + k[6] * r + 128) >> 8, 0, 255);
+         d[1] = CLAMP((k[1] * p + k[4] * q + k[7] * r + 128) >> 8, 0, 255);
+         d[2] = CLAMP((k[2] * p + k[5] * q + k[8] * r + 128) >> 8, 0, 255);
+         d[3] = 255;
+      }
+   }
+   if (ok) {
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+      glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo);
+      if (pbo)
+         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+      if (own->rgb_w != w || own->rgb_h != h) {
+         glDeleteTextures(1, &own->rgb);
+         glGenTextures(1, &own->rgb);
+         glBindTexture(GL_TEXTURE_2D, own->rgb);
+         glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+         own->rgb_w = w;
+         own->rgb_h = h;
+      }
+      glBindTexture(GL_TEXTURE_2D, own->rgb);
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, y);
+      glBindTexture(GL_TEXTURE_2D, bound);
+      if (pbo)
+         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+   }
+   free(y);
+   free(u);
+   free(v);
+   return ok;
+}
+
+static uint8_t *uwp_own_try(const struct vrend_sub_context *sub, const struct pipe_draw_info *info, int w, int h);
+
+/* Draws with the copy.  @id: the textures; @seen: only to look at it */
+static bool uwp_own_use(const struct vrend_sub_context *sub, const struct pipe_draw_info *info, struct uwp_own *own, struct vrend_resource *t[3],
+                        const GLuint id[3], uint8_t **seen, int seen_w, int seen_h)
 {
    static const enum pipe_shader_type stage[2] = { PIPE_SHADER_VERTEX, PIPE_SHADER_FRAGMENT };
    const float w = t[0]->base.width0, h = t[0]->base.height0, cw = t[1]->base.width0, ch = t[1]->base.height0;
-   const float seen_w = t[0]->uwp_w ? t[0]->uwp_w : w, seen_h = t[0]->uwp_h ? t[0]->uwp_h : h;
-   const float seen_cw = ceilf(seen_w * cw / w), seen_ch = ceilf(seen_h * ch / h);
-   const float inside[8] = { .5f / w, .5f / h, (seen_w - .5f) / w, (seen_h - .5f) / h,
-                             .5f / cw, .5f / ch, (seen_cw - .5f) / cw, (seen_ch - .5f) / ch };
-   /* one step of 256: textures with 16 bits hold 10 or 12 bits in their upper part */
-   const float step = t[0]->base.format == PIPE_FORMAT_R16_UNORM ? 256.f / 65535 : 1.f / 255;
-   const int code = t[0]->uwp_colours & 255;
-   const bool full = t[0]->uwp_colours & 256;
-   const float kr = code == 5 || code == 6 ? .299f : code == 9 || code == 10 ? .2627f : .2126f;
-   const float kb = code == 5 || code == 6 ? .114f : code == 9 || code == 10 ? .0593f : .0722f;
-   const float y = full ? 1 / (255 * step) : 1 / (219 * step), c = full ? 1 / (255 * step) : 1 / (224 * step), kg = 1 - kr - kb;
-   const float zeros[3] = { full ? 0 : 16 * step, 128 * step, 128 * step };
-   const float matrix[9] = { y, y, y, 0, -2 * kb * (1 - kb) / kg * c, 2 * (1 - kb) * c, 2 * (1 - kr) * c, -2 * kr * (1 - kr) / kg * c, 0 };
+   const float all_w = t[0]->uwp_w ? t[0]->uwp_w : w, all_h = t[0]->uwp_h ? t[0]->uwp_h : h;
+   const float all_cw = ceilf(all_w * cw / w), all_ch = ceilf(all_h * ch / h);
+   const float inside[8] = { .5f / w, .5f / h, (all_w - .5f) / w, (all_h - .5f) / h,
+                             .5f / cw, .5f / ch, (all_cw - .5f) / cw, (all_ch - .5f) / ch };
+   GLint active = 0, bound = 0;
+   float matrix[9], zeros[3];
+   bool done;
 
+   if (own->slow) {
+      if (!uwp_own_convert(own, t, id))
+         return false;
+      glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+      glActiveTexture(GL_TEXTURE0 + own->unit);
+      glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+      glBindTexture(GL_TEXTURE_2D, own->rgb);
+   }
    glUseProgram(own->program);
    for (int i = 0; i < 2; i++)
       if (own->consts[i] >= 0 && sub->consts[stage[i]].consts && sub->shaders[stage[i]])
@@ -264,10 +344,24 @@ static void uwp_own_use(const struct vrend_sub_context *sub, const struct uwp_ow
    for (int i = 0; i < 3; i++)
       if (own->size[i] >= 0)
          glUniform2i(own->size[i], t[i] ? t[i]->base.width0 : 1, t[i] ? t[i]->base.height0 : 1);
+   uwp_own_numbers(t[0], matrix, zeros);
    glUniformMatrix3fv(own->matrix, 1, GL_FALSE, matrix);
    glUniform3fv(own->zeros, 1, zeros);
    glUniform4fv(own->inside, 2, inside);
    glUniform1i(own->three, t[2] != NULL);
+   if (seen) {
+      free(*seen);
+      *seen = uwp_own_try(sub, info, seen_w, seen_h);
+      done = *seen != NULL;
+   } else {
+      done = uwp_own_issue(sub, info);
+   }
+   glUseProgram(sub->prog->id.program);
+   if (own->slow) {
+      glBindTexture(GL_TEXTURE_2D, bound);
+      glActiveTexture(active);
+   }
+   return done;
 }
 
 /* Draws into a texture of our own and reads it: what the program (that is in use) makes of the picture */
@@ -417,7 +511,8 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
 {
    const struct vrend_linked_shader_program *prog = sub->prog;
    const struct vrend_surface *to = sub->nr_cbufs ? sub->surf[0] : NULL;
-   const bool pretend = getenv("UWP_OWN_COLOURS") != NULL;             /* for tests: as if the guest's program was wrong */
+   const char *env = getenv("UWP_OWN_COLOURS");                         /* for tests: 1 as if the guest's program was wrong, 2 our own one, too */
+   const int pretend = env ? atoi(env) : 0;
    GLuint test[3] = { 0 };
    GLint unit[3] = { 0 }, bound[3] = { 0 }, active = 0, pbo = 0;
    uint8_t *theirs = NULL, *ours = NULL;
@@ -503,16 +598,23 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    vs2 = uwp_own_corners(vs);
    if (uwp_own_solid(fs))
       fs2[m - fs] = 0;
-   sprintf(fs2 + strlen(fs2), "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp int uwp_three;\n"
-           "void main(void)\n{\n%s   vec3 c;\n"
-           "   c.x = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).x;\n"
-           "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n",
-           uwp_own_solid(fs) ? "   float a = 1.0;\n" : "   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n", place[0], place[1]);
-   if (place[2][0])
-      sprintf(fs2 + strlen(fs2), "   if (uwp_three != 0)\n"
-              "      c.z = texture(fssamp2, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).x;\n", place[2]);
-   sprintf(fs2 + strlen(fs2), "   fsout_c0 = vec4(clamp(uwp_matrix * (c - uwp_zeros), 0.0, 1.0) * a, a)%s;\n}\n", zyxw);
-   if (vs2 && (own->program = uwp_own_link(prog, vs2, fs2))) {
+   m = fs2 + strlen(fs2);
+   own->unit = unit[0];
+   for (int way = 0; vs2 && way < 2 && !own->program; way++) {
+      sprintf(m, "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp int uwp_three;\n"
+              "void main(void)\n{\n%s   vec3 c = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).xyz;\n",
+              uwp_own_solid(fs) ? "   float a = 1.0;\n" : "   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n", place[0]);
+      if (!way) {
+         sprintf(m + strlen(m), "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n", place[1]);
+         if (place[2][0])
+            sprintf(m + strlen(m), "   if (uwp_three != 0)\n"
+                    "      c.z = texture(fssamp2, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).x;\n", place[2]);
+         strcat(m, "   c = clamp(uwp_matrix * (c - uwp_zeros), 0.0, 1.0);\n");
+      }
+      sprintf(m + strlen(m), "   fsout_c0 = vec4(c * a, a)%s;\n}\n", zyxw);
+      own->slow = way;
+      if (!(own->program = uwp_own_link(prog, vs2, fs2)))
+         continue;
       own->matrix = glGetUniformLocation(own->program, "uwp_matrix");
       own->zeros = glGetUniformLocation(own->program, "uwp_zeros");
       own->inside = glGetUniformLocation(own->program, "uwp_inside");
@@ -529,12 +631,9 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
          snprintf(name, sizeof(name), "%sconst0", uwp_own_kind[i]);
          own->consts[i] = glGetUniformLocation(own->program, name);
       }
-      uwp_own_use(sub, own, t);
-      free(ours);
-      ours = uwp_own_try(sub, info, w, h);
-      glUseProgram(prog->id.program);
+      uwp_own_use(sub, info, own, t, test, &ours, w, h);
       b = uwp_own_look(ours, w, h);
-      if (pretend && ours && theirs) {
+      if (pretend && ours && theirs && b.dots) {
          uint64_t away = 0;
          int most = 0;
 
@@ -544,9 +643,10 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
          }
          virgl_error("video: own colours against the program's: %.2f on average, at most %d\n", (double)away / b.dots / 3, most);
       }
-      virgl_error("video: test picture with own colours: %u dots, on average %d %d %d, they differ by %d: %s (textures at %s, %s, %s)\n", b.dots,
-                  b.mean[0], b.mean[1], b.mean[2], b.differ, b.differ >= 3 ? "they are used from now on" : "WRONG, too", place[0], place[1], place[2]);
-      if (b.differ < 3) {
+      virgl_error("video: test picture with colours from %s: %u dots, on average %d %d %d, they differ by %d: %s (textures at %s, %s, %s)\n",
+                  way ? "the processor" : "our own program", b.dots, b.mean[0], b.mean[1], b.mean[2], b.differ,
+                  b.differ >= 3 ? "they are used from now on" : "WRONG, too", place[0], place[1], place[2]);
+      if (b.differ < 3 || pretend > 1 + way) {
          glDeleteProgram(own->program);
          own->program = 0;
       }
@@ -573,6 +673,8 @@ static void uwp_own_free(struct vrend_linked_shader_program *prog)
 {
    if (prog->uwp_own && prog->uwp_own->program)
       glDeleteProgram(prog->uwp_own->program);
+   if (prog->uwp_own && prog->uwp_own->rgb)
+      glDeleteTextures(1, &prog->uwp_own->rgb);
    free(prog->uwp_own);
    prog->uwp_own = NULL;
 }
@@ -582,7 +684,6 @@ static bool uwp_own_draw(struct vrend_sub_context *sub, const struct pipe_draw_i
 {
    struct vrend_linked_shader_program *prog = sub->prog;
    struct vrend_resource *t[3];
-   bool done;
 
    if (!prog->uwp_own) {
       /* Firefox's program is known by the numbers of the colours in videos: 16, 128, 235, 240 */
@@ -612,8 +713,5 @@ static bool uwp_own_draw(struct vrend_sub_context *sub, const struct pipe_draw_i
          return false;
       }
    }
-   uwp_own_use(sub, prog->uwp_own, t);
-   done = uwp_own_issue(sub, info);
-   glUseProgram(prog->id.program);
-   return done;
+   return uwp_own_use(sub, info, prog->uwp_own, t, (GLuint[3]) { t[0]->gl_id, t[1]->gl_id, t[2] ? t[2]->gl_id : 0 }, NULL, 0, 0);
 }
