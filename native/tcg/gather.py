@@ -39,6 +39,9 @@ uint32_t tcg_region_clock(void);
 int tcg_region_renew(uint32_t clock);
 void tcg_region_renew_end(void);
 bool tcg_region_renews(const void *p);
+/* More blocks of this marked region are wanted than could be made again now; tcg_region_next_more() finds such a region or -1. */
+void tcg_region_more(const void *p);
+int tcg_region_next_more(void);
 void tcg_region_quit(TCGContext *s);
 """)])
 sub("tcg/region.c", [
@@ -46,6 +49,7 @@ sub("tcg/region.c", [
     /* padding to avoid false sharing is computed at run-time */
 """, """    void *cold_start, *cold_end;
     bool renew;             /* see tcg_region_renew() */
+    bool more;              /* see tcg_region_more() */
     bool quit;              /* see tcg_region_quit() */
     /* padding to avoid false sharing is computed at run-time */
 """),
@@ -91,6 +95,7 @@ void tcg_region_renew_end(void)
         struct tcg_region_blocks *b = region_blocks + i * blocks_size;
 
         qatomic_set(&b->renew, false);
+        qatomic_set(&b->more, false);
     }
     qemu_mutex_unlock(&region.lock);
 }
@@ -98,6 +103,30 @@ void tcg_region_renew_end(void)
 bool tcg_region_renews(const void *p)
 {
     return unlikely(qatomic_read(&region_renewing)) && qatomic_read(&tc_ptr_to_region_blocks(p)->renew);
+}
+
+void tcg_region_more(const void *p)
+{
+    struct tcg_region_blocks *rb = tc_ptr_to_region_blocks(p);
+
+    if (!qatomic_read(&rb->more)) {
+        qatomic_set(&rb->more, true);
+    }
+}
+
+int tcg_region_next_more(void)
+{
+    for (size_t i = 0; i < region.n; i++) {
+        struct tcg_region_blocks *b = region_blocks + i * blocks_size;
+
+        if (qatomic_read(&b->more)) {
+            qatomic_set(&b->more, false);
+            if (qatomic_read(&b->renew)) {
+                return i;
+            }
+        }
+    }
+    return -1;
 }
 
 void tcg_region_quit(TCGContext *s)
@@ -136,17 +165,21 @@ sub("tcg/store.c.inc", [("""        if (!n2 && state == REGION_OPEN) {
 # ---------------------------------------------------------------------------------------------------------------------
 sub("accel/tcg/internal-common.h", [("""void tb_sweep_start(void);
 """, """void tb_sweep_start(void);
-/* Blocks that were translated again since the start of tb_gather_step() */
+/* Blocks that were translated again since the start of tb_gather_step(), and how many may be at the moment */
 extern unsigned tb_gathered;
+extern int tb_gather_left;
 """)])
 sub("accel/tcg/cpu-exec.c", [("""    return qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
 }
 """, """    tb = qht_lookup_custom(&tb_ctx.htable, &desc, h, tb_lookup_cmp);
     if (tb && unlikely(tcg_region_renews(tb))) {
         /* It is made again next to those that run before and after it, see tb_gather_step() */
-        tb_supersede(tb);
-        qatomic_inc(&tb_gathered);
-        return NULL;
+        if (qatomic_read(&tb_gather_left) > 0 && qatomic_fetch_dec(&tb_gather_left) > 0) {
+            tb_supersede(tb);
+            qatomic_inc(&tb_gathered);
+            return NULL;
+        }
+        tcg_region_more(tb);
     }
     return tb;
 }
@@ -192,6 +225,7 @@ sub("accel/tcg/tb-maint.c", [
 
         while (tcg_region_spare(NULL) < TCG_REGION_SPARE &&
 """, """unsigned tb_gathered;
+int tb_gather_left;
 
 /* All ways to the blocks of this region are cut, but they can be used again.  @jc: also those in the jump caches */
 static void tb_gather_region(int r, bool jc)
@@ -227,7 +261,9 @@ static void tb_gather_new_region(CPUState *cpu, run_on_cpu_data data)
  * code for GATHER_CALM seconds has what it needs.  If GATHER_REGIONS regions
  * were filled since the last time, its blocks are spread over them: then the
  * blocks of all regions that run now are made again.  This is done slowly, so
- * that nobody notices it.
+ * that nobody notices it: at most GATHER_SHARE of them in each step (else the
+ * whole code of a game would be missing at once, for a third of a second), and
+ * a region of which more were wanted has its turn again.
  *
  * After that, the regions of that time are looked at again every minute,
  * all of them at once, because only few of their blocks still run.
@@ -236,6 +272,8 @@ static void tb_gather_new_region(CPUState *cpu, run_on_cpu_data data)
 #define GATHER_NEW      2500            /* new blocks per second */
 #define GATHER_REGIONS  4
 #define GATHER_TIME     3               /* seconds in which blocks are made again */
+#define GATHER_SHARE    800             /* blocks in 50 ms */
+#define GATHER_MOST     60              /* seconds */
 static int tb_gather_again = 60;        /* seconds: UWP_GATHER */
 static bool tb_gather_always;           /* for tests: UWP_GATHER=2 */
 
@@ -255,6 +293,14 @@ static bool tb_gather_step(void)
     bool busy = false;
     int r;
 
+    if (g.state != GATHER_NO) {
+        qatomic_set(&tb_gather_left, GATHER_SHARE);
+        if (now - g.begin < GATHER_MOST * NANOSECONDS_PER_SECOND && (r = tcg_region_next_more()) >= 0) {
+            tb_gather_region(r, true);
+            g.end = MAX(g.end, now + NANOSECONDS_PER_SECOND / 2);
+            return true;
+        }
+    }
     switch (g.state) {
     case GATHER_CUT:
         if (g.again) {
