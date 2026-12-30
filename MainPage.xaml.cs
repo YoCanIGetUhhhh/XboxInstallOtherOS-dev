@@ -222,7 +222,8 @@ namespace XboxVmHost
                 {
                     string old = null;
                     try { if (File.Exists(LogPath)) old = ReadLogTail(LogPath); } catch { }
-                    try { if (File.Exists(QemuOutPath)) old = (old ?? "") + "--- QEMU messages ---\n" + ReadSharedText(QemuOutPath) + "\n"; } catch { }
+                    // after a normal stop they are part of the app's own log already
+                    try { if (File.Exists(QemuOutPath) && (old == null || !old.Contains("--- end ---"))) old = (old ?? "") + "--- QEMU messages ---\n" + ReadSharedText(QemuOutPath) + "\n"; } catch { }
                     if (!string.IsNullOrEmpty(old)) shown = "=== LOG FROM LAST RUN ===\n" + old;
                 }
             }
@@ -519,10 +520,16 @@ namespace XboxVmHost
                 return ReadTail(fs);
         }
 
-        private static string ReadTail(FileStream fs)
+        private static string ReadTail(string path, int most)
         {
-            bool cut = fs.Length > MaxLogChars;
-            if (cut) fs.Seek(-MaxLogChars, SeekOrigin.End);
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                return ReadTail(fs, most);
+        }
+
+        private static string ReadTail(FileStream fs, int most = MaxLogChars)
+        {
+            bool cut = fs.Length > most;
+            if (cut) fs.Seek(-most, SeekOrigin.End);
             using (var sr = new StreamReader(fs))
             {
                 string s = sr.ReadToEnd();
@@ -1120,6 +1127,11 @@ namespace XboxVmHost
                 var ex2 = new StringBuilder(text.TrimEnd('\r', '\n') + "\r\n");
                 try { if (File.Exists(CrashLogPath)) ex2.Append("\r\n--- crash logger ---\r\n").Append(ReadSharedText(CrashLogPath)); } catch { }
                 try { if (File.Exists(QemuDebugPath)) ex2.Append("\r\n--- QEMU debug messages (end) ---\r\n").Append(ReadLogTail(QemuDebugPath)); } catch { }
+                // The log box holds only the end of a long log: the file gets all of it.
+                foreach (string part in new[] { LogPath, QemuOutPath })
+                {
+                    try { if (File.Exists(part) && new FileInfo(part).Length > MaxLogChars) ex2.Append("\r\n--- all of " + Path.GetFileName(part) + " ---\r\n").Append(ReadTail(part, 8 << 20)); } catch { }
+                }
                 File.WriteAllText(Path.Combine(ExportFolderPath, name), ex2.ToString());
                 Log("Log saved to: LocalState\\log-exports\\" + name);
             }
