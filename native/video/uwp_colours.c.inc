@@ -206,22 +206,36 @@ static GLuint uwp_own_link(const struct vrend_linked_shader_program *prog, const
    return p;
 }
 
-/* The draw that the guest asked for */
+/* The draw that the guest asked for, as in vrend_draw_vbo() */
 static bool uwp_own_issue(const struct vrend_sub_context *sub, const struct pipe_draw_info *info)
 {
    const GLenum type = sub->ib.index_size == 1 ? GL_UNSIGNED_BYTE : sub->ib.index_size == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
    const void *at = (const void *)(uintptr_t)sub->ib.offset;
+   const GLenum mode = info->mode;
 
-   if (info->start_instance || (info->indexed && info->index_bias) || info->mode > PIPE_PRIM_TRIANGLE_STRIP)
+   if (mode > PIPE_PRIM_TRIANGLE_STRIP)
       return false;
-   if (info->indexed && info->instance_count)
-      glDrawElementsInstanced(info->mode, info->count, type, at, info->instance_count);
-   else if (info->indexed)
-      glDrawElements(info->mode, info->count, type, at);
-   else if (info->instance_count)
-      glDrawArraysInstanced(info->mode, info->start, info->count, info->instance_count);
-   else
-      glDrawArrays(info->mode, info->start, info->count);
+   if (!info->indexed) {
+      if (info->instance_count && info->start_instance)
+         glDrawArraysInstancedBaseInstance(mode, info->start, info->count, info->instance_count, info->start_instance);
+      else if (info->instance_count)
+         glDrawArraysInstancedARB(mode, info->start, info->count, info->instance_count);
+      else
+         glDrawArrays(mode, info->start, info->count);
+   } else if (info->index_bias) {
+      if (info->instance_count && info->start_instance)
+         glDrawElementsInstancedBaseVertexBaseInstance(mode, info->count, type, at, info->instance_count, info->index_bias, info->start_instance);
+      else if (info->instance_count)
+         glDrawElementsInstancedBaseVertex(mode, info->count, type, at, info->instance_count, info->index_bias);
+      else
+         glDrawElementsBaseVertex(mode, info->count, type, at, info->index_bias);
+   } else if (info->instance_count && info->start_instance) {
+      glDrawElementsInstancedBaseInstance(mode, info->count, type, at, info->instance_count, info->start_instance);
+   } else if (info->instance_count) {
+      glDrawElementsInstancedARB(mode, info->count, type, at, info->instance_count);
+   } else {
+      glDrawElements(mode, info->count, type, at);
+   }
    return true;
 }
 
@@ -568,8 +582,9 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
 
    theirs = uwp_own_try(sub, info, w, h);
    a = uwp_own_look(theirs, w, h);
-   virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d%s\n",
-               a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, a.dots && a.differ < 3 ? ": WRONG" : "");
+   virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d%s (%d corners, %d pieces from %d on)\n",
+               a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, a.dots && a.differ < 3 ? ": WRONG" : "", info->count, info->instance_count,
+               info->start_instance);
    own->later = a.dots < 256;
    if (own->later || (a.differ >= 3 && !pretend))
       goto out;
