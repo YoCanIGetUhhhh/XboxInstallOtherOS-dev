@@ -613,7 +613,7 @@ static void cpu_net_line(double secs)
 #endif
 
 /*
- * Waits for 2 to 6 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
+ * Waits for 30 to 70 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
  * timer interrupts of the guest, so Linux was seen at work six times as often as it is.
  */
 static void cpu_times_sleep(uint32_t r)
@@ -621,7 +621,7 @@ static void cpu_times_sleep(uint32_t r)
 #ifdef _WIN32
     static HANDLE timer;
     static bool tried;
-    LARGE_INTEGER due = { .QuadPart = -(int64_t)(80000 + (r >> 8) % 120000) };
+    LARGE_INTEGER due = { .QuadPart = -(int64_t)(300000 + (r >> 8) % 400000) };
 
     if (!tried) {
         tried = true;
@@ -631,7 +631,7 @@ static void cpu_times_sleep(uint32_t r)
         return;
     }
 #endif
-    g_usleep(8000 + (r >> 8) % 12000);
+    g_usleep(30000 + (r >> 8) % 40000);
 }
 
 static void cpu_times_pause(void)
