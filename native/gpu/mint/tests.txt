@@ -1,2 +1,2 @@
-# films on a white page, as YouTube looks like in his Firefox
-quick|330|light.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=5|c
+# the newest Firefox of Mint, as he has it
+quick|900|newff.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=20 UWP_LOOK_PROGRAM=1|c
