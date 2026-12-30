@@ -1,4 +1,5 @@
-# films with colours from the app, forced: decoded by the app (two textures), then by Firefox itself (three)
-quick|330|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=5 UWP_OWN_COLOURS=1|c
-quick|330|soft.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=5 UWP_OWN_COLOURS=1|c
-quick|330|light.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10|c
+# code put together in small portions, fewer looks for the log (quick) against build 97 (turbo) in a program like a big game
+turbo|330|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+quick|330|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+turbo|330|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+quick|330|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
