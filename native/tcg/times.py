@@ -616,15 +616,12 @@ static void cpu_net_line(double secs)
  * Waits for 2 to 6 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
  * timer interrupts of the guest, so Linux was seen at work six times as often as it is.
  */
-static void cpu_times_pause(void)
+static void cpu_times_sleep(uint32_t r)
 {
-    static uint32_t r = 1;
-
-    r = r * 1103515245 + 12345;
 #ifdef _WIN32
     static HANDLE timer;
     static bool tried;
-    LARGE_INTEGER due = { .QuadPart = -(int64_t)(20000 + (r >> 8) % 40000) };
+    LARGE_INTEGER due = { .QuadPart = -(int64_t)(80000 + (r >> 8) % 120000) };
 
     if (!tried) {
         tried = true;
@@ -634,7 +631,25 @@ static void cpu_times_pause(void)
         return;
     }
 #endif
-    g_usleep(2000 + (r >> 8) % 4000);
+    g_usleep(8000 + (r >> 8) % 12000);
+}
+
+static void cpu_times_pause(void)
+{
+    static uint32_t r = 1;
+    int64_t until;
+
+    r = r * 1103515245 + 12345;
+    cpu_times_sleep(r);
+    /*
+     * Windows wakes everybody at its own ticks (on the Xbox also with the exact timer), so also the thread that brings the
+     * interrupts of the timers: looking now would always find Linux in the middle of one.
+     */
+    r = r * 1103515245 + 12345;
+    until = get_clock() + (r >> 8) % 1000000;
+    while (get_clock() < until) {
+        cpu_relax();
+    }
 }
 
 static void *cpu_times_thread(void *opaque)
