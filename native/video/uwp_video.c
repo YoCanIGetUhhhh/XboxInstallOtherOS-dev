@@ -743,5 +743,11 @@ int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *
 /* The decoder of the picture that this buffer waits for */
 const struct virgl_video_codec *uwp_video_codec(const struct virgl_video_buffer *b) { return b->job ? b->job->codec : NULL; }
 
+/* The number of the matrix that makes red, green and blue of this picture: 1 BT.709, 5 and 6 BT.601, 9 BT.2020; 0 or 2: not known */
+int uwp_video_colours(const struct virgl_video_buffer *b)
+{
+    return b->job && b->job->codec && b->job->codec->av1 && b->job->av1 ? b->job->av1->picture_parameter.matrix_coefficients : 0;
+}
+
 /* True if this decoder has so many pictures waiting that the oldest should be fetched first */
 bool uwp_video_full(const struct virgl_video_codec *c) { return c->ahead >= MAX_AHEAD; }
