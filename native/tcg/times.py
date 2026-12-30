@@ -613,7 +613,7 @@ static void cpu_net_line(double secs)
 #endif
 
 /*
- * Waits for 30 to 70 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
+ * Waits for 2 to 6 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
  * timer interrupts of the guest, so Linux was seen at work six times as often as it is.
  */
 static void cpu_times_sleep(uint32_t r)
@@ -621,7 +621,7 @@ static void cpu_times_sleep(uint32_t r)
 #ifdef _WIN32
     static HANDLE timer;
     static bool tried;
-    LARGE_INTEGER due = { .QuadPart = -(int64_t)(300000 + (r >> 8) % 400000) };
+    LARGE_INTEGER due = { .QuadPart = -(int64_t)(20000 + (r >> 8) % 40000) };
 
     if (!tried) {
         tried = true;
@@ -631,25 +631,38 @@ static void cpu_times_sleep(uint32_t r)
         return;
     }
 #endif
-    g_usleep(30000 + (r >> 8) % 40000);
+    g_usleep(2000 + (r >> 8) % 4000);
 }
 
 static void cpu_times_pause(void)
 {
     static uint32_t r = 1;
-    int64_t until;
 
     r = r * 1103515245 + 12345;
     cpu_times_sleep(r);
-    /*
-     * Windows wakes everybody at its own ticks (on the Xbox also with the exact timer), so also the thread that brings the
-     * interrupts of the timers: looking now would always find Linux in the middle of one.
-     */
+}
+
+/*
+ * Now and then (15 times a second) the CPUs are looked at.  Windows wakes everybody at its own ticks, on the Xbox every 2 ms
+ * and also with the exact timer: also the thread that brings the timer interrupts.  Right after a tick Linux would always be
+ * found in the middle of one, so a part of the time to the next tick has to pass first.
+ */
+static bool cpu_times_look(void)
+{
+    static uint32_t r = 1;
+    static int wait;
+    int64_t until;
+
+    if (--wait > 0) {
+        return false;
+    }
     r = r * 1103515245 + 12345;
-    until = get_clock() + (r >> 8) % 1000000;
+    wait = 12 + (r >> 8) % 9;
+    until = get_clock() + (r >> 11) % 2000000;
     while (get_clock() < until) {
         cpu_relax();
     }
+    return true;
 }
 
 static void *cpu_times_thread(void *opaque)
@@ -671,6 +684,10 @@ static void *cpu_times_thread(void *opaque)
         int line;
 
         cpu_times_pause();
+        /* each time */
+        if (!cpu_times_look()) {
+            continue;
+        }
         in = uwp_main_in;
         fn = uwp_main_fn;
         file = uwp_bql_file;
