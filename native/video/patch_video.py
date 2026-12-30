@@ -312,6 +312,48 @@ static void uwp_look_before(struct vrend_sub_context *sub_ctx, unsigned n)
       uwp_look.state = 1;
 }
 
+/* For tests (UWP_LOOK_PROGRAM=1): the program that has just drawn, as it came and as Direct3D gets it */
+static void uwp_look_text(const char *what, char *text)
+{
+   for (char *line = strtok(text, "\\n"); line; line = strtok(NULL, "\\n"))
+      virgl_error("%s| %s\\n", what, line);
+}
+
+static void uwp_look_program(void)
+{
+   void (EPOXY_CALLSPEC *translated)(GLuint, GLsizei, GLsizei *, GLchar *) =
+      (void (EPOXY_CALLSPEC *)(GLuint, GLsizei, GLsizei *, GLchar *))eglGetProcAddress("glGetTranslatedShaderSourceANGLE");
+   GLint prog = 0;
+   GLuint shader[8];
+   GLsizei n = 0;
+
+   glGetIntegerv(GL_CURRENT_PROGRAM, &prog);
+   if (prog)
+      glGetAttachedShaders(prog, 8, &n, shader);
+   virgl_error("PROGRAM %d with %d shaders\\n", prog, n);
+   for (int i = 0; i < n; i++) {
+      GLint kind = 0, len = 0;
+      char *text;
+
+      glGetShaderiv(shader[i], GL_SHADER_TYPE, &kind);
+      glGetShaderiv(shader[i], GL_SHADER_SOURCE_LENGTH, &len);
+      text = calloc(len + 1, 1);
+      glGetShaderSource(shader[i], len + 1, NULL, text);
+      uwp_look_text(kind == GL_VERTEX_SHADER ? "GLSLV" : "GLSLF", text);
+      free(text);
+      len = 0;
+      glGetShaderiv(shader[i], 0x93A0 /* GL_TRANSLATED_SHADER_SOURCE_LENGTH_ANGLE */, &len);
+      if (translated && len > 1) {
+         text = calloc(len + 1, 1);
+         translated(shader[i], len + 1, NULL, text);
+         uwp_look_text(kind == GL_VERTEX_SHADER ? "HLSLV" : "HLSLF", text);
+         free(text);
+      }
+   }
+   while (glGetError() != GL_NO_ERROR)
+      ;
+}
+
 /* Before the next draw: what did it change? */
 static void uwp_look_after(void)
 {
@@ -321,6 +363,8 @@ static void uwp_look_after(void)
    uint8_t *p = uwp_look_read(uwp_look.gl_id, uwp_look.level, w, h);
    uint64_t n = 0;
 
+   if (getenv("UWP_LOOK_PROGRAM"))
+      uwp_look_program();
    for (int y = 0; p && y < h; y++)
       for (int x = 0; x < w; x++)
          if (memcmp(p + ((size_t)y * w + x) * 4, uwp_look.before + ((size_t)y * w + x) * 4, 4)) {
