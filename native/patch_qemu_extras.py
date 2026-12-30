@@ -96,6 +96,19 @@ static void uwp_egl_blob_cache(EGLDisplay d)
     fprintf(stderr, "egl: shader cache on (%s)\n", dir);
 }
 
+/* For tests: see uwp_d3d_debug(). */
+void uwp_d3d_debug(void *d3d11_device);
+static void uwp_egl_debug(EGLDisplay d)
+{
+    EGLBoolean (EGLAPIENTRY *qda)(EGLDisplay, EGLint, EGLAttrib *) = (void *)eglGetProcAddress("eglQueryDisplayAttribEXT");
+    EGLBoolean (EGLAPIENTRY *qdv)(void *, EGLint, EGLAttrib *) = (void *)eglGetProcAddress("eglQueryDeviceAttribEXT");
+    EGLAttrib dev = 0, d3d = 0;
+    if (getenv("UWP_D3D_DEBUG") && qda && qdv && qda(d, 0x322C /* EGL_DEVICE_EXT */, &dev) && dev &&
+        qdv((void *)dev, 0x33A1 /* EGL_D3D11_DEVICE_ANGLE */, &d3d) && d3d) {
+        uwp_d3d_debug((void *)d3d);
+    }
+}
+
 static int qemu_egl_init_dpy('''
 
 patch("qemu-src/ui/egl-helpers.c", "\nstatic int qemu_egl_init_dpy(", BLOB, "shader cache functions")
@@ -108,7 +121,21 @@ patch("qemu-src/ui/egl-helpers.c",
         return -1;
     }
     uwp_egl_blob_cache(qemu_egl_display);
+    uwp_egl_debug(qemu_egl_display);
 ''', "shader cache hook after eglInitialize")
+patch("qemu-src/ui/egl-helpers.c",
+      '''        /* fallback */
+        dpy = eglGetDisplay(native);
+''',
+      '''        /* fallback */
+        if (getenv("UWP_D3D_DEBUG")) {      /* for tests: Direct3D checks how it is used, see uwp_d3d_debug() */
+            static const EGLint checked[] = { 0x3203, 0x3208 /* ANGLE: Direct3D 11 */, 0x3451 /* with its checks */, 1, EGL_NONE };
+            dpy = eglGetPlatformDisplayEXT(0x3202, native, checked);
+        }
+        if (dpy == EGL_NO_DISPLAY) {
+            dpy = eglGetDisplay(native);
+        }
+''', "Direct3D with its own checks, for tests")
 
 patch("qemu-src/accel/tcg/tcg-accel-ops-mttcg.c",
       "static void *mttcg_cpu_thread_fn(void *arg)\n{",

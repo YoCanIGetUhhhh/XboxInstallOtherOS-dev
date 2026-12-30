@@ -11,8 +11,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11_1.h>
+#include <d3d11sdklayers.h>
 #include <dxgi1_4.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static const IID UWP_IID_IDXGIDevice    = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 static const IID UWP_IID_IDXGIDevice3   = {0x6007896c, 0x3244, 0x4afd, {0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}};
@@ -53,6 +55,50 @@ __declspec(dllexport) void qemu_dll_set_panel_size(int w, int h, float sx, float
 const char *uwp_d3d_error(void) { return g_err; }
 int uwp_d3d_width(void) { return g_pw; }
 int uwp_d3d_height(void) { return g_ph; }
+
+/* Only for tests (UWP_D3D_DEBUG=1, on a PC with the "Graphics Tools" of Windows): what Direct3D itself finds wrong in the way it is
+   used.  A real graphics card may show nothing at all where the software one of the test machine still shows a picture. */
+static DWORD WINAPI uwp_d3d_debug_thread(void *arg)
+{
+    static struct { int id; unsigned n; } seen[64];
+    ID3D11InfoQueue *q = arg;
+    int kinds = 0, k;
+    for (unsigned round = 1; ; round++) {
+        UINT64 n = ID3D11InfoQueue_GetNumStoredMessages(q);
+        for (UINT64 i = 0; i < n; i++) {
+            SIZE_T len = 0;
+            D3D11_MESSAGE *m;
+            if (FAILED(ID3D11InfoQueue_GetMessage(q, i, NULL, &len)) || !(m = malloc(len))) continue;
+            if (SUCCEEDED(ID3D11InfoQueue_GetMessage(q, i, m, &len)) && m->Severity <= D3D11_MESSAGE_SEVERITY_WARNING) {
+                for (k = 0; k < kinds && seen[k].id != (int)m->ID; k++) ;
+                if (k == kinds && k < 64) seen[kinds++].id = m->ID;
+                if (k < 64 && seen[k].n++ < 4)
+                    fprintf(stderr, "d3d: %s %d: %.*s\n", m->Severity == D3D11_MESSAGE_SEVERITY_WARNING ? "warning" : "FAULT", (int)m->ID,
+                            (int)(m->DescriptionByteLength > 700 ? 700 : m->DescriptionByteLength), m->pDescription);
+            }
+            free(m);
+        }
+        ID3D11InfoQueue_ClearStoredMessages(q);
+        if (round % 150 == 0) {
+            fprintf(stderr, "d3d: messages so far:");
+            for (k = 0; k < kinds; k++) fprintf(stderr, " %d: %u times;", seen[k].id, seen[k].n);
+            fprintf(stderr, "\n");
+        }
+        Sleep(200);
+    }
+    return 0;
+}
+
+void uwp_d3d_debug(void *d3d11_device)
+{
+    static const IID queue = {0x6543dbb6, 0x1b48, 0x42f5, {0xab, 0x82, 0xe9, 0x7e, 0xc7, 0x43, 0x26, 0xf6}};
+    ID3D11InfoQueue *q = NULL;
+    HRESULT hr = ID3D11Device_QueryInterface((ID3D11Device *)d3d11_device, &queue, (void **)&q);
+    fprintf(stderr, "d3d: messages of Direct3D's own checks: %s (0x%08lx)\n", SUCCEEDED(hr) && q ? "on" : "not there", (unsigned long)hr);
+    if (FAILED(hr) || !q) return;
+    ID3D11InfoQueue_SetMessageCountLimit(q, 20000);
+    CloseHandle(CreateThread(NULL, 0, uwp_d3d_debug_thread, q, 0, NULL));
+}
 
 /* Lines for the log: what would be possible if Direct3D games were handed over to the graphics card without the detour
    through OpenGL?  That needs a second Direct3D 11 device and pictures that both devices can use. */
