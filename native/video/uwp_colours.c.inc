@@ -321,7 +321,7 @@ struct uwp_seen {
 static struct uwp_seen uwp_own_look(const uint8_t *p, int w, int h)
 {
    struct uwp_seen s = { .x0 = w, .y0 = h };
-   uint64_t sum[3] = { 0 }, far = 0;
+   uint64_t sum[3] = { 0 }, away = 0;
 
    for (int y = 0; p && y < h; y++)
       for (int x = 0; x < w; x++) {
@@ -346,9 +346,9 @@ static struct uwp_seen uwp_own_look(const uint8_t *p, int w, int h)
          const uint8_t *c = p + ((size_t)y * w + x) * 4;
 
          for (int k = 0; c[3] && k < 3; k++)
-            far += abs(c[k] - s.mean[k]);
+            away += abs(c[k] - s.mean[k]);
       }
-   s.differ = (int)(far / s.dots / 3);
+   s.differ = (int)(away / s.dots / 3);
    return s;
 }
 
@@ -535,14 +535,14 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       glUseProgram(prog->id.program);
       b = uwp_own_look(ours, w, h);
       if (pretend && ours && theirs) {
-         uint64_t far = 0;
+         uint64_t away = 0;
          int most = 0;
 
          for (size_t i = 0; i < (size_t)w * h * 4; i++) {
-            far += abs(ours[i] - theirs[i]);
+            away += abs(ours[i] - theirs[i]);
             most = MAX2(most, abs(ours[i] - theirs[i]));
          }
-         virgl_error("video: own colours against the program's: %.2f on average, at most %d\n", (double)far / b.dots / 3, most);
+         virgl_error("video: own colours against the program's: %.2f on average, at most %d\n", (double)away / b.dots / 3, most);
       }
       virgl_error("video: test picture with own colours: %u dots, on average %d %d %d, they differ by %d: %s (textures at %s, %s, %s)\n", b.dots,
                   b.mean[0], b.mean[1], b.mean[2], b.differ, b.differ >= 3 ? "they are used from now on" : "WRONG, too", place[0], place[1], place[2]);
