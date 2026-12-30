@@ -69,6 +69,13 @@ jobs:
           else curl -sSL -o mint.iso "$ISO"; ls -l mint.iso; curl -sSL "$(dirname "$ISO")/sha256sum.txt" | grep "$(basename "$ISO")"; sha256sum mint.iso; fi
           gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; python -m pip install -q pillow; cp ../native/gpu/mint/*.txt .
           cp ../native/gpu/xff/page.html ../native/gpu/video/snd.html ../native/gpu/video/yt.html ../native/gpu/video/like.html ../native/gpu/video/small.txt ../native/gpu/video/*.webm ../native/gpu/video/*.mp4 ../native/gpu/mint/; cp -r ../native/gpu/video/win ../native/gpu/mint/
+      # Windows' own checks of Direct3D (UWP_D3D_DEBUG=1 in tests.txt)
+      - name: Graphics Tools of Windows
+        if: env.D3D_DEBUG != ''
+        shell: pwsh
+        run: |
+          Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0" | Out-String
+          Get-ChildItem C:\Windows\System32\d3d11*layers*.dll | Out-String
       - name: Linux Mint
         run: |
           cd test; grep -v "^#" ../native/gpu/mint/tests.txt | tr -d '\r' | while IFS='|' read -r e t s v b; do [ -n "$e" ] && bash ../native/gpu/mint/minttest.sh "$e" "$t" "$s" "$v" "$b" 2>&1 < /dev/null; done

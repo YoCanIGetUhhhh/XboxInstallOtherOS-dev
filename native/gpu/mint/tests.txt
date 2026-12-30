@@ -1,2 +1,3 @@
-# AV1 films made like those of YouTube: 10 bits, HDR, two tile groups for each picture, black at first
-turbo|380|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=3|c
+# the new quick engine: what the log says about the picture of a film; clicks in a game
+quick|330|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=3|c
+quick|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
