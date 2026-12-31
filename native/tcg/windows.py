@@ -385,12 +385,34 @@ for old, new in (('#include "stands.c.inc"\n', '#include "stands.c.inc"\n#includ
     if s.count(old) != 1:
         sys.exit("windows.py: excp_helper.c: %s" % old)
     s = s.replace(old, new)
-i = s.index("static void *cpu_times_thread(void *opaque)")
-s = s[:i] + "static void cpu_windows_look(void);\n\n" + s[i:]
+for old, new in (("                cpu_part_lines(now.steps - names_from);\n", "                if (x86_for_windows()) {\n                    win_spot_line(now.steps - names_from);\n                }\n                cpu_part_lines(now.steps - names_from);\n"),
+                 ("    cpu_part_lines(now.steps - names_from);\n    cpu_task_line(", "    if (x86_for_windows()) {\n        win_spot_line(now.steps - names_from);\n    }\n    cpu_part_lines(now.steps - names_from);\n    cpu_task_line(")):
+    if s.count(old) != 1:
+        sys.exit("windows.py: excp_helper.c: found %d of %s" % (s.count(old), old))
+    s = s.replace(old, new)
+i = s.index('#include "names.c.inc"\n')
+s = s[:i] + "static void win_spot_look(CPUState *cs);\nstatic void win_spot_line(unsigned steps);\nstatic void cpu_windows_look(void);\n" + s[i:]
 if '#include "hw/i386/apic.h"\n' not in s:
     s = s.replace('#include "tcg/helper-tcg.h"\n', '#include "tcg/helper-tcg.h"\n#include "hw/i386/apic.h"\n', 1)
 if '#include "qemu/lockable.h"\n' not in s:
     s = s.replace('#include "tcg/helper-tcg.h"\n', '#include "tcg/helper-tcg.h"\n#include "qemu/lockable.h"\n', 1)
 open(ROOT + "target/i386/tcg/system/excp_helper.c", "w").write(s)
+sub("target/i386/tcg/system/names.c.inc", [("""    char name[TASK_NAME];
+    vaddr task;
+
+    if (!cpu_nb_tasks) {
+        return;
+    }
+""", """    char name[TASK_NAME];
+    vaddr task;
+
+    if (x86_for_windows()) {
+        win_spot_look(cs);
+        return;
+    }
+    if (!cpu_nb_tasks) {
+        return;
+    }
+""")])
 open(ROOT + "target/i386/tcg/system/windows.c.inc", "w").write(open(os.path.join(HERE, "windows.c.inc")).read())
 print("windows: excp_helper.c OK")

@@ -16,6 +16,13 @@ typedef struct WinDriver {
     uint16_t *ord;
 } WinDriver;
 
+static QemuMutex win_say_lock;          /* for everything here: the threads of the CPUs and that of the log ask */
+
+static void __attribute__((constructor)) win_say_init(void)
+{
+    qemu_mutex_init(&win_say_lock);
+}
+
 static bool win_read(CPUState *cs, uint64_t at, void *to, size_t len)
 {
     return at + len > at && cpu_memory_rw_debug(cs, at, to, len, false) == 0;
@@ -162,6 +169,7 @@ static void windows_where(CPUState *cs, run_on_cpu_data data)
     g_autoptr(GString) g = g_string_new(NULL);
 
     if ((env->hflags & HF_CS64_MASK) && !(env->hflags & HF_CPL_MASK)) {
+        QEMU_LOCK_GUARD(&win_say_lock);
         win_stack(cs, env->eip, env->regs[R_ESP], g, 12);
         fprintf(stderr, "Windows: CPU %d has been at level %d for %d s now, in %s\n", cs->cpu_index,
                 (int)cpu_get_apic_tpr(env_archcpu(env)->apic_state), data.host_int, g->str);
@@ -197,6 +205,94 @@ static void cpu_windows_look(void)
     }
 }
 
+/*
+ * Where does the kernel of Windows work?  Looks at the busy CPUs, one line per minute.  The names are those that a driver gives to
+ * others, so a place is "behind this function", not always in it.
+ */
+#define WIN_SPOTS 4096
+static struct {
+    uint64_t at;
+    unsigned n;
+} win_spots[WIN_SPOTS];
+static unsigned win_looks, win_looks_kernel;
+
+static void win_spot_look(CPUState *cs)
+{
+    CPUX86State *env = cpu_env(cs);
+    uint64_t at = env->eip & ~31ull;
+    unsigned h = (uint32_t)(at >> 5) * 0x9e3779b1u >> 20;
+
+    win_looks++;
+    if (env->hflags & HF_CPL_MASK) {
+        return;
+    }
+    win_looks_kernel++;
+    for (int i = 0; i < 32; i++, h = (h + 1) % WIN_SPOTS) {
+        if (!win_spots[h].n) {
+            win_spots[h].at = at;
+        }
+        if (win_spots[h].at == at) {
+            win_spots[h].n++;
+            return;
+        }
+    }
+}
+
+static void win_spot_line(unsigned steps)
+{
+    typedef struct {
+        char s[100];
+        unsigned n;
+    } Func;
+    Func *f = g_new0(Func, 1024);
+    g_autoptr(GString) g = g_string_new(NULL);
+    int n = 0;
+
+    if (win_looks_kernel > 50 && steps) {
+        QEMU_LOCK_GUARD(&win_say_lock);
+        for (int i = 0; i < WIN_SPOTS; i++) {
+            char s[120], *p;
+            int k = 0;
+
+            if (!win_spots[i].n) {
+                continue;
+            }
+            win_place(first_cpu, win_spots[i].at, s, sizeof(s));
+            p = strchr(s, '+');
+            if (p && strchr(s, ' ')) {
+                *p = 0;                                 /* ntkrnlmp KeSetEvent */
+            } else if (p && strlen(p) > 4) {
+                strcpy(p + strlen(p) - 3, "...");       /* win32kfull+12...: 4 KB */
+            }
+            while (k < n && strcmp(f[k].s, s)) {
+                k++;
+            }
+            if (k < 1024) {
+                n = MAX(n, k + 1);
+                pstrcpy(f[k].s, sizeof(f[k].s), s);
+                f[k].n += win_spots[i].n;
+            }
+        }
+        for (int j = 0; j < 24; j++) {
+            int best = 0;
+
+            for (int k = 1; k < n; k++) {
+                best = f[k].n > f[best].n ? k : best;
+            }
+            if (!f[best].n) {
+                break;
+            }
+            g_string_append_printf(g, "%s%s %.1f%%", j ? ", " : "", f[best].s, 100.0 * f[best].n / steps);
+            f[best].n = 0;
+        }
+        fprintf(stderr, "time, the kernel of Windows (100%% is one CPU): %.0f%%, programs %.0f%%; it works at %s\n", 100.0 * win_looks_kernel / steps,
+                100.0 * (win_looks - win_looks_kernel) / steps, g->str);
+    }
+    memset(win_spots, 0, sizeof(win_spots));
+    win_looks = win_looks_kernel = 0;
+    g_free(f);
+}
+
 static const char *win_error_name(uint32_t e)
 {
     static const struct {
@@ -230,6 +326,7 @@ static void windows_was(CPUState *cs, run_on_cpu_data data)
     if (env->hflags & HF_CPL_MASK) {
         g_string_append_printf(g, "a program (%" PRIx64 ")", (uint64_t)env->eip);
     } else {
+        QEMU_LOCK_GUARD(&win_say_lock);
         win_stack(cs, env->eip, env->regs[R_ESP], g, 14);
     }
     fprintf(stderr, "Windows: CPU %d still ran, at level %d, in %s\n", cs->cpu_index, (int)cpu_get_apic_tpr(X86_CPU(cs)->apic_state), g->str);
@@ -244,6 +341,7 @@ void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
     if (said++ >= 5) {
         return;
     }
+    QEMU_LOCK_GUARD(&win_say_lock);
     fprintf(stderr, "Windows has stopped with a blue screen: error %" PRIx64 " %s (%" PRIx64 ", %" PRIx64 ", %" PRIx64 ", %" PRIx64 ")\n",
             error[0], win_error_name(error[0]), error[1], error[2], error[3], error[4]);
     if ((uint32_t)error[0] == 0xef) {                   /* CRITICAL_PROCESS_DIED: the name stands somewhere in the EPROCESS */
@@ -456,13 +554,6 @@ static void win_user_stack(CPUState *cs, const WinModule *m, int n, uint64_t sp,
             }
         }
     }
-}
-
-static QemuMutex win_say_lock;
-
-static void __attribute__((constructor)) win_say_init(void)
-{
-    qemu_mutex_init(&win_say_lock);
 }
 
 static bool win_important(const char *p)
