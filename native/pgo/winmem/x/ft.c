@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stdint.h>
@@ -14,17 +15,31 @@
 #include <sys/reboot.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 #define N 3000
 #define PG 4096
 #define THREADS 2
 typedef struct { volatile uint32_t tag, own[7]; uint8_t code[THREADS + 1][16]; } page;
-static char *base; static uint32_t tag[N]; static uint8_t prot[N]; static volatile uint32_t seq[N]; static volatile int stop, wrong_n; static unsigned long done[12]; static int nr;
+static char *base; static uint32_t tag[N]; static uint8_t prot[N]; static volatile uint32_t seq[N]; static volatile int stop, wrong_n, busy[THREADS + 1]; static unsigned long done[12]; static int nr;
 static __thread sigjmp_buf back; static __thread volatile int guard; static __thread uint64_t seed; static __thread int me;
 static uint32_t rnd(void) { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; return seed >> 16; }
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
 static page *at(int i) { return (page *)(base + (size_t)i * PG); }
-static void segv(int s) { if (!guard) { char m[] = "FAR TEST FAIL: a fault\n"; (void)!write(1, m, sizeof m - 1); _exit(3); } siglongjmp(back, 1); }
+static void other(int s, siginfo_t *i, void *u);
+static void segv(int s, siginfo_t *i, void *u) { if (!guard) other(s, i, u); siglongjmp(back, 1); }
+/* A signal that nobody expects: where, and which code */
+static void other(int s, siginfo_t *i, void *u)
+{
+    ucontext_t *c = u; uint8_t *a = (uint8_t *)i->si_addr;
+#ifdef __x86_64__
+    unsigned long pc = c->uc_mcontext.gregs[REG_RIP], sp = c->uc_mcontext.gregs[REG_RSP];
+#else
+    unsigned long pc = c->uc_mcontext.gregs[REG_EIP], sp = c->uc_mcontext.gregs[REG_ESP];
+#endif
+    char m[400]; int l = snprintf(m, sizeof m, "FAR TEST FAIL: signal %d code %d in process %d thread %d (guard %d), address %p, at %lx, stack %lx:", s, i->si_code, nr, me, guard, a, pc, sp);
+    if (s != SIGSEGV && s != SIGBUS) for (int k = -8; k < 16; k++) l += snprintf(m + l, sizeof m - l, " %02x", ((uint8_t *)pc)[k]); m[l++] = '\n'; (void)!write(1, m, l); _exit(4);
+}
 static void wrong(const char *w, int i, uint32_t a, uint32_t b) { if (__sync_fetch_and_add(&wrong_n, 1) < 6) printf("WRONG process %d thread %d: %s, page %d: %x instead of %x (rights %d)\n", nr, me, w, i, a, b, prot[i]); }
 static int rd(volatile uint32_t *p, uint32_t *v) { guard = 1; if (sigsetjmp(back, 0)) { guard = 0; return 1; } *v = *p; guard = 0; return 0; }
 static int wr(volatile uint32_t *p, uint32_t v) { guard = 1; if (sigsetjmp(back, 0)) { guard = 0; return 1; } *p = v; guard = 0; return 0; }
@@ -41,12 +56,13 @@ static void look(int i)
     if (!(rnd() & 3) && (p & 2)) for (int k = 0; k < 2; k++) {      /* a function that is changed */
         uint8_t *c = at(i)->code[me]; x = rnd(); r = wr((volatile uint32_t *)c, 0x000000b8 | x << 8) | wr((volatile uint32_t *)(c + 4), x >> 24 | 0xc300); if (!SAME) return; if (r) { wrong("function, fault", i, r, 0); return; }
         if (rnd() & 1) scan();
-        if (!SAME) return; guard = 1; r = run(c, &v); if (!SAME) return; if (r || v != x) wrong("function", i, r ? 0xdead : v, x);
+        busy[me] = i + 1; if (!SAME) { busy[me] = 0; return; } r = run(c, &v); busy[me] = 0; if (!SAME) return; if (r || v != x) wrong("function", i, r ? 0xdead : v, x);
     }
     __sync_fetch_and_add(&done[0], 1);
 }
 static void *looker(void *a) { me = (int)(size_t)a; seed = 0x9e3779b97f4a7c15ull * (me + 10 * nr + 1); while (!stop) { look(rnd() & 1 ? rnd() % 100 : rnd() % N); if (!(rnd() & 63)) scan(); } return 0; }
-static void lock(int i, int n) { while (n--) seq[i + n]++; __sync_synchronize(); }
+/* Nobody runs code from these pages now: what is there next would be run, too. */
+static void lock(int i, int n) { for (int k = 0; k < n; k++) seq[i + k]++; __sync_synchronize(); for (int t = 0; t < THREADS; t++) while (busy[t] > i && busy[t] <= i + n) sched_yield(); }
 static void change(void)
 {
     int n = 1 + (rnd() & 7 ? rnd() % 4 : rnd() % 80), i = rnd() & 1 ? rnd() % 100 : rnd() % (N - n), k, op = rnd() % 16; char *a = (char *)at(i); if (i + n > N) return; done[1 + (op < 8 ? op / 2 : op - 4) % 11]++;
@@ -74,10 +90,10 @@ int main(int argc, char **argv)
 {
     double secs = argc > 1 ? atof(argv[1]) : 20; int procs = argc > 2 ? atoi(argv[2]) : 4, init = getpid() == 1, bad = 0; uint64_t s0 = argc > 3 ? strtoull(argv[3], 0, 0) : 1; pthread_t t[THREADS]; pid_t c[16];
     setvbuf(stdout, 0, _IOLBF, 0); for (nr = 0; nr < procs; nr++) { c[nr] = fork(); if (!c[nr]) goto child; }
-    for (int i = 0; i < procs; i++) { int st; waitpid(c[i], &st, 0); bad |= st; }
+    for (int i = 0; i < procs; i++) { int st; waitpid(c[i], &st, 0); bad |= st; if (st) printf("process %d has ended with %x\n", i, st); }
     printf("FAR TEST (%d bits) %s\n", (int)sizeof(void *) * 8, bad ? "FAIL" : "PASS"); fflush(stdout); if (init) { sleep(1); reboot(RB_AUTOBOOT); } return bad != 0;
 child:;
-    stack_t ss = { .ss_sp = malloc(65536), .ss_size = 65536 }; (void)ss; struct sigaction sa = { .sa_handler = segv, .sa_flags = SA_NODEFER }; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0);
+    stack_t ss = { .ss_sp = malloc(65536), .ss_size = 65536 }; (void)ss; struct sigaction sa = { .sa_sigaction = segv, .sa_flags = SA_NODEFER | SA_SIGINFO }; sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); sa.sa_sigaction = other; sigaction(SIGILL, &sa, 0); sigaction(SIGTRAP, &sa, 0); sigaction(SIGFPE, &sa, 0); sigaction(SIGABRT, &sa, 0);
     base = mmap(0, (size_t)N * PG, 7, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); many = mmap(0, (size_t)2000 * PG, 3, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); for (int i = 0; i < 2000; i++) many[(size_t)i * PG] = i; memset(prot, 7, N);
     me = 0; seed = 88172645463325252ull ^ (s0 * 97 + nr + 1) * 0x9e3779b97f4a7c15ull; for (int i = 1; i < THREADS; i++) pthread_create(&t[i], 0, looker, (void *)(size_t)i);
     double end = now() + secs; while (now() < end && wrong_n < 6) for (int i = 0; i < 50; i++) { if (rnd() & 1) change(); else for (int k = 0; k < 8; k++) look(rnd() & 1 ? rnd() % 100 : rnd() % N); }
