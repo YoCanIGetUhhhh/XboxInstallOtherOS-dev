@@ -6,6 +6,7 @@ dism /English /Get-WimInfo /WimFile:$PWD\re\Winre.wim /Index:1 | Select-String '
 dism /English /Mount-Wim /WimFile:$PWD\re\Winre.wim /Index:1 /MountDir:$PWD\mnt | Select-Object -Last 1
 Get-Content mnt\Windows\System32\winpeshl.ini
 Copy-Item stress.exe mnt\Windows\System32\
+Copy-Item nettest.exe mnt\Windows\System32\ -ErrorAction SilentlyContinue
 [IO.File]::WriteAllText("$PWD\mnt\Windows\System32\winpeshl.ini", "[LaunchApps]`r`n%SYSTEMROOT%\System32\cmd.exe, /k %SYSTEMROOT%\System32\go.cmd`r`n")
 [IO.File]::WriteAllText("$PWD\mnt\Windows\System32\go.cmd", ([IO.File]::ReadAllText("$PSScriptRoot\go.cmd").Replace("`r", "").Replace("`n", "`r`n")))
 Get-ChildItem mnt\Windows\System32\drivers -Include e1*.sys, intelide.sys, atapi.sys, ataport.sys, storahci.sys, hdaudbus.sys, i8042prt.sys, serial.sys, vio*.sys -Recurse | Select-Object -ExpandProperty Name

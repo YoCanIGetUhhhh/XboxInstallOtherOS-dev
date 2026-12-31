@@ -60,7 +60,7 @@ jobs:
                   if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
           PYEOF
           [ -d quick ] && { cp quick/qemu.dll test/app/qemu_quick.dll; ls -l quick | head -5; }
-          cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; python -m pip install -q pillow; ls -l *.exe; nproc
+          cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; gcc -O2 -static -s -o nettest.exe ../native/gpu/winre/nettest.c -lws2_32; python -m pip install -q pillow; ls -l *.exe; nproc
       - name: The disk with the small Windows
         shell: powershell
         env:
