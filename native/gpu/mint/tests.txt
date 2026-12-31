@@ -1,2 +1,2 @@
-# the desktop after a big game: TBS=768 MEM=4608
-turbo|1300|after.txt|TBS=768 MEM=4608 UWP_JOB_MB=9000 UWP_MEM_LIMIT=9000 SMBF=smb-direct.txt EVERY=60|c
+# the desktop after a big game: TBS=1536 MEM=2816
+turbo|1300|after.txt|TBS=1536 MEM=2816 UWP_JOB_MB=9000 UWP_MEM_LIMIT=9000 SMBF=smb-direct.txt EVERY=60|c
