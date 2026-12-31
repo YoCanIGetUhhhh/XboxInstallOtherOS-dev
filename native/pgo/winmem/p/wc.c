@@ -33,7 +33,7 @@ int try_read(const void *va, u32 *v), try_write(void *va, u32 v), try_exec(const
 
 #define CPUS 8
 enum { READS, WRITES, RUNS, CHANGES, CLEANED, TABLES, SWITCHES, TOPS, SKIPPED, FAULTS, CALLS, TICKS, LARGE, KEPT, DONE };
-typedef struct cpu { struct cpu *self; u64 stack; u8 *tss; u64 ustack; int nr, cur; u64 exec_va, seed, step, done[DONE]; u8 t[128] __attribute__((aligned(16))); } cpu;
+typedef struct cpu { struct cpu *self; u64 stack; u8 *tss; u64 ustack; int nr, cur; u64 urip; u64 exec_va, seed, step, done[DONE]; u8 t[128] __attribute__((aligned(16))); } cpu;
 static cpu cpus[CPUS]; static int ncpu = 1; static volatile u32 up = 1, go, finished, printing, big_lock; static volatile u32 wrong_n;
 static inline cpu *me(void) { cpu *c; asm("movq %%gs:0, %0" : "=r"(c)); return c; }
 static u32 rnd(void) { cpu *c = me(); c->seed ^= c->seed << 13; c->seed ^= c->seed >> 7; c->seed ^= c->seed << 17; return c->seed >> 16; }
@@ -91,7 +91,7 @@ static void tell(u32 m, int how, int n, const u64 *va)
     if (here && !first) forget(how, n, va);
     if (m) { u64 t = tsc(); int said = 0; while (rq.left) { pause(); if (!said && tsc() - t > 20000000000ul) { said = 1; lock(&printing); str("CPU "); dec(c->nr); str(" waits for "); dec(rq.left); str(" of "); hex(m); str("\n"); unlock(&printing); inc(&wrong_n, 1); } } }
 }
-static volatile u64 last_rip, last_n; static volatile u32 pong, ping_mode; extern u64 (*sti_tests[])(void);
+extern char sc_plain[], sc_like[]; static volatile u64 last_rip, last_n; static volatile u32 pong, ping_mode; extern u64 (*sti_tests[])(void);
 void trap(regs *r)
 {
     cpu *c = me();
@@ -267,6 +267,8 @@ void main(void)
         COST("read cr8", 20000, { u64 g; asm volatile("movq %%cr8, %0" : "=r"(g)); });
         COST("int 0x80 as kernel (iretq)", 20000, asm volatile("int $0x80" ::: "memory"));
         { u32 v = 1; COST("to a program and back", 20000, user(0, (void *)0x7fffe000ul, &v)); }
+        for (int k = 0; k < 2; k++) { u64 e = (u64)(k ? sc_like : sc_plain), g = (u64)&cpus[0]; u32 v = 20000; asm volatile("wrmsr" :: "c"(0xc0000081), "a"(0), "d"(0x00100008)); asm volatile("wrmsr" :: "c"(0xc0000082), "a"((u32)e), "d"((u32)(e >> 32))); asm volatile("wrmsr" :: "c"(0xc0000084), "a"(0x4700), "d"(0)); asm volatile("rdmsr; orl $1, %%eax; wrmsr" :: "c"(0xc0000080) : "rax", "rdx");
+            asm volatile("wrmsr" :: "c"(0xc0000102), "a"((u32)g), "d"((u32)(g >> 32))); t0 = tsc(); user(3, 0, &v); t1 = tsc() - t0; str(k ? "a system call like in Windows     " : "syscall, sysret                  "); dec(t1 / 20000); str("\n"); }
         COST("invlpg", 20000, invlpg(VA[USR] + (i & 63) * PG)); COST("the same cr3", 20000, lcr3(dat[root[0]])); COST("cr4.pge off and on", 2000, pge());
         COST("out 0x80", 20000, outb(0x80, i)); COST("in 0x80", 20000, inb(0x80)); COST("in 0x1f7 (disk)", 20000, inb(0x1f7)); COST("in 0x608 (timer)", 20000, { u32 x; asm volatile("inl %%dx, %0" : "=a"(x) : "d"(0x608)); });
         COST("read the APIC (id)", 20000, APIC(0x20)); COST("write the APIC (EOI)", 20000, APIC(0xb0) = 0); COST("an interrupt for itself", 20000, { APIC(0x300) = 0x44000 | 242; for (int z = 0; z < 4; z++) pause(); });

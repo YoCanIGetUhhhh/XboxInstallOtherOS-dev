@@ -99,12 +99,25 @@ user_leave: .globl user_leave
     movl %edi, %eax; movl %esi, %ecx
 user_back: movq %gs:8, %rsp; popq %r12; movl %ecx, (%r12); popq %r15; popq %r14; popq %r13; popq %r12; popq %rbp; popq %rbx; sti; ret
 .globl user_code, user_code_end
-user_code:      /* rbx: 0 read, 1 write (ecx), 2 run; rax: the address */
+user_code:      /* rbx: 0 read, 1 write (ecx), 2 run, 3 a system call many times (ebp); rax: the address */
+    cmpq $3, %rbx; je 3f
     cmpq $1, %rbx; je 1f; ja 2f
     movl (%rax), %ecx; xorl %eax, %eax; int $0x80
 1:  movl %ebp, (%rax); xorl %eax, %eax; int $0x80
 2:  call *%rax; movl %eax, %ecx; xorl %eax, %eax; int $0x80
+3:  syscall; decl %ebp; jnz 3b; xorl %eax, %eax; int $0x80
 user_code_end:
+/* System calls: nothing at all, and what Windows does around one */
+.text
+.globl sc_plain, sc_like
+sc_plain: sysretq
+sc_like: swapgs; movq %rsp, %gs:40; movq %gs:8, %rsp; pushq $0x1b; pushq %gs:40; pushq %r11; pushq $0x23; pushq %rcx; movq %r10, %rcx; subq $8, %rsp; pushq %rbp; subq $0x158, %rsp; leaq 0x80(%rsp), %rbp
+    movq %rbx, 0xc0(%rbp); movq %rdi, 0xc8(%rbp); movq %rsi, 0xd0(%rbp); movb $2, -0x55(%rbp); movq %gs:0, %rbx; prefetchw 0x90(%rbx); stmxcsr -0x54(%rbp); ldmxcsr mxk(%rip); movw $0, 0x80(%rbp); sti; movq %rcx, -0x50(%rbp); movl %eax, -0x58(%rbp)
+    movq %rsp, %rdi; addl $1, %eax; movq %cr8, %rcx; testq %rcx, %rcx; cli; ldmxcsr -0x54(%rbp); movq 0xc0(%rbp), %rbx; movq 0xc8(%rbp), %rdi; movq 0xd0(%rbp), %rsi; movq 0xe8(%rbp), %rcx; movq 0xf8(%rbp), %r11; movq 0xd8(%rbp), %r8; movq 0x100(%rbp), %r9; movq %r8, %rbp; movq %r9, %rsp; swapgs; sysretq
+.data
+.align 4
+mxk: .long 0x1f80
+.text
 /* After STI one more instruction runs before an interrupt that waits: each test returns the place where the interrupt has to come */
 .text
 st_nop: cli; movl $0x440f2, 0xfffffffffee00300; nop; nop; nop; leaq 1f(%rip), %rax; sti; nop
