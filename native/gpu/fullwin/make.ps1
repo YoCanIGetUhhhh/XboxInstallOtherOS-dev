@@ -22,7 +22,7 @@ Copy-Item stress.exe V:\work\; foreach ($f in 'go.cmd', 'two.cmd', 'work.cmd', '
 # its settings
 reg load HKLM\S V:\Windows\System32\config\SYSTEM | Out-Null
 $cs = 'HKLM:\S\ControlSet{0:000}' -f (Get-ItemProperty HKLM:\S\Select).Current; "settings: $cs"
-foreach ($s in 'intelide', 'atapi', 'pciide') { Set-ItemProperty "$cs\Services\$s" Start 0; Remove-Item "$cs\Services\$s\StartOverride" -Recurse -ErrorAction SilentlyContinue }
+foreach ($s in 'intelide', 'atapi', 'pciide', 'storahci', 'stornvme') { Set-ItemProperty "$cs\Services\$s" Start 0; Remove-Item "$cs\Services\$s\StartOverride" -Recurse -ErrorAction SilentlyContinue }
 $off = 0; Get-ChildItem "$cs\Services" | ForEach-Object { $p = $_.GetValue('ImagePath', $null, 'DoNotExpandEnvironmentNames'); if ($p -and $p -notmatch '^"?(\\SystemRoot|system32|%systemroot%|%windir%|\\\?\?\\C:\\Windows|C:\\Windows|System32\\)' ) { Set-ItemProperty $_.PSPath Start 4; $off++ } }
 foreach ($s in 'WindowsAzureGuestAgent', 'RdAgent', 'WSearch', 'wuauserv', 'WinDefend', 'WdFilter', 'WdNisDrv', 'WdNisSvc', 'Sense', 'W3SVC', 'WAS', 'docker', 'hns', 'vmcompute', 'vmms') { if (Test-Path "$cs\Services\$s") { Set-ItemProperty "$cs\Services\$s" Start 4 } }; "services that are off: $off"
 Remove-Item HKLM:\S\MountedDevices -Recurse -ErrorAction SilentlyContinue
