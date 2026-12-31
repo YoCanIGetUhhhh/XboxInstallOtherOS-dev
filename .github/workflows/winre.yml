@@ -64,4 +64,4 @@ jobs:
       - name: Run it
         run: |
           cd test; tr -d '\r' < ../native/gpu/winre/run.sh > run.sh
-          J="${{ matrix.job }}"; bash run.sh $J
+          IFS=';' read -ra J <<< "${{ matrix.job }}"; for j in "${J[@]}"; do bash run.sh $j; done
