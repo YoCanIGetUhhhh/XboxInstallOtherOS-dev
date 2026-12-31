@@ -10,7 +10,7 @@ start() {   # start <name> <seconds>: until Windows restarts
   R=$?; echo "=== $1 ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"; tail -2 runner-$1.txt | cut -c1-300
 if [ $R != 0 ] && [ $R != 124 ]; then echo "--- the engine itself has ended:"; tail -6 out-$1.txt | cut -c1-700; tail -4 runner-$1.txt | cut -c1-500; echo "---"; fi
   echo "--- what the engine says about Windows:"; grep -a "^Windows: " out-$1.txt | head -40 | cut -c1-1400; echo "---"
-  grep -a "Windows\|rror\|time, minute\|busiest\|waited for\|exception\|longest work of the main\|pointer" out-$1.txt | grep -a -v "^Windows: \|as Windows counts" | tail -${LINES_OUT:-40} | cut -c1-1500
+  grep -a "Windows\|rror\|time, minute\|busiest\|waited for\|exception\|longest work of the main\|pointer\|^addresses: \|did not exist\|CPUs slept" out-$1.txt | grep -a -v "^Windows: \|as Windows counts" | tail -${LINES_OUT:-40} | cut -c1-1500
   python - "$1" <<'PYEOF'
 import glob, sys, io, base64
 from PIL import Image
