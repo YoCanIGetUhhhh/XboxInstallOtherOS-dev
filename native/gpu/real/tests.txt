@@ -1,2 +1,2 @@
 # engine|angle suffix|smooth|variables for the engine|kernel arguments
-turbo|_new|1|UWP_PANEL=1 UWP_SHOT_EVERY=3|script=http://10.0.2.2:8000/real.sh real=quit comp=off modes=1280x720,1024x768,800x600
+turbo|_new|1|UWP_PANEL=1 UWP_SHOT_EVERY=3|script=http://10.0.2.2:8000/real.sh real=fast times=3

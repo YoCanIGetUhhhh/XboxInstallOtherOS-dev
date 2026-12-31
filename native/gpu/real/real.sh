@@ -32,6 +32,20 @@ for p in $(arg real | tr ',' ' '); do
       sleep 1; xrandr | grep "\*" | sed 's/^/XFF mode after /'; say "after $m, desktop?"; sleep 5; shot x-after-$m; xdotool mousemove 600 400 click 3; say "menu opened"; sleep 6; shot x-menu-$m; xdotool key Escape; sleep 3
       tail -n +$((N + 1)) $XL | cut -c1-200 | sed 's/^/XFF X /' | head -40; N=$(wc -l < $XL)
       say "next"; done;;
+  fast) # a game that draws as fast as it can (no waiting for the screen), quits, and the desktop has to come back; compositor off
+    fetch duke; xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false; sleep 3; say "compositor off"
+    XL=/var/log/Xorg.0.log; [ -f $XL ] || XL=$(ls /home/user/.local/share/xorg/Xorg.*.log 2>/dev/null | head -1)
+    look() { sleep 3; say "after $1, desktop?"; shot after-$1; xdotool mousemove 600 400 click 3; sleep 4; shot menu-$1; xdotool key Escape; sleep 2; grep -i "dirty\|flip\|(EE)\|fail" $XL | tail -5 | cut -c1-200 | sed 's/^/XFF X /'; }
+    export vblank_mode=0
+    for k in $(seq $(arg times)); do
+      glxgears -fullscreen > /tmp/gg.txt 2>&1 & P=$!; sleep 8; [ $((k % 2)) = 0 ] && kill -9 $P || xdotool key Escape; sleep 1; kill -9 $P 2>/dev/null; tail -1 /tmp/gg.txt | sed 's/^/XFF gears /'; look gears$k
+    done
+    for k in $(seq $(arg times)); do
+      wine duke3d.exe > /tmp/g.txt 2> /tmp/g.err & P=$!; say "duke started ($k)"
+      for i in $(seq 100); do W=$(xdotool search --onlyvisible --name JFDuke3D 2>/dev/null | tail -1); [ -n "$W" ] && break; sleep 0.2; done; sleep 3; xdotool key Return; sleep 22; say "in the game $k"
+      if [ $((k % 2)) = 1 ]; then xdotool key Escape; sleep 1; xdotool key Up; sleep 1; xdotool key Return; sleep 2; xdotool key y; for i in 1 2 3 4 5 6 7 8; do sleep 2; [ -d /proc/$P ] || break; xdotool key space; done; ended $P 10 duke || { pkill -9 -f duke3d; wineserver -k; }
+      else pkill -9 -f duke3d.exe; say "killed"; fi; look duke$k
+    done;;
   heaven) fetch heaven; find . -maxdepth 2 | head -60 | sed 's/^/XFF file /'; cd bin
     for v in $(arg video | tr ',' ' '); do
       wine $(ls | grep -i "^heaven.*exe" | head -1) -project_name Heaven -data_path ../ -engine_config ../data/heaven_4.0.cfg -system_script heaven/unigine.cpp -sound_app null -video_app $v -video_multisample 0 -video_fullscreen 0 -video_mode -1 -video_width 1024 -video_height 640 -extern_define ,RELEASE,LANGUAGE_EN,QUALITY_LOW,TESSELLATION_DISABLED > /tmp/g.txt 2> /tmp/g.err & P=$!
