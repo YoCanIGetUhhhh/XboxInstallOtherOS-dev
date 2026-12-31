@@ -1,2 +1,4 @@
-# quick engine of 1.2.127.0: windows, a killed game and a restart during a game
-quick|1500|direct3.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=30 UWP_VIDEO_MB=640 RST=1|c
+# quick engine of 1.2.127.0: Steam, Lutris, much memory
+quick|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=30 UWP_TB_STORE=st.bin|c
+quick|480|libs.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+quick|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=20 UWP_TB_STORE=sq.bin|c
