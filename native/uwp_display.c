@@ -668,6 +668,8 @@ EXPORT int qemu_dll_pointer_image(uint8_t *dst, int cap_bytes, int *w, int *h, i
     return result;
 }
 
+unsigned long uwp_page_id;      /* the thread of the app's page, for the log: see native/tcg/cores.py */
+
 /* Which mouse fits now?  0: the place of the pointer (desktop), 1: how far the mouse has moved (games).  now: the one in use.
    Not at once: a new shape of the pointer can hide it for a moment, and a game can show it for a moment. */
 EXPORT int qemu_dll_mouse_wish(int now)
@@ -678,6 +680,9 @@ EXPORT int qemu_dll_mouse_wish(int now)
     if (!g_ready) {
         return 0;
     }
+#ifdef _WIN32
+    uwp_page_id = GetCurrentThreadId();
+#endif
     qemu_mutex_lock(&g_change_lock);
     state = g_pointer_state;
     ms = g_get_monotonic_time() / 1000 - g_pointer_since;
