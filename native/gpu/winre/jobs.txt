@@ -1,5 +1,4 @@
 # name seconds engine CPUs VAR=value ...
-mix 6300 turbo 3 MODE=mix EVERY=20
-light 6300 turbo 3 MODE=light EVERY=20
-heavy 6300 turbo 3 MODE=heavy EVERY=20
-plain 6300 normal 3 MODE=mix EVERY=20
+mix100 6300 turbo 3 MODE=mix EVERY=20
+light100 6300 turbo 3 MODE=light EVERY=20
+light100b 6300 turbo 3 MODE=light EVERY=20
