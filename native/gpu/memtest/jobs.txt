@@ -1,3 +1,6 @@
 # name engine CPUs steps(thousands) first-seed last-seed VAR=value ...   or: name int engine CPUs functions(thousands) us sets VAR=value ...   or: name cost engine
+m1 quick 3 3000 700 729 UWP_WINDOWS=1
+m2 quick 4 2000 730 759 UWP_WINDOWS=1
 m3 int quick 3 400 60 51,52,53,54,55,56 UWP_WINDOWS=1
 m4 int quick 4 300 40 57,58,59,60,61,62
+m5 quick 1 1 760 800
