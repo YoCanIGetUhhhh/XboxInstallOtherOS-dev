@@ -2,5 +2,5 @@
 ia int quick 3 400 60 31,32,33,34,35,36 UWP_WINDOWS=1
 ib int quick 3 400 30 37,38,39,40,41,42
 ic int turbo 4 300 60 31,32,33,34,35,36,37,38 UWP_WINDOWS=1
-id int turbo 2 400 20 39,40,41,42
+id int turbo 3 400 20 39,40,41,42
 ie int old 3 400 60 31,32,33,34,35,36
