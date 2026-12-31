@@ -1,2 +1,3 @@
 # name seconds engine CPUs VAR=value ...
-fullc 4200 turbo 3 HAND=2
+fa 1500 quick 3 UWP_WINDOWS=1 HAND=2
+fb 3600 quick 3 UWP_WINDOWS=1 HAND=1

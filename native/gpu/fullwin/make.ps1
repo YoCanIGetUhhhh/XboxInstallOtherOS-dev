@@ -3,7 +3,9 @@
 $ErrorActionPreference = 'Continue'; $T = Get-Date
 function Say($s) { '{0,5:N0} s  {1}' -f ((Get-Date) - $T).TotalSeconds, $s }
 $v = 'D:\full.vhd'; if (-not (Test-Path D:\)) { $v = 'C:\full.vhd' }
-Set-Content -Encoding ascii dp.txt "create vdisk file=`"$v`" maximum=20000 type=fixed`nselect vdisk file=`"$v`"`nattach vdisk`ncreate partition primary`nactive`nformat fs=ntfs label=SYSTEM quick`nassign letter=V"
+# a disk of 18 GB at once, without writing zeros: only the last 512 bytes make it a VHD
+$b = 18000 * 1MB; fsutil file createnew $v ($b + 512) | Out-Null; fsutil file setvaliddata $v ($b + 512) | Out-Null; python "$PSScriptRoot\footer.py" $v $b
+Set-Content -Encoding ascii dp.txt "select vdisk file=`"$v`"`nattach vdisk`ncreate partition primary`nactive`nformat fs=ntfs label=SYSTEM quick`nassign letter=V"
 diskpart /s dp.txt | Select-Object -Last 3; Say 'the disk is there'
 $r = (Get-WmiObject -List Win32_ShadowCopy).Create('C:\', 'ClientAccessible'); $d = (Get-WmiObject Win32_ShadowCopy | Where-Object ID -eq $r.ShadowID).DeviceObject; "copy of C: $d"
 cmd /c mklink /d C:\shadow "$d\" | Out-Null

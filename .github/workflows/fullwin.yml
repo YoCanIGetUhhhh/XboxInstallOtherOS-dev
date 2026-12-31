@@ -37,13 +37,6 @@ jobs:
           path: package
           run-id: ${{ env.RUN }}
           github-token: ${{ github.token }}
-      - uses: actions/download-artifact@v4
-        if: env.ENGINE_RUN != ''
-        with:
-          name: qemudll-turbo
-          path: quick
-          run-id: ${{ env.ENGINE_RUN }}
-          github-token: ${{ github.token }}
       - name: Unpack the package
         run: |
           python - <<'PYEOF'
@@ -54,11 +47,23 @@ jobs:
               for m in z.namelist():
                   if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
           PYEOF
-          [ -d quick ] && { cp quick/qemu.dll test/app/qemu_quick.dll; ls -l quick | head -5; }
           cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; python -m pip install -q pillow; ls -l *.exe; nproc
       - name: A disk with a copy of this machine's Windows
         shell: powershell
         run: cd test; ..\native\gpu\fullwin\make.ps1
+      - name: Wait for the quick engine
+        if: env.ENGINE_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch $ENGINE_RUN --repo ${{ github.repository }} --exit-status --interval 30 > watch.txt; tail -3 watch.txt
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
       - name: Run it
         run: |
+          [ -d quick ] && cp quick/qemu.dll test/app/qemu_quick.dll
           cd test; tr -d '\r' < ../native/gpu/fullwin/run.sh > run.sh; cp ../native/gpu/fullwin/readlog.ps1 .; bash run.sh ${{ matrix.job }}
