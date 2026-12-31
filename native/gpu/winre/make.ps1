@@ -12,10 +12,11 @@ Get-ChildItem mnt\Windows\System32\drivers -Include e1*.sys, intelide.sys, atapi
 dism /English /Unmount-Wim /MountDir:$PWD\mnt /Commit | Select-Object -Last 1
 # the disk
 $v = "$PWD\winre.vhd"; Remove-Item $v -ErrorAction SilentlyContinue
-"create vdisk file=`"$v`" maximum=3000 type=fixed`nselect vdisk file=`"$v`"`nattach vdisk`ncreate partition primary`nactive`nformat fs=ntfs label=WINRE quick`nassign letter=V" | Set-Content -Encoding ascii dp.txt
+"create vdisk file=`"$v`" maximum=3600 type=fixed`nselect vdisk file=`"$v`"`nattach vdisk`ncreate partition primary`nactive`nformat fs=ntfs label=WINRE quick`nassign letter=V" | Set-Content -Encoding ascii dp.txt
 diskpart /s dp.txt | Select-Object -Last 6
 New-Item -ItemType Directory -Force V:\Boot, V:\sources | Out-Null
 Copy-Item C:\Windows\Boot\PCAT\bootmgr V:\ -Force; Copy-Item re\boot.sdi V:\Boot\; Copy-Item re\Winre.wim V:\sources\
+$m = 'heavy'; if ($env:JOB -match 'MODE=(\w+)') { $m = $Matches[1] }; [IO.File]::WriteAllText('V:\mode.txt', "$m`r`n"); "mode: $m"
 $s = 'V:\Boot\BCD'; bcdedit /createstore $s
 bcdedit /store $s /create '{ramdiskoptions}'; bcdedit /store $s /set '{ramdiskoptions}' ramdisksdidevice boot; bcdedit /store $s /set '{ramdiskoptions}' ramdisksdipath \Boot\boot.sdi
 bcdedit /store $s /create '{bootmgr}'; bcdedit /store $s /set '{bootmgr}' device boot; bcdedit /store $s /set '{bootmgr}' timeout 0

@@ -1,4 +1,5 @@
-/* stress.exe FOLDER : much work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also to COM1.
+/* stress.exe FOLDER [heavy|light|mix|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also to COM1.
+   light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s.
    x86_64-w64-mingw32-gcc -O2 -msse2 -mcx16 -static -s -o stress.exe stress.c -lgdi32 -luser32 -lwinmm */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -8,6 +9,8 @@
 #include <string.h>
 static volatile LONG64 n[8]; static volatile LONG bad; static char dir[MAX_PATH]; static char what[300];
 static void wrong(const char *s, long long a, long long b) { InterlockedIncrement(&bad); snprintf(what, sizeof what, "%s %lld %lld", s, a, b); }
+static volatile LONG light;     /* now */
+static void rest(int ms) { if (light) Sleep(ms); }
 static unsigned rnd(unsigned *s) { *s ^= *s << 13; *s ^= *s >> 17; return *s ^= *s << 5; }
 
 static DWORD WINAPI cpu(void *p)
@@ -18,11 +21,11 @@ static DWORD WINAPI cpu(void *p)
         double x = 1; unsigned h = 0;
         for (int i = 0; i < 200000; i++) { unsigned k = rnd(&s) & (m - 1); if (a[k] != k * 2654435761u) wrong("memory", k, a[k]); h += a[k]; x = x * 1.0000001 + (h & 1); }
         if (x < 0) wrong("sum", 0, 0);
-        InterlockedIncrement64(&n[0]);
+        InterlockedIncrement64(&n[0]); rest(400);
     }
 }
 static HANDLE ev[2];
-static DWORD WINAPI ping(void *p) { int i = (int)(size_t)p; for (;;) { WaitForSingleObject(ev[i], INFINITE); InterlockedIncrement64(&n[1]); SetEvent(ev[!i]); } }
+static DWORD WINAPI ping(void *p) { int i = (int)(size_t)p; for (;;) { WaitForSingleObject(ev[i], INFINITE); InterlockedIncrement64(&n[1]); if (light && !(n[1] & 63)) Sleep(3); SetEvent(ev[!i]); } }
 typedef struct { SLIST_ENTRY e; volatile LONG used; } item;
 static SLIST_HEADER *head; static CRITICAL_SECTION cs; static LONG inside;
 static DWORD WINAPI slist(void *p)
@@ -36,7 +39,7 @@ static DWORD WINAPI slist(void *p)
             if (a) { InterlockedExchange(&a->used, 0); InterlockedPushEntrySList(head, &a->e); }
             EnterCriticalSection(&cs); if (++inside != 1) wrong("section", inside, 0); inside--; LeaveCriticalSection(&cs);
         }
-        InterlockedIncrement64(&n[2]); Sleep(1);
+        InterlockedIncrement64(&n[2]); Sleep(1); rest(20);
     }
 }
 static DWORD WINAPI files(void *p)
@@ -50,7 +53,7 @@ static DWORD WINAPI files(void *p)
         for (int i = 0; i < 24; i++) { for (int j = 0; j < 1 << 18; j++) B[j] = key + i * 1000003u + j; if (!WriteFile(h, B, 1 << 20, &got, 0) || got != 1 << 20) wrong("write", GetLastError(), i); }
         SetFilePointer(h, 0, 0, FILE_BEGIN);
         for (int i = 0; i < 24; i++) { if (!ReadFile(h, C, 1 << 20, &got, 0) || got != 1 << 20) wrong("read", GetLastError(), i); else for (int j = 0; j < 1 << 18; j++) if (C[j] != key + i * 1000003u + j) { wrong("file", i, j); break; } }
-        VirtualFree(B, 0, MEM_RELEASE); VirtualFree(C, 0, MEM_RELEASE); CloseHandle(h); InterlockedAdd64(&n[3], 48);
+        VirtualFree(B, 0, MEM_RELEASE); VirtualFree(C, 0, MEM_RELEASE); CloseHandle(h); InterlockedAdd64(&n[3], 48); rest(1500);
     }
     free(b); free(c);
 }
@@ -62,7 +65,7 @@ static DWORD WINAPI pages(void *p)
         if (!a) { Sleep(100); continue; }
         for (int i = 0; i < 32 << 20; i += 4096) a[i] = (char)i; DWORD old;
         VirtualProtect(a, 16 << 20, PAGE_READONLY, &old); for (int i = 0; i < 32 << 20; i += 4096) if (a[i]) wrong("page", i, a[i]);
-        VirtualFree(a, 0, MEM_RELEASE); InterlockedIncrement64(&n[4]); Sleep(5);
+        VirtualFree(a, 0, MEM_RELEASE); InterlockedIncrement64(&n[4]); Sleep(5); rest(200);
     }
 }
 static DWORD WINAPI procs(void *p)
@@ -71,7 +74,7 @@ static DWORD WINAPI procs(void *p)
     for (;;) {
         STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char c[] = "cmd.exe /c exit 7"; DWORD code = 0;
         if (CreateProcessA(0, c, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) { WaitForSingleObject(pi.hProcess, INFINITE); GetExitCodeProcess(pi.hProcess, &code); if (code != 7) wrong("program", code, 0); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); InterlockedIncrement64(&n[5]); }
-        Sleep(50);
+        Sleep(50); rest(500);
     }
 }
 static volatile LONG64 last_q;
@@ -82,7 +85,7 @@ static DWORD WINAPI clocks(void *p)
         LONG64 l = last_q; QueryPerformanceCounter(&q);
         if (q.QuadPart < l && l - q.QuadPart > f.QuadPart / 100000) wrong("clock went back, us", (l - q.QuadPart) * 1000000 / f.QuadPart, i);
         if (q.QuadPart > l) InterlockedCompareExchange64(&last_q, q.QuadPart, l);
-        if (!(i & 1023)) { Sleep(1); InterlockedIncrement64(&n[6]); }
+        if (!(i & 1023)) { Sleep(1); InterlockedIncrement64(&n[6]); } else if (light) Sleep(1);
     }
 }
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) { return DefWindowProcA(w, m, a, b); }
@@ -103,13 +106,21 @@ int main(int argc, char **argv)
     static const char *names[8] = { "sums", "handed over", "lists", "MB of files", "pages", "programs", "clock", "pictures" }; LONG64 old[8] = { 0 };
     snprintf(dir, sizeof dir, "%s", argc > 1 ? argv[1] : "."); ev[0] = CreateEventA(0, 0, 0, 0); ev[1] = CreateEventA(0, 0, 0, 0); InitializeCriticalSection(&cs);
     head = _aligned_malloc(sizeof *head, 16); InitializeSListHead(head); for (int i = 0; i < 8; i++) { item *a = _aligned_malloc(sizeof *a, 16); a->used = 0; InterlockedPushEntrySList(head, &a->e); }
+    const char *mode = argc > 2 ? argv[2] : "heavy"; light = !strcmp(mode, "light"); int mix = !strcmp(mode, "mix");
     CreateThread(0, 0, cpu, 0, 0, 0); for (int i = 0; i < 2; i++) CreateThread(0, 0, ping, (void *)(size_t)i, 0, 0); SetEvent(ev[0]);
     for (int i = 0; i < 3; i++) CreateThread(0, 0, slist, 0, 0, 0); CreateThread(0, 0, files, 0, 0, 0); CreateThread(0, 0, pages, 0, 0, 0); CreateThread(0, 0, procs, 0, 0, 0);
     for (int i = 0; i < 2; i++) CreateThread(0, 0, clocks, 0, 0, 0); CreateThread(0, 0, draw, 0, 0, 0);
     HANDLE com = CreateFileA("\\\\.\\COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0); ULONGLONG t0 = GetTickCount64();
-    for (;;) {
+    for (int r = 1;; r++) {
         char l[600]; int k = 0; DWORD got; Sleep(10000);
-        k += snprintf(l + k, sizeof l - k, "%5llu s up, %llu s of work:", GetTickCount64() / 1000, (GetTickCount64() - t0) / 1000);
+        if (mix && r % 6 == 0) light = !light;
+        if (!strcmp(mode, "crash") && r == 2) {     /* our own Windows, to see what the engine says about it */
+            HMODULE nt = GetModuleHandleA("ntdll.dll"); BOOLEAN was; ULONG resp;
+            LONG (WINAPI *priv)(ULONG, BOOLEAN, BOOLEAN, BOOLEAN *) = (void *)GetProcAddress(nt, "RtlAdjustPrivilege");
+            LONG (WINAPI *hard)(LONG, ULONG, ULONG, void *, ULONG, ULONG *) = (void *)GetProcAddress(nt, "NtRaiseHardError");
+            priv(19, TRUE, FALSE, &was); hard((LONG)0xC0000420, 0, 0, 0, 6, &resp);
+        }
+        k += snprintf(l + k, sizeof l - k, "%5llu s up, %llu s of %s work:", GetTickCount64() / 1000, (GetTickCount64() - t0) / 1000, light ? "light" : "hard");
         for (int i = 0; i < 8; i++) { LONG64 v = n[i]; k += snprintf(l + k, sizeof l - k, " %s %lld", names[i], v - old[i]); old[i] = v; }
         k += snprintf(l + k, sizeof l - k, "; wrong %ld %s\r\n", bad, what); fputs(l, stdout); fflush(stdout); if (com != INVALID_HANDLE_VALUE) WriteFile(com, l, k, &got, 0);
     }

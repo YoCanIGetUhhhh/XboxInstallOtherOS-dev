@@ -58,6 +58,8 @@ jobs:
           cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; python -m pip install -q pillow; ls -l *.exe; nproc
       - name: The disk with the small Windows
         shell: powershell
+        env:
+          JOB: ${{ matrix.job }}
         run: cd test; ..\native\gpu\winre\make.ps1
       - name: Run it
         run: |

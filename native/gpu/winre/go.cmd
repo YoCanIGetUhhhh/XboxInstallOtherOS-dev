@@ -8,4 +8,7 @@ ipconfig | find "IPv4"
 for %%d in (C D E F) do if exist %%d:\sources\Winre.wim set W=%%d:
 echo files on %W%
 mkdir %W%\work 2>nul
-stress.exe %W%\work
+set M=heavy
+set /p M=<%W%\mode.txt
+wpeutil createpagefile /path=%W%\pagefile.sys /size=512
+stress.exe %W%\work %M%
