@@ -1,4 +1,2 @@
-# does the pointer jump at the start of a program? three times with build 97
-turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
-turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
-turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60 UWP_VIDEO_MB=640|c
+# the desktop after a big game: as on his Xbox; with more memory for Linux; with more room for translated code
+turbo|1300|after.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
