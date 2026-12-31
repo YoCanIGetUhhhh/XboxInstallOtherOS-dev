@@ -16,6 +16,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env "$@" UWP_SHOTS="$W/shots" UWP_SHO
   -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$N.txt 2>&1
 fi
 R=$?; echo "=== $N ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"
+if [ $R != 0 ] && [ $R != 124 ]; then echo "--- the engine itself has ended:"; tail -6 out-$N.txt | cut -c1-700; tail -4 runner-$N.txt | cut -c1-500; echo "---"; fi
 powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' > log-$N.txt; grep -a "^cost: \|^clock: \|^memory: \|cannot" log-$N.txt; grep -a " work:" log-$N.txt | sed -n '1,4p;$p'; grep -a "wrong [1-9]" log-$N.txt | head -5
 [ $E = msys ] && head -5 runner-$N.txt; grep -a "now " mouselog.txt 2>/dev/null | head -4; grep -a "slept although\|Windows\|rror\|time, minute\|waited for\|exception\|longest work of the main" out-$N.txt | tail -${LINES_OUT:-14} | cut -c1-400
 python - "$N" <<'PYEOF'

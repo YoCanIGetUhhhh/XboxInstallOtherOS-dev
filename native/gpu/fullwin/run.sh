@@ -8,6 +8,7 @@ start() {   # start <name> <seconds>: until Windows restarts
     -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$D,format=raw,if=ide,index=0" -netdev user,id=n0,restrict=on -device e1000,netdev=n0,romfile=,addr=0x10 \
     -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$1.txt 2>&1
   R=$?; echo "=== $1 ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"; tail -2 runner-$1.txt | cut -c1-300
+if [ $R != 0 ] && [ $R != 124 ]; then echo "--- the engine itself has ended:"; tail -6 out-$1.txt | cut -c1-700; tail -4 runner-$1.txt | cut -c1-500; echo "---"; fi
   grep -a "Windows\|rror\|time, minute\|time, the thr\|waited for\|exception\|longest work of the main\|pointer" out-$1.txt | tail -${LINES_OUT:-60} | cut -c1-900
   python - "$1" <<'PYEOF'
 import glob, sys, io, base64
