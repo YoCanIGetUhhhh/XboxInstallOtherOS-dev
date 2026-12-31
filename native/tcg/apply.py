@@ -83,6 +83,9 @@
   stands    The log says why the busiest thread of a game does not work: no CPU is free, or for whom it waits.
   windows   Windows as the system: its interrupt levels without the lock of all devices, no blue screen only because an interrupt came
             late, and the log says with which error it has stopped and where a driver hangs.
+  bigcode   An error of QEMU itself: when a large page moves, the old code in it could still run.
+  session   An error with Windows: kernel code that belongs to one session could run for a program of another one.  And the table of
+            the kernel's code stays as it is when Windows switches between programs.
   again     Code that comes back to memory (after a game, or when a program starts again) is not translated again.
   names     Three more lines per minute in the log: which programs use the virtual CPUs, and what the longest single pieces
             of work of the main thread and of the thread of the graphics card were.
@@ -109,7 +112,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows", "bigcode", "session") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 
