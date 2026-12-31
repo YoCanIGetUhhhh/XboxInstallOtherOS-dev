@@ -19,6 +19,7 @@ public static class In {
   public static string Arrow() { P p; GetCursorPos(out p); CI c = new CI(); c.size = Marshal.SizeOf(typeof(CI)); GetCursorInfo(ref c); return p.x + "," + p.y + ((c.flags & 1) == 0 || c.cur == IntPtr.Zero ? " hidden" : " to be seen"); }
 }
 "@
+function SwapFile($when) { Say ("second disk, " + $when + ": " + ((Get-ChildItem $ls -Recurse -Filter '*.swap' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length), takes " + ((fsutil file queryallocranges offset=0 length=$($_.Length) $_.FullName | Measure-Object).Count) + " pieces" }) -join ', ')) }
 function LogTail($re, $n) { Get-Content "$ls\checks.log" | Select-String $re | Select-Object -Last $n | ForEach-Object { Write-Host "XFF   $_" } }
 CheckNetIsolation LoopbackExempt -a "-n=$fam" | Out-Null
 New-Item -ItemType Directory -Force www | Out-Null; Copy-Item "$PSScriptRoot\win\*.exe" www\
@@ -27,7 +28,7 @@ $web = Start-Process python -ArgumentList '-m', 'http.server', '8000', '--bind',
 $hw = [IntPtr](Win).Current.NativeWindowHandle; [Win]::MoveWindow($hw, 8, 8, 976, 579, $true) | Out-Null; [Win]::SetForegroundWindow($hw) | Out-Null; Start-Sleep 1
 Press 'Settings*'; Start-Sleep 1; Say ("switch: " + (Find 'Straight drawing*').Current.Name); Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Shot 'switch'; Press 'Straight drawing*'; Say ("switch: " + (Find 'Straight drawing*').Current.Name + ", file: " + (Test-Path "$ls\gamedraw.off")); Press 'Back'; Start-Sleep 1
 Press 'Machine: *'; Press '*, 40 GB*'; if (Find 'Back') { Press 'Back' }; Start-Sleep 1
-Press 'Start *'; Start-Sleep 75; [Win]::SetForegroundWindow($hw) | Out-Null; [Win]::Click(400, 300); [In]::Text('test'); [In]::Enter(); Start-Sleep 75; Shot 'desktop'
+Press 'Start *'; Start-Sleep 75; [Win]::SetForegroundWindow($hw) | Out-Null; [Win]::Click(400, 300); [In]::Text('test'); [In]::Enter(); Start-Sleep 75; Shot 'desktop'; SwapFile 'while Mint runs'
 [In]::Key(0x1B); [In]::Chord(0x11, 0x12, 0x54); Start-Sleep 14; [In]::Text('clear; wget -qO- 10.0.2.2:8000/w | sh'); [In]::Enter()
 for ($i = 0; $i -lt 42; $i++) { Start-Sleep 9; if ($i % 2 -eq 0 -or $i -gt 14) { Shot ("run{0:d2}" -f $i) }; $w = Get-Content web.txt -ErrorAction SilentlyContinue | Select-String 'GET /end'; if ($w) { break } }
 [Win]::Hot(0x51); Start-Sleep 25; [Win]::Hot(0x51); Start-Sleep 20; Shot 'end'
@@ -36,7 +37,6 @@ function Lines($f) { $h = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'); $r =
 foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Lines "$ls\$f" | Select-String 'game:|traight|libraries for|settings for|rror|x3d|ready|egl:|memory: \d+ of|extra room|XBOXSWAP|disk:' | Select-Object -First 90 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
 Stop-Process -Id $web.Id
 # the second disk for memory that Linux puts aside: it is there while the machine runs, and gone after the next start of the app
-function SwapFile($when) { Say ("second disk, " + $when + ": " + ((Get-ChildItem $ls -Recurse -Filter '*.swap' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length), takes " + ((fsutil file queryallocranges offset=0 length=$($_.Length) $_.FullName | Measure-Object).Count) + " pieces" }) -join ', ')) }
 SwapFile 'after the run'
 Get-Process XboxVmHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; SwapFile 'app closed'
 Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 14; SwapFile 'app open again'; Shot 'again'; Files
