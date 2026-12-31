@@ -1,5 +1,4 @@
-# films with colours from the app, forced: decoded by the app (two textures), then by Firefox itself (three); then the slow way; then as it is
+# films with colours from the app, forced: our own program; then with our own places; then with colours from the processor
 quick|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_OWN_COLOURS=1|c
-quick|330|soft.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_OWN_COLOURS=1|c
 quick|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_OWN_COLOURS=2|c
-quick|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10|c
+quick|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=10 UWP_OWN_COLOURS=3|c
