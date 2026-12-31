@@ -761,12 +761,27 @@ Device9::~Device9()
 }
 
 /* ---- The stream ---- */
+/* What takes the time in this piece, see X3DCounts.parts */
+static float parts[X3D_PARTS];
+static int part_of(unsigned op)
+{
+    switch (op) {
+    case X3D_C_DRAW: case X3D_C_DRAW_INDEXED: case X3D_C_DRAW_UP: return 1;
+    case X3D_C_NEW_SHADER: return 2;
+    case X3D_C_NEW_TEXTURE: case X3D_C_NEW_BUFFER: return 3;
+    case X3D_C_PUT_TEXTURE: case X3D_C_PUT_BUFFER: case X3D_C_MIPS: return 4;
+    case X3D_C_STRETCH: case X3D_C_FILL: case X3D_C_READ: case X3D_C_PRESENT: case X3D_C_CLEAR: return 5;
+    default: return 0;
+    }
+}
+struct Part { int k = 0; double t; unsigned made; void end() { if (k) parts[(k == 1 && made != programs_made ? 2 : k) - 1] += (float)(now_ms() - t); k = 0; } ~Part() { end(); } void begin(unsigned op) { if (k) end(); if ((k = part_of(op))) { t = now_ms(); made = programs_made; } } };
 bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t data_size)
 {
-    const uint32_t *end = p + words;
+    const uint32_t *end = p + words; Part part; memset(parts, 0, sizeof parts);
     while (p < end) {
         unsigned op = *p & 255, n = *p >> 8; p++; const uint8_t *d = NULL; size_t dn = 0; bool far_ = n == X3D_FAR; if (far_) { if (p >= end) break; n = *p++; d = data; dn = data_size; } if (n > (size_t)(end - p)) { ONCE("the stream is broken: command %u, %u words, %d left of %u, before: %08x %08x %08x %08x", op, n, (int)(end - p), words, p[-2], p[-3], p[-4], p[-5]); break; } const uint32_t *q = p; p += n;
 #define NEED(k) if (n < (k)) continue; if (!far_) { d = (const uint8_t *)(q + (k)); dn = (n - (k)) * 4; }
+        part.begin(op);
         switch (op) {
         case X3D_C_RS: NEED(2) set_rs(q[0], q[1]); break;
         case X3D_C_SS: NEED(3) if (q[0] < 20 && q[1] < 14) { ss[q[0]][q[1]] = q[2]; dirty_samp |= 1u << q[0]; if (q[1] == D3DSAMP_SRGBTEXTURE) dirty_tex |= 1u << q[0]; } break;
@@ -832,7 +847,7 @@ static int work(double budget)
         for (auto &d : devices) d.second->arrive(now);
         X3DBlock *b; { Guard g; X3DBlock **q = &head; while (*q) { auto d = devices.find((*q)->device); if (d == devices.end() || !d->second->busy()) break; q = &(*q)->next; } b = *q; if (b && late) return 0; if (b) { *q = b->next; if (!b->next) tail = q; } }
         if (!b) break;
-        Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) counts.longest = t; complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
+        Device9 *&d = devices[b->device]; if (!d) d = new Device9(b->device); double t = now_ms(); bool gone = d->run(b->stream, b->words, b->data, b->data_size); t = now_ms() - t; counts.pieces++; counts.bytes += b->words * 4ull + b->data_size; counts.ms += t; if (t > counts.longest) { counts.longest = t; memcpy(counts.parts, parts, sizeof parts); } complaints("after a block"); if (gone) { delete d; devices.erase(b->device); }
         { static bool lost; HRESULT hr; if (!lost && FAILED(hr = dev->GetDeviceRemovedReason())) { lost = true; say("THE GRAPHICS CARD IS GONE: 0x%lx. There were %u textures with %d MB, %u buffers with %d MB", (unsigned long)hr, counts.textures, (int)(counts.texture_bytes >> 20), counts.buffers, (int)(counts.buffer_bytes >> 20)); } }
         { Guard g; waiting_blocks[b->device]--; if (gone) { waiting_blocks.erase(b->device); waiting_pictures.erase(b->device); last_call.erase(b->device); } waiting_bytes -= bytes_of(b); } x3dh_drop(b); now = now_ms(); late = now - begin > budget;
     }
