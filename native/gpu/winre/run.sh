@@ -28,7 +28,10 @@ f = sorted(glob.glob("shots/host-*.bmp") + glob.glob("shots/host-*.ppm"), key=la
 for i in sorted(set([len(f) * k // 4 for k in range(1, 4)] + [len(f) - 2, len(f) - 1])):
     if 0 <= i < len(f): pick.append(f[i])
 for p in pick:
-    b = io.BytesIO(); Image.open(p).convert("RGB").resize((960, 540)).save(b, "JPEG", quality=55); d = base64.b64encode(b.getvalue()).decode(); n = sys.argv[1] + "-" + p.split("-")[-1][:-4]
+    b = io.BytesIO()
+    try: Image.open(p).load()
+    except OSError: continue        # not written completely
+    Image.open(p).convert("RGB").resize((960, 540)).save(b, "JPEG", quality=55); d = base64.b64encode(b.getvalue()).decode(); n = sys.argv[1] + "-" + p.split("-")[-1][:-4]
     print("XFF 0 SHOT %s %d" % (n, len(d)))
     for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
     print("XFF 0 SHOTEND " + n)
