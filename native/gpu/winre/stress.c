@@ -1,4 +1,4 @@
-/* stress.exe FOLDER [heavy|light|mix|memory|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also to COM1.
+/* stress.exe FOLDER [heavy|light|mix|memory|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also in FOLDER\\log.txt.
    light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s.
    memory: with six more programs that together need more memory than there is, so Windows takes pages away and writes them to its page file.
    x86_64-w64-mingw32-gcc -O2 -msse2 -mcx16 -static -s -o stress.exe stress.c -lgdi32 -luser32 -lwinmm */
@@ -124,7 +124,7 @@ static DWORD WINAPI draw(void *p)
 }
 /* What single things cost, before the other threads begin */
 static HANDLE com;
-static void say(const char *l) { DWORD got; fputs(l, stdout); fflush(stdout); if (com != INVALID_HANDLE_VALUE) WriteFile(com, l, (DWORD)strlen(l), &got, 0); }
+static void say(const char *l) { DWORD got; fputs(l, stdout); fflush(stdout); if (com != INVALID_HANDLE_VALUE) { WriteFile(com, l, (DWORD)strlen(l), &got, 0); FlushFileBuffers(com); } }
 static HANDLE b1, b2; static volatile LONG stop;
 static DWORD WINAPI answer(void *p) { (void)p; while (!stop) { WaitForSingleObject(b1, INFINITE); SetEvent(b2); } return 0; }
 #define COST(name, times, code) do { LARGE_INTEGER a_, b_; LONG64 k_ = 0; QueryPerformanceCounter(&a_); do { for (int i_ = 0; i_ < (times); i_++) { code; } k_ += (times); QueryPerformanceCounter(&b_); } while (b_.QuadPart - a_.QuadPart < f.QuadPart / 3); \
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
     snprintf(dir, sizeof dir, "%s", argc > 1 ? argv[1] : "."); ev[0] = CreateEventA(0, 0, 0, 0); ev[1] = CreateEventA(0, 0, 0, 0); InitializeCriticalSection(&cs);
     head = _aligned_malloc(sizeof *head, 16); InitializeSListHead(head); for (int i = 0; i < 8; i++) { item *a = _aligned_malloc(sizeof *a, 16); a->used = 0; InterlockedPushEntrySList(head, &a->e); }
     const char *mode = argc > 2 ? argv[2] : "heavy"; light = !strcmp(mode, "light"); int mix = !strcmp(mode, "mix");
-    com = CreateFileA("\\\\.\\COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0); costs();
+    char lf[MAX_PATH]; snprintf(lf, sizeof lf, "%s\\log.txt", dir); com = CreateFileA(lf, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, 0); costs();
     if (!strcmp(mode, "memory")) {
         MEMORYSTATUSEX ms = { sizeof ms }; GlobalMemoryStatusEx(&ms); int each = (int)(((ms.ullAvailPhys >> 20) + 250) / 6);
         snprintf(what, sizeof what, "memory: %llu MB, %llu free, with page file %llu MB; six programs with %d MB each\r\n", ms.ullTotalPhys >> 20, ms.ullAvailPhys >> 20, ms.ullTotalPageFile >> 20, each); say(what); what[0] = 0;

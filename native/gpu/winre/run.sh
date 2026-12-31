@@ -1,21 +1,23 @@
 #!/bin/bash
 # run.sh <name> <seconds> <engine> <CPUs> <VAR=value ...>: the small Windows in the engine, with the devices that the app gives a machine for Windows.  It ends when Windows restarts (a crash).
-N=$1; T=$2; E=$3; C=$4; shift 4; W=$(cygpath -m "$PWD"); rm -rf shots; mkdir shots; rm -f run.img; cp winre.vhd run.img; cp -f gpu_runner.exe app/
+N=$1; T=$2; E=$3; C=$4; shift 4; W=$(cygpath -m "$PWD"); rm -rf shots; mkdir shots; rm -f run.vhd; cp winre.vhd run.vhd; cp -f gpu_runner.exe app/
 echo "=== $N: engine $E, $C CPUs, $T s, $*"; S=$(date +%s)
+# HAND=1: the mouse moves all the time, HAND=2: a little every 20 s; the engine chooses the kind of mouse itself, like in the app
+rm -f auto.txt; case " $* " in *" HAND="*) H=$(echo " $* " | sed 's/.* HAND=\([0-9]\).*/\1/'); echo "1 $H" > auto.txt;; esac
 if [ $E = msys ]; then      # QEMU as MSYS2 has it, without any change of ours
   export PATH=/c/msys64/ucrt64/bin:$PATH; python qmpshots.py $T ${EVERY:-10} > runner-$N.txt 2>&1 &
   env "$@" timeout $T /c/msys64/ucrt64/bin/qemu-system-x86_64.exe -M pc,usb=off -accel tcg,thread=multi,tb-size=768 -cpu ${CPU:-max,-3dnow,-3dnowext,-la57,-pku} -smp $C -m 2816 -nodefaults -monitor none -serial "file:serial-$N.txt" -rtc base=localtime \
-    -display none -device VGA,edid=on,xres=1280,yres=720 -qmp tcp:127.0.0.1:4455,server=on,wait=off -drive "file=run.img,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
+    -display none -device VGA,edid=on,xres=1280,yres=720 -qmp tcp:127.0.0.1:4455,server=on,wait=off -drive "file=run.vhd,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
     -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > out-$N.txt 2>&1
 else
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env "$@" UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out-$N.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=768 -cpu ${CPU:-max,-3dnow,-3dnowext,-la57,-pku} -smp $C -m 2816 -nodefaults -monitor none -serial "file:$W/serial-$N.txt" -rtc base=localtime \
-  -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$W/run.img,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
+  -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$W/run.vhd,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
   -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$N.txt 2>&1
 fi
 R=$?; echo "=== $N ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"
-tr -d '\r\0' < serial-$N.txt | grep -a "^cost: \|^clock: "; tr -d '\r\0' < serial-$N.txt | grep -a " work:" | sed -n '1,3p;$p'; grep -a "wrong [1-9]" serial-$N.txt | head -5
-[ $E = msys ] && head -5 runner-$N.txt; grep -a "slept although\|Windows\|rror\|time, minute\|waited for\|exception\|longest work of the main" out-$N.txt | tail -${LINES_OUT:-14} | cut -c1-400
+powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' > log-$N.txt; grep -a "^cost: \|^clock: \|^memory: \|cannot" log-$N.txt; grep -a " work:" log-$N.txt | sed -n '1,4p;$p'; grep -a "wrong [1-9]" log-$N.txt | head -5
+[ $E = msys ] && head -5 runner-$N.txt; grep -a "now " mouselog.txt 2>/dev/null | head -4; grep -a "slept although\|Windows\|rror\|time, minute\|waited for\|exception\|longest work of the main" out-$N.txt | tail -${LINES_OUT:-14} | cut -c1-400
 python - "$N" <<'PYEOF'
 import glob, sys, io, base64
 from PIL import Image
