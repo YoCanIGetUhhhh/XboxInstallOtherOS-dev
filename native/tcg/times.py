@@ -488,6 +488,8 @@ static void cpu_programs_line(void)
 
 #ifdef _WIN32
 void uwp_x3d_line(void);        /* ui/uwp-x3d.c, see native/x3d */
+void uwp_disk_line(void);       /* block/file-win32.c, see native/patch_qemu_disk.py */
+void uwp_linux_memory_line(void);   /* hw/virtio/virtio-balloon.c, see native/patch_qemu_memory.py */
 #endif
 
 /* What the programs give to the graphics card and read back, for each picture on the screen */
@@ -755,6 +757,8 @@ static void *cpu_times_thread(void *opaque)
                 cpu_moved_line(&last, &now);
 #ifdef _WIN32
                 uwp_x3d_line();
+                uwp_disk_line();
+                uwp_linux_memory_line();
 #endif
                 cpu_programs_line();
             }
@@ -770,6 +774,10 @@ static void *cpu_times_thread(void *opaque)
 #endif
     cpu_where_line("last minute, the graphics thread did", gpu_does);
     cpu_where_line("last minute, its drawing commands", gl_does);
+#ifdef _WIN32
+    uwp_disk_line();
+    uwp_linux_memory_line();
+#endif
     cpu_programs_line();
     rcu_unregister_thread();
     return NULL;

@@ -635,6 +635,40 @@ static void valve_tick(void *opaque)
     }
 }
 
+/*
+ * For the log, once a minute: how Linux is doing with its memory.  Its driver tells that every VALVE_ASK seconds.  Called from the
+ * thread that writes the times.
+ */
+#define VALVE_ASK   10
+
+static VirtIOBalloon *valve_balloon;
+
+void uwp_linux_memory_line(void);
+void uwp_linux_memory_line(void)
+{
+    static uint64_t last[3];
+    VirtIOBalloon *s = qatomic_read(&valve_balloon);
+    uint64_t now[3], v[4];
+
+    if (!s || s->stats[VIRTIO_BALLOON_S_MEMTOT] + 1 < 2) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        now[i] = s->stats[i == 0 ? VIRTIO_BALLOON_S_SWAP_IN : i == 1 ? VIRTIO_BALLOON_S_SWAP_OUT : VIRTIO_BALLOON_S_MAJFLT];
+        if (now[i] < last[i]) {
+            last[i] = 0;
+        }
+    }
+    v[0] = s->stats[VIRTIO_BALLOON_S_MEMFREE];
+    v[1] = s->stats[VIRTIO_BALLOON_S_MEMTOT];
+    v[2] = s->stats[VIRTIO_BALLOON_S_AVAIL];
+    v[3] = s->stats[VIRTIO_BALLOON_S_CACHES];
+    fprintf(stderr, "memory of Linux: %d of %d MB free, %d MB can be free, %d MB of files; %d MB came back from the swap file, "
+            "%d MB went there, %u times something had to be read first\\n", (int)(v[0] >> 20), (int)(v[1] >> 20), (int)(v[2] >> 20),
+            (int)(v[3] >> 20), (int)((now[0] - last[0]) >> 20), (int)((now[1] - last[1]) >> 20), (unsigned)(now[2] - last[2]));
+    memcpy(last, now, sizeof(last));
+}
+
 static void virtio_balloon_device_realize(DeviceState *dev, Error **errp)
 {
 """, "the memory valve")
@@ -648,6 +682,12 @@ patch(B, """    reset_stats(s);
     valve_timer = timer_new_ms(QEMU_CLOCK_REALTIME, valve_tick, s);
     timer_mod(valve_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + VALVE_MS);
     qatomic_set(&uwp_memory_kick, valve_kick);
+    if (!s->stats_timer) {
+        s->stats_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, balloon_stats_poll_cb, s);
+        s->stats_poll_interval = VALVE_ASK;
+        balloon_stats_change_timer(s, VALVE_ASK);
+    }
+    qatomic_set(&valve_balloon, s);
     fprintf(stderr, "memory valve: on%s\\n", uwp_memory_left() == INT_MAX ? ", but the limit of the app is not known" : "");
 }
 """, "the memory valve, start")
@@ -655,6 +695,7 @@ patch(B, """    qemu_unregister_resettable(OBJECT(dev));
     if (s->free_page_bh) {
 """, """    qemu_unregister_resettable(OBJECT(dev));
     qatomic_set(&uwp_memory_kick, NULL);
+    qatomic_set(&valve_balloon, NULL);
     timer_free(valve_timer);
     valve_timer = NULL;
     if (s->free_page_bh) {

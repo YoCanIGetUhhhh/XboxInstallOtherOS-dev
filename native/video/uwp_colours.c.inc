@@ -7,13 +7,16 @@
  *
  * So when such a program draws for the first time, it first draws a test picture into a texture of our own.  If that has one
  * colour only, the program gets a copy with an own end: it reads the textures at the same places, but the numbers come from
- * here.  The copy draws from then on.  What the dots got from the corners is written to the log once, as raw bits.
+ * here.  The copy draws from then on.  (On the Xbox only one of the numbers from the corners is wrong, the offset of the
+ * brightness: -1 instead of 16 / 255.  Direct3D's machine code is right, its translation for the chip is not.)
  *
  * If that comes out in one colour, too, there is a slow way: the processor makes a texture with red, green and blue of each
  * picture, like the textures that everything else in Firefox is drawn from.  (Only for pictures of two textures.  With three,
  * the ones for the colours are parts of a larger texture, and only the program knows which.)
  */
 #include <ctype.h>
+
+int uwp_env(const char *name, char *out, int cap);              /* native/uwp_jit.c */
 
 struct uwp_own {
    GLuint program;                      /* the copy, 0: not made yet */
@@ -538,93 +541,52 @@ static int uwp_own_error(const uint8_t *p, int w, const struct uwp_seen *s, stru
    return (int)(MIN2(away[0], away[1]) / s->dots / 3);
 }
 
-/* For the log, once: what the guest gave for this piece */
-static void uwp_own_given(const struct vrend_sub_context *sub, const struct pipe_draw_info *info)
+/*
+ * What is known about this graphics chip.  Once one of these programs was wrong, all of them are: the next ones get our own
+ * colours at once, without test pictures, which only hold up the film.  It is kept next to the compiled graphics programs, so
+ * that the next start knows it, too.
+ */
+static int uwp_own_known = -1;          /* the way that was right: 0 to 3, -1: not known */
+
+static FILE *uwp_own_file(const char *mode)
 {
-   char text[700] = "";
-   int pos = 0;
+   char path[700];
+   int n = uwp_env("UWP_SHADER_CACHE", path, 600);
 
-   for (unsigned i = 0; sub->ve && i < sub->ve->count && pos < (int)sizeof(text) - 80; i++) {
-      const struct vrend_vertex_element *e = &sub->ve->elements[i];
-      const struct vrend_vertex_buffer *v = &sub->vbo[e->base.vertex_buffer_index];
-      const struct vrend_resource *res = (const struct vrend_resource *)v->base.buffer;
-      const float *f;
-
-      if (!res || !e->base.instance_divisor || e->type != GL_FLOAT)
-         continue;
-      glBindBuffer(GL_COPY_READ_BUFFER, res->gl_id);
-      f = glMapBufferRange(GL_COPY_READ_BUFFER, v->base.buffer_offset + e->base.src_offset + (size_t)v->base.stride * info->start_instance,
-                           e->nr_chan * sizeof(float), GL_MAP_READ_BIT);
-      if (!f)
-         continue;
-      pos += snprintf(text + pos, sizeof(text) - pos, "%s%u:", pos ? ", " : "", i);
-      for (unsigned k = 0; k < e->nr_chan; k++)
-         pos += snprintf(text + pos, sizeof(text) - pos, " %g", f[k]);
-      glUnmapBuffer(GL_COPY_READ_BUFFER);
-   }
-   glBindBuffer(GL_COPY_READ_BUFFER, 0);
-   virgl_error("video: numbers of this piece: %s\n", text);
+   if (n <= 0 || !path[0])
+      return NULL;
+   strcat(path, "/video-colours");
+   return fopen(path, mode);
 }
 
-/* For the log, once: what the dots get from the corners, what the textures hold there and what the program makes of it */
-static void uwp_own_values(struct vrend_sub_context *sub, const struct pipe_draw_info *info, const char *vs, const char *renamed,
-                           char place[3][64], const struct uwp_seen *s, int w, int h, const char *when)
+static void uwp_own_remember(int way)
 {
-   static const char start[] = "\nuniform highp int uwp_from;\nvoid main(void)\n{\n   uwp_main();\n   int k = int(gl_FragCoord.x) - uwp_from, c = k & 3;\n"
-      "   vec4 made = fsout_c0;\n   uvec4 v = uvec4(0U);\n   k = k >> 2;\n";
-   char *fs = calloc(strlen(renamed) + 4096, 1), names[12][40], text[700];
-   const int from = s->x0 + 8, y = (s->y0 + s->y1) / 2;
-   int n = 0, pos = 0;
-   uint8_t *p = NULL;
-   GLuint prog = 0;
+   FILE *f = uwp_own_file("wb");
 
-   if (!fs || s->x1 - s->x0 < 80 || s->y1 - s->y0 < 8)
-      goto out;
-   strcat(strcpy(fs, renamed), start);
-   for (const char *l = strstr(renamed, " in  vec4 "); l && n < 10; l = strstr(l + 1, " in  vec4 "))
-      if (sscanf(l, " in vec4 %39[A-Za-z0-9_];", names[n]) == 1) {
-         sprintf(fs + strlen(fs), "   if (k == %d) v = floatBitsToUint(%s);\n", n, names[n]);
-         n++;
-      }
-   sprintf(fs + strlen(fs), "   if (k == %d) v = floatBitsToUint(vec4(texture(fssamp0, %s).x, texture(fssamp1, %s).xy, 0.0));\n"
-           "   if (k == %d) v = floatBitsToUint(made);\n"
-           "   uint u = c == 0 ? v.x : c == 1 ? v.y : c == 2 ? v.z : v.w;\n"
-           "   fsout_c0 = vec4(uvec4(u >> 24, (u >> 16) & 255U, (u >> 8) & 255U, u & 255U)) / 255.0;\n}\n", n, place[0], place[1], n + 1);
-   strcpy(names[n], "textures");
-   strcpy(names[n + 1], "result");
-   if (!(prog = uwp_own_link(sub->prog, vs, fs)))
-      goto out;
-   glUseProgram(prog);
-   for (int i = 0; i < 2; i++) {
-      const enum pipe_shader_type stage = i ? PIPE_SHADER_FRAGMENT : PIPE_SHADER_VERTEX;
-      char name[16];
-      GLint loc;
-
-      snprintf(name, sizeof(name), "%sconst0", uwp_own_kind[i]);
-      loc = glGetUniformLocation(prog, name);
-      if (loc >= 0 && sub->consts[stage].consts && sub->shaders[stage])
-         glUniform4uiv(loc, sub->shaders[stage]->sinfo.num_consts, sub->consts[stage].consts);
+   uwp_own_known = way;
+   if (f) {
+      fprintf(f, "1 %d %s", way, (const char *)glGetString(GL_RENDERER));
+      fclose(f);
    }
-   glUniform1i(glGetUniformLocation(prog, "uwp_from"), from);
-   p = uwp_own_try(sub, info, w, h);
-   glUseProgram(sub->prog->id.program);
-   for (int i = 0; p && i < n + 2; i++) {
-      const uint8_t *c = p + ((size_t)y * w + from + i * 4) * 4;
-
-      pos += snprintf(text + pos, sizeof(text) - pos, "%s%s", i ? ", " : "", names[i]);
-      for (int k = 0; k < 4 && pos < (int)sizeof(text) - 64; k++, c += 4)
-         pos += snprintf(text + pos, sizeof(text) - pos, " %02x%02x%02x%02x", c[0], c[1], c[2], c[3]);
-   }
-   if (p)
-      virgl_error("video: values for the dots, %s: %s\n", when, text);
-out:
-   if (prog)
-      glDeleteProgram(prog);
-   free(p);
-   free(fs);
 }
 
-static void uwp_colour_corner(bool first);
+static void uwp_own_recall(void)
+{
+   static bool asked;
+   char text[300] = "";
+   const char *chip = (const char *)glGetString(GL_RENDERER);
+   FILE *f;
+
+   if (asked)
+      return;
+   asked = true;
+   if (!(f = uwp_own_file("rb")))
+      return;
+   text[fread(text, 1, sizeof(text) - 1, f)] = 0;
+   fclose(f);
+   if (text[0] == '1' && text[1] == ' ' && text[2] >= '0' && text[2] <= '3' && text[3] == ' ' && chip && !strncmp(text + 4, chip, sizeof(text) - 5))
+      uwp_own_known = text[2] - '0';
+}
 
 /* The first draw of such a program: is its picture one colour only, and does our own one work? */
 static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_info *info, struct uwp_own *own, struct vrend_resource *t[3])
@@ -633,6 +595,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    const struct vrend_surface *to = sub->nr_cbufs ? sub->surf[0] : NULL;
    const char *env = getenv("UWP_OWN_COLOURS");                         /* for tests: 1 as if the guest's program was wrong, 2 our own one, too */
    const int pretend = env ? atoi(env) : 0;
+   const int known = t[2] && uwp_own_known > 0 ? -1 : uwp_own_known;    /* with three textures there is only the first way */
    GLuint test[3] = { 0 };
    GLint unit[3] = { 0 }, bound[3] = { 0 }, active = 0, pbo = 0;
    uint8_t *theirs = NULL, *ours = NULL;
@@ -640,9 +603,10 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    struct uwp_own best = { 0 };
    char *vs = NULL, *fs = NULL, *vs2 = NULL, *fs2 = NULL, *m, place[3][64] = { "" };
    const char *zyxw;
-   int w, h, error, least = 256;
+   int w, h, error, least = 256, right = 0;
    bool part = false;
 
+   own->later = false;
    if (!to || !to->texture || to->texture->target != GL_TEXTURE_2D)
       return false;
    for (int i = 0; i < 3 && t[i]; i++) {
@@ -665,7 +629,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-   for (int i = 0; i < 3 && t[i]; i++) {
+   for (int i = 0; known < 0 && i < 3 && t[i]; i++) {
       const int tw = t[i]->base.width0, th = t[i]->base.height0, n = i == 1 && !t[2] ? 2 : 1;
       uint8_t *data = malloc((size_t)tw * th * n), *d = data;
 
@@ -687,14 +651,15 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    if (pbo)
       glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
 
-   theirs = uwp_own_try(sub, info, w, h);
-   a = uwp_own_look(theirs, w, h);
-   virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d, error %d%s (%d corners, %d pieces from %d on)\n",
-               a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, uwp_own_error(theirs, w, &a, t), a.dots && a.differ < 3 ? ": WRONG" : "",
-               info->count, info->instance_count, info->start_instance);
-   own->later = a.dots < 256;
-   if (own->later || (a.differ >= 3 && !pretend))
-      goto out;
+   if (known < 0) {
+      theirs = uwp_own_try(sub, info, w, h);
+      a = uwp_own_look(theirs, w, h);
+      virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d, error %d%s\n",
+                  a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, uwp_own_error(theirs, w, &a, t), a.dots && a.differ < 3 ? ": WRONG" : "");
+      own->later = a.dots < 256;
+      if (own->later || (a.differ >= 3 && !pretend))
+         goto out;
+   }
 
    vs = uwp_own_text(prog->ss[PIPE_SHADER_VERTEX]);
    fs = uwp_own_text(prog->ss[PIPE_SHADER_FRAGMENT]);
@@ -708,17 +673,6 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    zyxw = strstr(fs, "fsout_c0.zyxw") ? ".zyxw" : "";
    memcpy(fs2, fs, m - fs);
    strcat(strcat(fs2, "void uwp_main(void)"), m + strlen("void main(void)"));
-   uwp_own_given(sub, info);
-   uwp_own_values(sub, info, vs, fs2, place, &a, w, h, "last corner");
-   uwp_colour_corner(true);
-   uwp_own_values(sub, info, vs, fs2, place, &a, w, h, "first corner");
-   free(ours);
-   ours = uwp_own_try(sub, info, w, h);
-   b = uwp_own_look(ours, w, h);
-   virgl_error("video: with the first corner: on average %d %d %d, they differ by %d, error %d\n", b.mean[0], b.mean[1], b.mean[2], b.differ,
-               uwp_own_error(ours, w, &b, t));
-   uwp_colour_corner(sub->hw_rs_state.flatshade_first);
-
    vs2 = uwp_own_corners(vs, place[0], &part);
    if (uwp_own_solid(fs))
       fs2[m - fs] = 0;
@@ -732,7 +686,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       static const char mine[] = "uwp_place * uwp_all";
       const bool slow = way > 1, ours_place = way & 1;
 
-      if ((ours_place && !part) || pretend > 1 + way)
+      if ((ours_place && !part) || pretend > 1 + way || (known >= 0 && way != known))
          continue;
       sprintf(m, "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp vec2 uwp_all;\n"
               "uniform highp int uwp_three;\n%svoid main(void)\n{\n%s   vec3 c = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).xyz;\n",
@@ -767,6 +721,10 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
          snprintf(name, sizeof(name), "%sconst0", uwp_own_kind[i]);
          own->consts[i] = glGetUniformLocation(own->program, name);
       }
+      if (known >= 0) {
+         virgl_error("video: colours from %s at once\n", slow ? "the processor" : "our own program");
+         break;
+      }
       uwp_own_use(sub, info, own, t, test, &ours, w, h);
       b = uwp_own_look(ours, w, h);
       error = uwp_own_error(ours, w, &b, t);
@@ -788,6 +746,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
             glDeleteProgram(best.program);
          best = *own;
          least = error;
+         right = way;
       } else {
          glDeleteProgram(own->program);
       }
@@ -798,10 +757,12 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       best.rgb_w = own->rgb_w;
       best.rgb_h = own->rgb_h;
       *own = best;
+      if (!t[2] || !right)
+         uwp_own_remember(right);
       virgl_error("video: from now on the colours come from %s\n", own->slow ? "the processor" : "our own program");
    }
 out:
-   for (int i = 0; i < 3 && t[i]; i++) {
+   for (int i = 0; i < 3 && test[i]; i++) {
       glActiveTexture(GL_TEXTURE0 + unit[i]);
       glBindTexture(GL_TEXTURE_2D, bound[i]);
       glDeleteTextures(1, &test[i]);
@@ -852,7 +813,8 @@ static bool uwp_own_draw(struct vrend_sub_context *sub, const struct pipe_draw_i
    if (!prog->uwp_own->program) {
       const unsigned n = ++prog->uwp_own->draws;
 
-      if (n & (n - 1))
+      uwp_own_recall();
+      if (uwp_own_known < 0 && (n & (n - 1)))
          return false;
       if (!uwp_own_check(sub, info, prog->uwp_own, t)) {
          if (!prog->uwp_own->later) {
