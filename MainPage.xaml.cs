@@ -244,6 +244,7 @@ namespace XboxVmHost
             }
             try { VersionText.Text = "Version " + AppVersionText(); } catch { }
             CleanParts();
+            CleanSwaps();
             OwnSettings(VmSlot);
             RefreshStatus();
             NameOldMachines();
@@ -1612,6 +1613,7 @@ namespace XboxVmHost
             AddPointer(extra);
             AddSound(extra);
             AddMemValve(extra);
+            AddSwap(extra);
             StartVm("START " + MachineTitle() + " FROM DISK (virtual RAM " + VmRamMb + " MB, app limit " + AppLimitMb() + " MB)", VmRamMb.ToString(), extra.ToArray());
         }
 
@@ -1744,6 +1746,44 @@ namespace XboxVmHost
             if (MemValveOn && AppLimitMb() > 0) extra.AddRange(new string[] { "-device", "virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11" });
         }
 
+        // ---- room for memory that Linux puts aside ----
+        // A big game with Steam and a browser beside it needs more memory than there is. Linux then puts aside what nobody uses at the moment, but the file
+        // that an installer makes for that is small (1.7 GB in Mint 27). Once it is full, Linux only reads its programs again and again, and everything
+        // stands still for minutes. So an installed system gets a second disk for it, which only takes the space that is used. systemd (from version 254 on:
+        // Mint 22, Ubuntu 24.04) finds the line for it beside the settings for Linux. It is made new at each start; only a saved state needs it again.
+        private const long SwapBytes = 4L << 30;
+        private static string _swapNote = "";
+
+        private static string SwapPathOf(int slot) { return StateFile(slot, ".swap"); }
+
+        private static void AddSwap(List<string> extra)
+        {
+            string path = SwapPathOf(VmSlot);
+            _swapNote = "";
+            try
+            {
+                File.Delete(path);
+                if (AreaFree(InDev(path)) < 2 * SwapBytes) { _swapNote = "No extra room for the memory of Linux: less than " + (2 * SwapBytes >> 30) + " GB are free."; return; }
+                if (!CreateRawDisk(path, SwapBytes)) { File.Delete(path); _swapNote = "No extra room for the memory of Linux: this storage does not allow files that grow."; return; }
+                var h = new byte[4096];     // what "mkswap" writes in Linux
+                h[1024] = 1;
+                BitConverter.GetBytes((int)(SwapBytes / 4096 - 1)).CopyTo(h, 1028);
+                Guid.NewGuid().ToByteArray().CopyTo(h, 1036);
+                Encoding.ASCII.GetBytes("SWAPSPACE2").CopyTo(h, 4086);
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite)) fs.Write(h, 0, h.Length);
+                // addr=0x12: the last one, so that the names of the other disks stay as they are
+                extra.AddRange(new string[] { "-drive", "file=" + path + ",format=raw,if=none,id=sw0,cache=writeback", "-device", "virtio-blk-pci,drive=sw0,serial=XBOXSWAP" + (extra.Contains("iothread,id=io0") ? ",iothread=io0" : "") + DiskAhead + ",addr=0x12",
+                    "-smbios", "type=11,value=io.systemd.credential.binary:fstab.extra=" + Convert.ToBase64String(Encoding.UTF8.GetBytes("/dev/disk/by-id/virtio-XBOXSWAP none swap defaults,nofail,pri=10,x-systemd.device-timeout=10s 0 0\n")) });
+            }
+            catch (Exception ex) { _swapNote = "No extra room for the memory of Linux: " + ex.GetType().Name + ": " + ex.Message; }
+        }
+
+        // What an earlier start left behind, except for a machine with a saved state
+        private static void CleanSwaps()
+        {
+            try { foreach (Machine m in Machines()) if (!StateSavedFor(m.Slot)) File.Delete(SwapPathOf(m.Slot)); } catch { }
+        }
+
         // Shared folder: QEMU's "vvfat" shows the folder as a read-only FAT disk (label SHARED).
         private void AddShared(List<string> extra)
         {
@@ -1779,6 +1819,7 @@ namespace XboxVmHost
             _qemuUsed = true;
             _vmDev = InDev(DiskPath);
             Log("Storage: the machine is on the " + AreaName(_vmDev) + "; App storage " + AreaText(false) + " free" + (DevOk ? ", Dev storage " + AreaText(true) + " free" : ", Dev storage not used: " + _devWhy));
+            if (_swapNote != "") Log(_swapNote);
             DisableQemuButtons();
             InitVm();
 
@@ -2071,6 +2112,7 @@ namespace XboxVmHost
                 if (!File.Exists(StatePath) || !File.Exists(StateArgsPath)) return false;
                 string[] info = StateInfo();
                 if (info == null || info.Length < 3) return false;
+                if (File.ReadAllText(StateArgsPath).Contains("id=sw0") && !File.Exists(SwapPathOf(VmSlot))) return false;
                 return info[0] == AppVersionText() && info[1] == DiskStamp();
             }
             catch { return false; }

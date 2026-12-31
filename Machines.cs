@@ -423,6 +423,7 @@ namespace XboxVmHost
             try
             {
                 DeleteState();      // the chosen machine is this one
+                File.Delete(SwapPathOf(m.Slot));
                 File.Delete(path);
                 string media = Local(m.Slot == 1 ? "media.img" : "media-" + m.Slot + ".img");
                 if (File.Exists(media)) File.Delete(media);
