@@ -2061,7 +2061,11 @@ namespace XboxVmHost
                 "f+~ /run/xbox-vm/profile.sh 0644 root root - " + b64(sh) + "\n" +
                 "f+~ /run/environment.d/90-xbox-vm.conf 0644 root root - " + b64(env) + "\n" +
                 "L+ /etc/profile.d/xbox-vm.sh - - - - /run/xbox-vm/profile.sh\n" +
-                "L+ /etc/X11/Xsession.d/21xbox-vm - - - - /run/xbox-vm/profile.sh\n");
+                "L+ /etc/X11/Xsession.d/21xbox-vm - - - - /run/xbox-vm/profile.sh\n" +
+                "w- /proc/sys/kernel/sched_autogroup_enabled - - - - 0\n") +
+                // Without groups for the time of the CPUs. A program of the desktop is three groups deep, and Linux keeps the books of all three each
+                // time it stops or wakes a program: a quarter of that work, and a game does it some thousand times per second.
+                ",value=io.systemd.credential.binary:systemd.unit-dropin.-.slice=" + b64("[Slice]\nDisableControllers=cpu\n");
         }
 
         // ---- save state / resume state ----

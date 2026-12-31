@@ -77,9 +77,11 @@
   short     A single access to memory needs three instructions for its check in place of four: the host adds the distance.
   kpage     When Linux forgets one page of its own, only the tables that have it are looked at.
   reasons   One more line per minute in the log: why Linux works for the programs (interrupts, missing pages, calls).
+  awake     A virtual CPU without work looks around for up to 2 ms before it sleeps, if each one has a core of its own (Xbox).
   tick      A CPU that is busy with a program gets the tick of Linux only every 4 ms, not every ms.
   cores     Two more lines per minute in the log: how much of a core's speed the virtual CPUs had, and which threads of the
             app and which others needed the processor.
+  stands    The log says why the busiest thread of a game does not work: no CPU is free, or for whom it waits.
   again     Code that comes back to memory (after a game, or when a program starts again) is not translated again.
   names     Three more lines per minute in the log: which programs use the virtual CPUs, and what the longest single pieces
             of work of the main thread and of the thread of the graphics card were.
@@ -93,6 +95,7 @@
             picture looked up most of its addresses again and again.
   irq       A virtual CPU looks at its interrupts, ends them, sets its timer and calls other CPUs without the lock of all
             devices.
+  msi       The thread of the disks gives its interrupt to Linux itself, not through the main thread.
   sweep     A thread makes space for translated code before it is needed.  Up to now all virtual CPUs stopped for this and
             forgot where all other blocks were.  Also a rare error of QEMU itself: a jump to a block that was gone.
   gather    When a program works and hardly needs new code any more, the blocks that run are translated once more, next to each
@@ -105,7 +108,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "sweep", "gather", "crc", "flags", "reasons", "tick", "again", "cores") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

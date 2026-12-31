@@ -208,11 +208,33 @@ int uwp_env(const char *name, char *out, int cap)
     return i;
 }
 
-void uwp_pin_vcpu(int index)
+/* The other threads of the app (screen, graphics, sound, disks, those of Direct3D) stay off the processors of the virtual CPUs, if there
+   are as many left.  Most of them have a higher priority: in a game the graphics thread sat on one of these processors for a quarter of
+   its time, and the virtual CPU there had to wait. */
+__declspec(dllimport) unsigned long long __stdcall VirtualQuery(const void *, void *, unsigned long long);
+__declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *);
+
+static void pin_others(int cpus)
+{
+    int (__stdcall *set)(void *, const unsigned long *, unsigned long) = NULL;
+    struct { void *base, *module; unsigned long long rest[4]; } where = { 0 };      /* MEMORY_BASIC_INFORMATION */
+    char e[8];
+    int ok;
+
+    if (cpus <= 0 || pin_count < 2 * cpus || (uwp_env("UWP_PIN_OTHERS", e, sizeof e) && e[0] == '0')) return;
+    /* Not linked, or the engine would not start at all where it is missing.  It is where the function for one thread is. */
+    if (VirtualQuery((void *)SetThreadSelectedCpuSets, &where, sizeof where) && where.module)
+        *(void **)&set = GetProcAddress(where.module, "SetProcessDefaultCpuSets");
+    ok = set && set(GetCurrentProcess(), pin_ids + cpus, pin_count - cpus);
+    fprintf(stderr, "uwp_pin: all other threads stay on the other %d processors: %s\n", pin_count - cpus, ok ? "yes" : set ? "refused" : "not known here");
+}
+
+/* @cpus: how many virtual CPUs there are */
+void uwp_pin_vcpu(int index, int cpus)
 {
     char e[8];
     if (!uwp_env("UWP_PIN_CPUS", e, sizeof e) || e[0] != '1') return;
-    if (__sync_bool_compare_and_swap(&pin_state, 0, 1)) { pin_read_sets(); __sync_synchronize(); pin_state = 2; }
+    if (__sync_bool_compare_and_swap(&pin_state, 0, 1)) { pin_read_sets(); pin_others(cpus); __sync_synchronize(); pin_state = 2; }
     while (pin_state != 2) { }
     if (pin_count <= 0) { fprintf(stderr, "uwp_pin: no CPU sets to pin to, vCPU %d left to Windows\n", index); return; }
     unsigned long id = pin_ids[index % pin_count];

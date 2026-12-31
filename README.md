@@ -71,6 +71,8 @@ In the GPU modes Linux reports **OpenGL 3.0** by itself. There is nothing to set
 
 At every start the app also hands Linux a few settings for Steam and Proton, so there is nothing to type: `PROTON_USE_XALIA=0` and `GLIBC_TUNABLES=glibc.malloc.tcache_count=65535` (Steam does not close at "Install"). This works in systems with systemd 252 or newer, such as Linux Mint 22 and 27, Ubuntu 24.04 and Debian 12 and 13. They are in memory only (`/run/xbox-vm`). What you set yourself in `~/.profile` wins.
 
+It also tells Linux not to share out the time of the processors by groups of programs (`DisableControllers=cpu`, systemd 256 or newer, so Mint 27 and Debian 13). Waking a program is about a quarter cheaper then, and a Windows game does that thousands of times per second.
+
 Windows games with **Direct3D 9** hand their pictures straight to the graphics chip of the console, in Steam, in Lutris and in plain Wine, also without any setting. When Proton copies its own library for them, it gets a small one of the app, which loads the driver out of the app (`native/x3d`). This is much faster than the way through OpenGL. If a game looks wrong with it, turn off "Straight drawing for Windows games" in Settings: then Wine's own library draws with OpenGL, as before.
 
 Games with Direct3D 8 and DirectDraw go through Wine and OpenGL. Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.

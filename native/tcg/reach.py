@@ -4,7 +4,8 @@
 The table behind the generated code had 16384 entries for each address space, enough for 64 MB.  A game of 2006 walks
 through hundreds of MB for each picture: two of three accesses to another page threw away an entry that was needed soon
 after, and an access like that takes 150 to 350 ns in place of 30.  The table grows to 131072 entries now, if a program
-needs it (14 MB; only then, and only if there is memory): if it loses half as many entries as it has within 0.2 s.
+needs it (14 MB; only then, and only if there is memory): if it loses half as many entries as it has within a second, or
+0.2 s when memory is short.  (With 0.2 s for all, Skyrim stayed at 16384 entries and lost 32000 per second on each CPU.)
 
 Linux says often that addresses of a program have changed; then all entries are compared with the page tables (keep.py),
 and each time a sixteenth of them was thrown away to get rid of old ones.  That is done much less often now, and to make up for
@@ -71,6 +72,10 @@ typedef struct CPUTLBGroup {
     uint64_t looked, pushed, compares, compared;
 } CPUTLBCommon;
 """)])
+s = open(ROOT + "accel/tcg/cputlb.c").read()
+if "system/uwp-memory.h" not in s:
+    s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#include "system/uwp-memory.h"\n', 1)
+    open(ROOT + "accel/tcg/cputlb.c", "w").write(s)
 sub("accel/tcg/cputlb.c", [
 (""" *   bits 0..14   vCPUs, the last one stands for all others and stays set
  *   bit  15      there are more places than recorded
@@ -125,8 +130,8 @@ QEMU_BUILD_BUG_ON(CPU_TLB_DYN_MAX_BITS > TLB_WRITER_BITS - 1);
 """, """    if (unlikely(desc->n_evicted > tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) / 2)) {
         int64_t now = get_clock();
 
-        /* ... if it loses them quickly.  If not, the memory is worth more. */
-        if (now - desc->evicted_since < 200 * SCALE_MS &&
+        /* ... if it loses them quickly: each one takes about a microsecond later on.  If not, the memory is worth more. */
+        if (now - desc->evicted_since < (uwp_memory_left() > 400 ? 1000 : 200) * SCALE_MS &&
             tlb_n_entries(&tlb->f[TLB_F(mmu_idx)]) < 1 << CPU_TLB_DYN_MAX_BITS) {
             tlb_mmu_grow(cpu, desc, &tlb->f[TLB_F(mmu_idx)]);
         }
