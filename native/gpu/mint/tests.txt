@@ -1,3 +1,3 @@
-# Firefox and Steam stay open during a big game: normal and with ahead
-turbo|900|after2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
-turbo|900|after2-ahead.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+# reads from the disk, starts with nothing in memory: #98 and the new engine
+turbo|900|disk.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+quick|900|disk.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
