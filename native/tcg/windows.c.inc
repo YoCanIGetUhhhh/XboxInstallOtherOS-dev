@@ -338,6 +338,33 @@ static void win_spot_line(unsigned steps)
         }
         fprintf(stderr, "time, the kernel of Windows (100%% is one CPU): %.0f%%, programs %.0f%%; it works at %s\n", 100.0 * win_looks_kernel / steps,
                 100.0 * (win_looks - win_looks_kernel) / steps, g->str);
+        /* The busiest places, 32 bytes each, with their code: most functions of Windows have no name here. */
+        g_string_truncate(g, 0);
+        for (int j = 0; j < 8; j++) {
+            char s[120];
+            uint8_t b[32];
+            int best = 0;
+
+            for (int i = 1; i < WIN_SPOTS; i++) {
+                best = win_spots[i].n > win_spots[best].n ? i : best;
+            }
+            if (win_spots[best].n * 50 < steps) {
+                break;
+            }
+            win_place(first_cpu, win_spots[best].at, s, sizeof(s));
+            g_string_append_printf(g, "%s%s %.1f%%", j ? ", " : "", s, 100.0 * win_spots[best].n / steps);
+            if (win_read(first_cpu, win_spots[best].at, b, sizeof(b))) {
+                g_string_append(g, " [");
+                for (int i = 0; i < sizeof(b); i++) {
+                    g_string_append_printf(g, "%02x", b[i]);
+                }
+                g_string_append(g, "]");
+            }
+            win_spots[best].n = 0;
+        }
+        if (g->len) {
+            fprintf(stderr, "time, the busiest places there: %s\n", g->str);
+        }
     }
     memset(win_spots, 0, sizeof(win_spots));
     win_looks = win_looks_kernel = 0;

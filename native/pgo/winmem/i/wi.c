@@ -43,7 +43,7 @@ static cpu cpus[CPUS]; static u8 kstacks[CPUS][THREADS][8192] __attribute__((ali
 static int ncpu = 1, npages; static volatile u32 up = 1, go, finished, printing, wrong_n; static u64 steps, seed0, what, longest;
 static inline cpu *me(void) { cpu *c; asm("movq %%gs:0, %0" : "=r"(c)); return c; }
 static u32 rnd(void) { cpu *c = me(); c->seed ^= c->seed << 13; c->seed ^= c->seed >> 7; c->seed ^= c->seed << 17; return c->seed >> 16; }
-static u64 next = 32ul << 20; static u64 page(void) { u64 p = next; next += PG; for (u64 *q = P2V(p), i = 0; i < 512; i++) q[i] = 0; return p; }
+static u64 next = 32ul << 20; static u64 page(void) { u64 p = PG; asm volatile("lock xaddq %0, %1" : "+r"(p), "+m"(next) :: "memory"); for (u64 *q = P2V(p), i = 0; i < 512; i++) q[i] = 0; return p; }
 
 /* ---- the threads: they only use general registers besides the functions */
 static u64 call(u64 op, u64 a, u64 b, u64 c) { u64 r; asm volatile("int $0x80" : "=a"(r) : "a"(op), "D"(a), "S"(b), "d"(c) : "memory"); return r; }
