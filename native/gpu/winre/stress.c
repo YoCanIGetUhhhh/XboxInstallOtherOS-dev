@@ -1,5 +1,6 @@
-/* stress.exe FOLDER [heavy|light|mix|memory|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also in FOLDER\\log.txt.
+/* stress.exe FOLDER [heavy|light|mix|memory|jit|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also in FOLDER\\log.txt.
    light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s.
+   jit: four more threads make new code all the time, run it and check what comes out (like browsers and .NET).
    memory: with six more programs that together need more memory than there is, so Windows takes pages away and writes them to its page file.
    x86_64-w64-mingw32-gcc -O2 -msse2 -mcx16 -static -s -o stress.exe stress.c -lgdi32 -luser32 -lwinmm */
 #define _WIN32_WINNT 0x0A00
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "jit.h"
 static volatile LONG64 n[8]; static volatile LONG bad; static char dir[MAX_PATH]; static char what[300];
 static void wrong(const char *s, long long a, long long b) { InterlockedIncrement(&bad); snprintf(what, sizeof what, "%s %lld %lld", s, a, b); }
 static volatile LONG light;     /* now */
@@ -142,6 +144,12 @@ static void costs(void)
     COST("4 KB of a file from memory", 100, { SetFilePointer(h, 0, 0, FILE_BEGIN); ReadFile(h, b, sizeof b, &got, 0); }); CloseHandle(h);
     COST("a program", 1, { STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char c[] = "cmd.exe /c exit 7"; if (CreateProcessA(0, c, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) { WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); } });
 }
+static jit J[4];
+static DWORD WINAPI jits(void *p)
+{
+    int k = (int)(size_t)p; jit *j = &J[k]; if (!jinit(j, 4096 << (k & 1), k % 3, 1234567 + k * 77)) { wrong("no memory for code", k, 0); return 0; }
+    for (uint64_t o = 0;; ) { uint32_t b = j->bad; jwork(j, 1 + k, 200000, 20000); InterlockedAdd64(&n[4], (LONG64)(j->made - o)); o = j->made; if (j->bad != b) { InterlockedIncrement(&bad); snprintf(what, sizeof what, "code: %s", j->what); } rest(100); }
+}
 int main(int argc, char **argv)
 {
     static const char *names[8] = { "sums", "handed over", "lists", "MB of files", "pages", "programs", "clock", "pictures" }; LONG64 old[8] = { 0 };
@@ -158,6 +166,7 @@ int main(int argc, char **argv)
     CreateThread(0, 0, cpu, 0, 0, 0); for (int i = 0; i < 2; i++) CreateThread(0, 0, ping, (void *)(size_t)i, 0, 0); SetEvent(ev[0]);
     for (int i = 0; i < 3; i++) CreateThread(0, 0, slist, 0, 0, 0); CreateThread(0, 0, files, 0, 0, 0); CreateThread(0, 0, pages, 0, 0, 0); CreateThread(0, 0, procs, 0, 0, 0);
     for (int i = 0; i < 2; i++) CreateThread(0, 0, clocks, 0, 0, 0); CreateThread(0, 0, draw, 0, 0, 0);
+    if (!strcmp(mode, "jit")) for (int i = 0; i < 4; i++) CreateThread(0, 0, jits, (void *)(size_t)i, 0, 0);
     ULONGLONG t0 = GetTickCount64();
     for (int r = 1;; r++) {
         char l[600]; int k = 0; Sleep(10000);

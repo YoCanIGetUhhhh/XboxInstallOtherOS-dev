@@ -1,7 +1,5 @@
 # name seconds engine CPUs VAR=value ... ; the next on the same machine
-costT 220 turbo 3 MODE=heavy EVERY=60;costQ 220 quick 3 MODE=heavy EVERY=60 UWP_WINDOWS=1;costT2 220 turbo 3 MODE=heavy EVERY=60;costQ2 220 quick 3 MODE=heavy EVERY=60 UWP_WINDOWS=1;costQ3 220 quick 3 MODE=heavy EVERY=60;costQ4 220 quick 3 MODE=heavy EVERY=60 UWP_LEVEL=0
-crash 260 quick 3 MODE=crash UWP_WINDOWS=1 EVERY=5
-mouse 5400 turbo 3 MODE=light HAND=1 EVERY=20
-mouse2 5400 turbo 3 MODE=mix HAND=2 EVERY=20
-winq 5400 quick 3 MODE=mix UWP_WINDOWS=1 HAND=2 EVERY=20
-winqm 5400 quick 3 MODE=memory UWP_WINDOWS=1 EVERY=20
+costA 200 quick 3 MODE=heavy EVERY=20 UWP_WINDOWS=1;costB 200 turbo 3 MODE=heavy EVERY=20;costC 200 quick 3 MODE=heavy EVERY=20 UWP_WINDOWS=1;crash 260 quick 3 MODE=crash UWP_WINDOWS=1 EVERY=5
+jit 3600 quick 3 MODE=jit UWP_WINDOWS=1 EVERY=20
+mixn 3600 quick 3 MODE=mix UWP_WINDOWS=1 HAND=1 EVERY=20
+memn 3600 quick 3 MODE=memory UWP_WINDOWS=1 EVERY=20
