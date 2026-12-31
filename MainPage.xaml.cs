@@ -753,6 +753,52 @@ namespace XboxVmHost
         // Disk type: 0 = IDE (the old safe way), 1 = virtio (faster), 2 = virtio with unsafe cache (fast installs only).
         private static readonly string[] DiskModeNames = { "IDE (safe)", "Virtio (fast)", "Virtio, fast install (unsafe)" };
         private static string DiskModeCfgPath { get { return OwnCfg("diskmode.cfg"); } }
+
+        // Windows has no drivers for the devices that are made for virtual PCs (virtio): its installer finds no disk and Windows no
+        // network. A machine for Windows gets what is in old real PCs instead: an IDE disk, an Intel network card and a clock with
+        // the local time. (The mouse: see qemu_dll_mouse_wish().) windows.cfg says that the machine is one of these.
+        private static string WindowsCfgPath { get { return OwnCfg("windows.cfg"); } }
+        private static bool ForWindows { get { try { return File.Exists(WindowsCfgPath); } catch { return false; } } }
+
+        // Is the machine for Windows? The ISO file says so while the disk is empty, later the start of the disk.
+        private static void SeeWindows(string iso)
+        {
+            try
+            {
+                bool empty = NothingToStart(DiskPath), windows = empty ? iso != null && WindowsIso(iso) : VmDiskMode == 0 && WindowsDisk(DiskPath);
+                if (windows && !ForWindows)
+                {
+                    if (empty) File.Delete(DiskModeCfgPath);
+                    File.WriteAllText(WindowsCfgPath, "1");
+                }
+                else if (!windows && empty && iso != null) File.Delete(WindowsCfgPath);
+            }
+            catch { }
+        }
+
+        private static bool WindowsIso(string path)
+        {
+            // Where a CD says who made it. Microsoft's program for ISO files writes its name there, also for changed versions of Windows.
+            string s = StartText(path, 0x8000, 2048).ToUpperInvariant(), name = Path.GetFileName(path).ToLowerInvariant();
+            return s.Contains("MICROSOFT") || s.Contains("CDIMAGE") || s.Contains("OSCDIMG") || name.StartsWith("win1") || name.StartsWith("win7") || name.StartsWith("win8") || name.StartsWith("windows");
+        }
+
+        // The program at the start of a disk with Windows has this text; the one of Linux (GRUB) does not.
+        private static bool WindowsDisk(string path) { return StartText(path, 0, 512).Contains("Error loading operating system"); }
+
+        private static string StartText(string path, int at, int size)
+        {
+            var b = new byte[size];
+            int n = 0, got;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                fs.Seek(at, SeekOrigin.Begin);
+                while (n < size && (got = fs.Read(b, n, size - n)) > 0) n += got;
+            }
+            var sb = new StringBuilder();
+            for (int i = 0; i < n; i++) sb.Append(b[i] >= 32 && b[i] < 127 ? (char)b[i] : ' ');
+            return sb.ToString();
+        }
         private static int VmDiskMode
         {
             get
@@ -763,7 +809,7 @@ namespace XboxVmHost
                     if (File.Exists(DiskModeCfgPath) && int.TryParse(File.ReadAllText(DiskModeCfgPath).Trim(), out v) && v >= 0 && v < DiskModeNames.Length) return v;
                 }
                 catch { }
-                return 1;   // Virtio (fast) is the default from 1.2.61
+                return ForWindows ? 0 : 1;   // Virtio (fast) is the default from 1.2.61
             }
         }
 
@@ -1604,6 +1650,7 @@ namespace XboxVmHost
             if (OldQcow2Refused()) return;
             if (NothingToStart(DiskPath) && !await StartWithoutLoader()) return;
             if (!await ConfirmDiscardState()) return;
+            SeeWindows(null);
             var extra = new List<string>();
             AddDisk(extra, DiskPath, 0, true);
             extra.AddRange(new string[] { "-boot", "order=c" });
@@ -1658,6 +1705,7 @@ namespace XboxVmHost
             if (now != null && now.Iso != iso.Name) { now.Iso = iso.Name; SaveMachines(all); }
             if (OldQcow2Refused()) return;
             if (!await ConfirmDiscardState()) return;
+            SeeWindows(iso.FullName);
             var extra = new List<string>();
             bool haveDisk = DiskExists(DiskPath);
             if (haveDisk) AddDisk(extra, DiskPath, 0, false);
@@ -1737,7 +1785,7 @@ namespace XboxVmHost
                 nd += ",hostfwd=tcp::2222-:22";
                 Log("PC access: port 2222 on this Xbox goes to port 22 (SSH) inside Linux.");
             }
-            extra.AddRange(new string[] { "-netdev", nd, "-device", "virtio-net-pci,netdev=n0,romfile=,addr=0x10" });
+            extra.AddRange(new string[] { "-netdev", nd, "-device", (ForWindows ? "e1000" : "virtio-net-pci") + ",netdev=n0,romfile=,addr=0x10" });
         }
 
         private void AddMemValve(List<string> extra)
@@ -1763,6 +1811,7 @@ namespace XboxVmHost
             try
             {
                 File.Delete(path);
+                if (ForWindows) return;
                 if (AreaFree(InDev(path)) < 2 * SwapBytes) { _swapNote = "No extra room for the memory of Linux: less than " + (2 * SwapBytes >> 30) + " GB are free."; return; }
                 if (!CreateRawDisk(path, SwapBytes)) { File.Delete(path); _swapNote = "No extra room for the memory of Linux: this storage does not allow files that grow."; return; }
                 var h = new byte[4096];     // what "mkswap" writes in Linux
@@ -1820,6 +1869,7 @@ namespace XboxVmHost
             _vmDev = InDev(DiskPath);
             Log("Storage: the machine is on the " + AreaName(_vmDev) + "; App storage " + AreaText(false) + " free" + (DevOk ? ", Dev storage " + AreaText(true) + " free" : ", Dev storage not used: " + _devWhy));
             if (_swapNote != "") Log(_swapNote);
+            if (ForWindows) Log("This machine is for Windows, which has no drivers for the faster devices: it gets an IDE disk, an Intel network card and a PS/2 mouse.");
             DisableQemuButtons();
             InitVm();
 
@@ -1846,6 +1896,7 @@ namespace XboxVmHost
                 "-monitor", "none", "-serial", "none",
                 "-smbios", "type=11,value=" + GuestSettings()
             });
+            if (ForWindows) list.AddRange(new string[] { "-rtc", "base=localtime" });
             // "GPU": virtual graphics card (Virgl) drawn by the Xbox GPU through ANGLE (Direct3D 11). Everything else keeps the plain card.
             if (VmScreen.StartsWith("GPU"))
             {

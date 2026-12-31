@@ -49,6 +49,7 @@ New-Item -ItemType Directory -Force $ls | Out-Null
 Sparse 'vmdisk.img' 10 "PRETTY_NAME=`"Debian GNU/Linux 13 (trixie)`"`nNAME=`"Debian GNU/Linux`"`n" 3123456789
 Sparse 'VM2.img' 20 "linux /minios/boot/vmlinuz" 777777777
 Sparse 'minios-bookworm-flux-minimum-amd64-5.1.1.iso' 1 '' 0; (Get-Item "$ls\minios-bookworm-flux-minimum-amd64-5.1.1.iso").LastWriteTime = '2026-10-20'
+if ($env:PART -eq '11') { Sparse 'Win10_22H2_English_x64v1.iso' 5 'MICROSOFT CORPORATION' 33086 }
 if ($env:ISO) { curl.exe -sSL -o "$ls\linuxmint-27-xfce-64bit.iso" $env:ISO; Say "ISO: $((Get-Item "$ls\linuxmint-27-xfce-64bit.iso").Length)" }
 foreach ($f in 'ram.cfg', 'ram-2.cfg') { [IO.File]::WriteAllText("$ls\$f", '3072') }; [IO.File]::WriteAllText("$ls\tb.cfg", '512'); [IO.File]::WriteAllText("$ls\net.on", '')
 if ($env:PART -eq '4') { New-Item -ItemType Directory -Force 'D:\DevelopmentFiles' | Out-Null; icacls 'D:\DevelopmentFiles' /grant '*S-1-15-2-1:(OI)(CI)F' | Out-Null; $z = [IO.File]::Open("$ls\VM2.img", 'Open', 'ReadWrite'); $z.Position = 1GB; $bb = New-Object byte[] (64MB); $bb[5] = 7; for ($k = 0; $k -lt 160; $k++) { $z.Write($bb, 0, $bb.Length) }; $z.Close(); Say "VM2 filled" }
@@ -63,6 +64,7 @@ if ($env:PART -eq '6') { . "$PSScriptRoot\part6.ps1"; exit 0 }
 if ($env:PART -eq '7') { . "$PSScriptRoot\part7.ps1"; exit 0 }
 if ($env:PART -eq '8') { . "$PSScriptRoot\part8.ps1"; exit 0 }
 if ($env:PART -eq '9') { . "$PSScriptRoot\part9.ps1"; exit 0 }
+if ($env:PART -eq '11') { . "$PSScriptRoot\part11.ps1"; exit 0 }
 if ($env:PART -eq '10') { . "$PSScriptRoot\part10.ps1"; exit 0 }
 if ($env:PART -eq '5') { . "$PSScriptRoot\part5.ps1"; exit 0 }
 if ($env:PART -eq '4') { . "$PSScriptRoot\part4.ps1"; exit 0 }

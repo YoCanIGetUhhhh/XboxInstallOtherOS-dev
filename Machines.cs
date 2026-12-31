@@ -427,6 +427,7 @@ namespace XboxVmHost
                 File.Delete(path);
                 string media = Local(m.Slot == 1 ? "media.img" : "media-" + m.Slot + ".img");
                 if (File.Exists(media)) File.Delete(media);
+                File.Delete(OwnCfgOf("windows.cfg", m.Slot));
                 if (m.Slot != 1) { foreach (string f in OwnCfgs) File.Delete(OwnCfgOf(f, m.Slot)); File.Delete(OwnCfgOf("own.cfg", m.Slot)); }
                 MachineMsg.Text = m.Title + " is deleted. Free now: " + AreaText(dev) + " on the " + AreaName(dev) + ".";
             }
@@ -518,7 +519,8 @@ namespace XboxVmHost
         private static int NeedsGb(string iso)
         {
             string s = iso.ToLowerInvariant();
-            return s.Contains("linuxmint") || s.Contains("lmde") ? 20 : s.Contains("ubuntu") ? 25 : 0;
+            return s.Contains("linuxmint") || s.Contains("lmde") ? 20 : s.Contains("ubuntu") ? 25 :
+                   s.StartsWith("win11") || s.Contains("windows_11") || s.Contains("windows11") ? 64 : s.StartsWith("win") ? 20 : 0;
         }
 
         private string SizeHint()
