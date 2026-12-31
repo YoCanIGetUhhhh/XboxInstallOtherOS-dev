@@ -94,45 +94,45 @@ static void far_init(void)
     }
 }
 
-static inline FarHead *far_head(const CPUTLBFar *far, unsigned n)
+static inline FarHead *far_head(const CPUTLBFar *fars, unsigned n)
 {
-    return &far->block[(n - 1) / FAR_BLOCK]->head[(n - 1) % FAR_BLOCK];
+    return &fars->block[(n - 1) / FAR_BLOCK]->head[(n - 1) % FAR_BLOCK];
 }
 
-static inline CPUTLBGroup *far_group(const CPUTLBFar *far, unsigned n)
+static inline CPUTLBGroup *far_group(const CPUTLBFar *fars, unsigned n)
 {
-    return &far->block[(n - 1) / FAR_BLOCK]->group[(n - 1) % FAR_BLOCK];
+    return &fars->block[(n - 1) / FAR_BLOCK]->group[(n - 1) % FAR_BLOCK];
 }
 
-static inline unsigned far_find(const CPUTLBFar *far, uint64_t region)
+static inline unsigned far_find(const CPUTLBFar *fars, uint64_t region)
 {
-    unsigned n = far->first[region % FAR_BUCKETS];
+    unsigned n = fars->first[region % FAR_BUCKETS];
 
-    while (n && far_head(far, n)->region != region) {
-        n = far_head(far, n)->next;
+    while (n && far_head(fars, n)->region != region) {
+        n = far_head(fars, n)->next;
     }
     return n;
 }
 
 /* Group @n has no pages any more. */
-static void far_release(CPUTLBFar *far, unsigned n)
+static void far_release(CPUTLBFar *fars, unsigned n)
 {
-    FarHead *h = far_head(far, n);
-    unsigned before = 0, k = far->first[h->region % FAR_BUCKETS];
+    FarHead *h = far_head(fars, n);
+    unsigned before = 0, k = fars->first[h->region % FAR_BUCKETS];
 
     while (k != n) {
         before = k;
-        k = far_head(far, k)->next;
+        k = far_head(fars, k)->next;
     }
     if (before) {
-        far_head(far, before)->next = h->next;
+        far_head(fars, before)->next = h->next;
     } else {
-        far->first[h->region % FAR_BUCKETS] = h->next;
+        fars->first[h->region % FAR_BUCKETS] = h->next;
     }
-    h->next = far->free;
-    far->free = n;
-    far->any[n / 64] &= ~(1ull << (n % 64));
-    far->count--;
+    h->next = fars->free;
+    fars->free = n;
+    fars->any[n / 64] &= ~(1ull << (n % 64));
+    fars->count--;
 }
 
 /* Generated code does not find these pages any more. */
@@ -152,36 +152,36 @@ static void far_empty(CPUTLBDesc *desc, FarHead *h, uint64_t which)
 
 static void far_gone_locked(CPUTLBDesc *desc, unsigned n, uint64_t which)
 {
-    FarHead *h = far_head(desc->far, n);
+    FarHead *h = far_head(desc->fars, n);
 
     far_empty(desc, h, which);
     if (!(h->rd | h->wr)) {
-        far_release(desc->far, n);
+        far_release(desc->fars, n);
     }
 }
 
 /* All pages in @page...@page | ~@mask */
 static void far_drop_locked(CPUTLBDesc *desc, vaddr page, vaddr mask)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
     uint64_t region = page >> (TARGET_PAGE_BITS + TLB_GROUP_BITS);
     unsigned n;
 
     if (likely(mask == -1)) {
-        n = far_find(far, region);
+        n = far_find(fars, region);
         if (n) {
             uint64_t bit = 1ull << ((page >> TARGET_PAGE_BITS) % 64);
 
-            if ((far_head(far, n)->rd | far_head(far, n)->wr) & bit) {
+            if ((far_head(fars, n)->rd | far_head(fars, n)->wr) & bit) {
                 far_gone_locked(desc, n, bit);
             }
         }
         return;
     }
-    for (int i = 0; i < ARRAY_SIZE(far->any); i++) {
-        for (uint64_t any = far->any[i]; any; any &= any - 1) {
+    for (int i = 0; i < ARRAY_SIZE(fars->any); i++) {
+        for (uint64_t any = fars->any[i]; any; any &= any - 1) {
             n = i * 64 + ctz64(any);
-            if (!((far_head(far, n)->region ^ region) & (mask >> (TARGET_PAGE_BITS + TLB_GROUP_BITS)))) {
+            if (!((far_head(fars, n)->region ^ region) & (mask >> (TARGET_PAGE_BITS + TLB_GROUP_BITS)))) {
                 far_gone_locked(desc, n, -1);
             }
         }
@@ -190,73 +190,73 @@ static void far_drop_locked(CPUTLBDesc *desc, vaddr page, vaddr mask)
 
 static void far_clear_locked(CPUTLBDesc *desc)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
 
-    if (!far->n) {
+    if (!fars->n) {
         return;
     }
-    for (int i = 0; i < ARRAY_SIZE(far->any); i++) {
-        for (uint64_t any = far->any[i]; any; any &= any - 1) {
-            far_empty(desc, far_head(far, i * 64 + ctz64(any)), -1);
+    for (int i = 0; i < ARRAY_SIZE(fars->any); i++) {
+        for (uint64_t any = fars->any[i]; any; any &= any - 1) {
+            far_empty(desc, far_head(fars, i * 64 + ctz64(any)), -1);
         }
-        far->any[i] = 0;
+        fars->any[i] = 0;
     }
-    memset(far->first, 0, sizeof(far->first));
-    far->n = far->count = far->free = far->hand = 0;
+    memset(fars->first, 0, sizeof(fars->first));
+    fars->n = fars->count = fars->free = fars->hand = 0;
 }
 
 /* The oldest group goes (nearly: those that were free are used first). */
 static void far_oldest_locked(CPUTLBDesc *desc)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
 
     do {
-        far->hand = far->hand % far->n + 1;
-    } while (!(far->any[far->hand / 64] >> (far->hand % 64) & 1));
-    far_gone_locked(desc, far->hand, -1);
+        fars->hand = fars->hand % fars->n + 1;
+    } while (!(fars->any[fars->hand / 64] >> (fars->hand % 64) & 1));
+    far_gone_locked(desc, fars->hand, -1);
 }
 
 /* The entry @te goes.  True: generated code still finds its page. */
 static bool far_keep_locked(CPUTLBDesc *desc, const CPUTLBEntry *te, const CPUTLBEntryFull *full)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
     bool rd = flat_entry_ok(te, te->addr_read), wr = flat_entry_ok(te, te->addr_write);
     uint64_t page = rd ? te->addr_read : te->addr_write, region = page >> TLB_GROUP_BITS, bit = 1ull << (page % 64);
     CPUTLBGroup *g;
     FarHead *h;
     unsigned n;
 
-    if (!far || !(rd | wr) || !full->extra.x86.plain || full->scope != TLB_SCOPE_USER || page >= FLAT_HALF) {
+    if (!fars || !(rd | wr) || !full->extra.x86.plain || full->scope != TLB_SCOPE_USER || page >= FLAT_HALF) {
         return false;
     }
-    n = far_find(far, region);
+    n = far_find(fars, region);
     if (!n) {
-        if (!far->free && far->n == far->blocks * FAR_BLOCK) {
-            far->want = far->blocks < FAR_BLOCKS;
-            if (!far->n) {
+        if (!fars->free && fars->n == fars->blocks * FAR_BLOCK) {
+            fars->want = fars->blocks < FAR_BLOCKS;
+            if (!fars->n) {
                 return false;
             }
             far_oldest_locked(desc);
         }
-        n = far->free;
+        n = fars->free;
         if (n) {
-            far->free = far_head(far, n)->next;
+            fars->free = far_head(fars, n)->next;
         } else {
-            n = ++far->n;
+            n = ++fars->n;
         }
-        h = far_head(far, n);
+        h = far_head(fars, n);
         h->region = region;
         h->rd = h->wr = 0;
-        h->next = far->first[region % FAR_BUCKETS];
-        far->first[region % FAR_BUCKETS] = n;
-        far->any[n / 64] |= 1ull << (n % 64);
-        far->count++;
-        g = far_group(far, n);
+        h->next = fars->first[region % FAR_BUCKETS];
+        fars->first[region % FAR_BUCKETS] = n;
+        fars->any[n / 64] |= 1ull << (n % 64);
+        fars->count++;
+        g = far_group(fars, n);
         g->region = region;
         g->global = g->rights = 0;
     }
-    h = far_head(far, n);
-    g = far_group(far, n);
+    h = far_head(fars, n);
+    g = far_group(fars, n);
     g->pte[page % 64] = full->extra.x86.pte;
     g->rights |= full->extra.x86.bits & TLB_CHECK_RIGHTS;
     h->rd = rd ? h->rd | bit : h->rd & ~bit;
@@ -267,26 +267,26 @@ static bool far_keep_locked(CPUTLBDesc *desc, const CPUTLBEntry *te, const CPUTL
 /* Compare all with the page tables, see tlb_recheck_locked().  @turn: these pages go, whatever they are. */
 static void far_recheck_locked(CPUState *cpu, CPUTLBDesc *desc, uint64_t turn)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
     int64_t now = cpu_get_host_ticks();
 
-    far->credit = MIN(far->credit + (now - far->then) / FAR_TICKS, 2 * FAR_GROUPS);
-    far->then = now;
-    while (far->count && far->count > MAX(far->credit, 16)) {
+    fars->credit = MIN(fars->credit + (now - fars->then) / FAR_TICKS, 2 * FAR_GROUPS);
+    fars->then = now;
+    while (fars->count && fars->count > MAX(fars->credit, 16)) {
         far_oldest_locked(desc);
     }
-    far->credit -= far->count;
+    fars->credit -= fars->count;
 
-    for (int i = 0; i < ARRAY_SIZE(far->any); i++) {
-        for (uint64_t any = far->any[i]; any; any &= any - 1) {
+    for (int i = 0; i < ARRAY_SIZE(fars->any); i++) {
+        for (uint64_t any = fars->any[i]; any; any &= any - 1) {
             unsigned n = i * 64 + ctz64(any);
-            FarHead *h = far_head(far, n);
-            CPUTLBGroup *g = far_group(far, n);
+            FarHead *h = far_head(fars, n);
+            CPUTLBGroup *g = far_group(fars, n);
             uint64_t differ;
 
             g->used = h->rd | h->wr;
             if (unlikely(!g->used)) {
-                far_release(far, n);
+                far_release(fars, n);
                 continue;
             }
             cpu->neg.tlb.c.compared += ctpop64(g->used);
@@ -304,7 +304,7 @@ static void far_recheck_locked(CPUState *cpu, CPUTLBDesc *desc, uint64_t turn)
 /* Nobody may write directly to @length bytes from @start of the host's memory on.  @which: the pages in question */
 static void far_reset_group_locked(CPUTLBDesc *desc, unsigned n, uint64_t which, uintptr_t start, uintptr_t length, bool note)
 {
-    FarHead *h = far_head(desc->far, n);
+    FarHead *h = far_head(desc->fars, n);
     int64_t first = h->region << TLB_GROUP_BITS;
 
     for (uint64_t u = h->wr & which; u; u &= u - 1) {
@@ -323,10 +323,10 @@ static void far_reset_group_locked(CPUTLBDesc *desc, unsigned n, uint64_t which,
 
 static void far_reset_all_locked(CPUTLBDesc *desc, uintptr_t start, uintptr_t length)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
 
-    for (int i = 0; i < ARRAY_SIZE(far->any); i++) {
-        for (uint64_t any = far->any[i]; any; any &= any - 1) {
+    for (int i = 0; i < ARRAY_SIZE(fars->any); i++) {
+        for (uint64_t any = fars->any[i]; any; any &= any - 1) {
             far_reset_group_locked(desc, i * 64 + ctz64(any), -1, start, length, true);
         }
     }
@@ -335,12 +335,12 @@ static void far_reset_all_locked(CPUTLBDesc *desc, uintptr_t start, uintptr_t le
 /* The same if the lowest bits of the address are known: @rec is from tlb_writers. */
 static void far_reset_places_locked(CPUTLBDesc *desc, uint64_t rec, uintptr_t start, uintptr_t length)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
 
     for (rec >>= TLB_WRITER_FIRST; rec; rec >>= TLB_WRITER_BITS) {
         uint64_t place = (rec & TLB_WRITER_PLACE) - 1;
 
-        for (unsigned n = far->first[place / 64 % FAR_BUCKETS]; n; n = far_head(far, n)->next) {
+        for (unsigned n = fars->first[place / 64 % FAR_BUCKETS]; n; n = far_head(fars, n)->next) {
             far_reset_group_locked(desc, n, 1ull << (place % 64), start, length, false);
         }
     }
@@ -349,49 +349,49 @@ static void far_reset_places_locked(CPUTLBDesc *desc, uint64_t rec, uintptr_t st
 /* Before a new entry, without the lock: is there room for the pages that have to go? */
 static void far_more(CPUState *cpu, CPUTLBDesc *desc)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
     FarBlock *b;
 
-    if (!far) {
-        far = g_try_new0(CPUTLBFar, 1);
-        if (!far) {
+    if (!fars) {
+        fars = g_try_new0(CPUTLBFar, 1);
+        if (!fars) {
             return;
         }
-        far->then = cpu_get_host_ticks();
-        UWP_MEM_ADD(TLB, sizeof(*far));
+        fars->then = cpu_get_host_ticks();
+        UWP_MEM_ADD(TLB, sizeof(*fars));
         qemu_spin_lock(&cpu->neg.tlb.c.lock);
-        desc->far = far;
+        desc->fars = fars;
         qemu_spin_unlock(&cpu->neg.tlb.c.lock);
     }
-    far->want = false;
-    if (far->blocks == FAR_BLOCKS || (far->blocks && uwp_memory_left() < 150)) {
+    fars->want = false;
+    if (fars->blocks == FAR_BLOCKS || (fars->blocks && uwp_memory_left() < 150)) {
         return;
     }
     b = g_try_new(FarBlock, 1);
     if (b) {
         UWP_MEM_ADD(TLB, sizeof(*b));
-        far->block[far->blocks] = b;
-        qatomic_store_release(&far->blocks, far->blocks + 1);
+        fars->block[fars->blocks] = b;
+        qatomic_store_release(&fars->blocks, fars->blocks + 1);
     }
 }
 
 /* The table is empty, and for another program now. */
 static void far_free(CPUState *cpu, CPUTLBDesc *desc)
 {
-    CPUTLBFar *far = desc->far;
+    CPUTLBFar *fars = desc->fars;
 
-    if (!far) {
+    if (!fars) {
         return;
     }
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
     far_clear_locked(desc);
-    desc->far = NULL;
+    desc->fars = NULL;
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
-    for (unsigned i = 0; i < far->blocks; i++) {
-        g_free(far->block[i]);
+    for (unsigned i = 0; i < fars->blocks; i++) {
+        g_free(fars->block[i]);
     }
-    UWP_MEM_ADD(TLB, -(int64_t)(sizeof(*far) + far->blocks * sizeof(FarBlock)));
-    g_free(far);
+    UWP_MEM_ADD(TLB, -(int64_t)(sizeof(*fars) + fars->blocks * sizeof(FarBlock)));
+    g_free(fars);
 }
 '''
 
@@ -400,7 +400,7 @@ print("far: accel/tcg/far.c.inc OK")
 
 sub("include/hw/core/cpu.h", [("""    /* One bit for the host pages that entries may allow to write to directly: see tlb_wr_hash() */
 #define TLB_WR_BITS 14
-""", """    struct CPUTLBFar *far;      /* pages that generated code finds without an entry: see far.c.inc */
+""", """    struct CPUTLBFar *fars;      /* pages that generated code finds without an entry: see far.c.inc */
     /* One bit for the host pages that entries may allow to write to directly: see tlb_wr_hash() */
 #define TLB_WR_BITS 14
 """), ("""    uint64_t pushed_low, pushed_kernel;         /* of @pushed: programs with 32 bits (below 4 GB), the kernel */
@@ -417,7 +417,7 @@ typedef struct CPUTLBFar CPUTLBFar;
 {
 """, """static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
 {
-    if (desc->far) {
+    if (desc->fars) {
         far_clear_locked(desc);
     }
 """), ("""    void *full = desc->fulltlb, *check = desc->check;
@@ -462,7 +462,7 @@ typedef struct CPUTLBFar CPUTLBFar;
                 }
             }
         }
-        if (desc->far && desc->far->count) {
+        if (desc->fars && desc->fars->count) {
             far_recheck_locked(cpu, desc, turn);
         }
 """), ("""    memset(desc->vtable, -1, sizeof(desc->vtable));
@@ -470,7 +470,7 @@ typedef struct CPUTLBFar CPUTLBFar;
     for (int i = 0; i < ARRAY_SIZE(desc->local); i++) {
 """, """    memset(desc->vtable, -1, sizeof(desc->vtable));
     desc->vindex = 0;
-    if (desc->far) {
+    if (desc->fars) {
         far_clear_locked(desc);
     }
     for (int i = 0; i < ARRAY_SIZE(desc->local); i++) {
@@ -480,7 +480,7 @@ typedef struct CPUTLBFar CPUTLBFar;
 """, """    for (k = 0; k < CPU_VTLB_SIZE; k++) {
         tlb_flush_entry_mask_locked(d, &d->vtable[k], page, mask);
     }
-    if (d->far) {
+    if (d->fars) {
         far_drop_locked(d, page, mask);
     }
 """), ("""        tlb_reset_dirty_range_locked(desc, &desc->vtable[i], start, length);
@@ -489,7 +489,7 @@ typedef struct CPUTLBFar CPUTLBFar;
 """, """        tlb_reset_dirty_range_locked(desc, &desc->vtable[i], start, length);
         tlb_wr_keep(desc, &desc->vtable[i]);
     }
-    if (desc->far) {
+    if (desc->fars) {
         far_reset_all_locked(desc, start, length);
     }
 """), ("""    size_t mask = tlb_n_entries(fast) - 1;
@@ -497,7 +497,7 @@ typedef struct CPUTLBFar CPUTLBFar;
     for (rec >>= TLB_WRITER_FIRST; rec; rec >>= TLB_WRITER_BITS) {
 """, """    size_t mask = tlb_n_entries(fast) - 1;
 
-    if (desc->far) {
+    if (desc->fars) {
         far_reset_places_locked(desc, rec, start, length);
     }
     for (rec >>= TLB_WRITER_FIRST; rec; rec >>= TLB_WRITER_BITS) {
@@ -513,7 +513,7 @@ typedef struct CPUTLBFar CPUTLBFar;
         desc->n_evicted = 0;
         desc->evicted_since = now;
     }
-    if (desc->far ? desc->far->want : far_on && (mmu_idx == 2 || mmu_idx == 3) && desc->flat[0] && desc->n_evicted > far_first) {
+    if (desc->fars ? desc->fars->want : far_on && (mmu_idx == 2 || mmu_idx == 3) && desc->flat[0] && desc->n_evicted > far_first) {
         far_more(cpu, desc);
     }
 """), ("""        /* Evict the old entry into the victim tlb.  */
