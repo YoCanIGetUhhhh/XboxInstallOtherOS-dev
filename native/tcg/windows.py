@@ -163,7 +163,8 @@ static bool windows_wrmsr(CPUX86State *env, uint32_t reg, uint64_t val)
     switch (reg) {
     case 0x40000000:            /* HV_X64_MSR_GUEST_OS_ID */
         win_os = val;
-        qatomic_set(&x86_windows_dispatch, 0);          /* Windows starts: its programs are at new addresses */
+        qatomic_set(&x86_windows_dispatch, 0);          /* Windows starts: everything is at new addresses */
+        qatomic_inc(&x86_windows_starts);
         qatomic_set(&x86_windows_watch, val != 0);
         return true;
     case 0x40000001:            /* HV_X64_MSR_HYPERCALL */
@@ -312,6 +313,7 @@ bool x86_for_windows(void);
 void x86_windows_stopped(CPUX86State *env, const uint64_t error[5]);
 void x86_windows_time_start(CPUX86State *env);
 extern bool x86_windows_watch;
+extern unsigned x86_windows_starts;
 extern uint64_t x86_windows_dispatch;
 void x86_windows_enter(CPUX86State *env, unsigned reason);
 void x86_windows_exception(CPUX86State *env);

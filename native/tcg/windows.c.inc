@@ -8,6 +8,8 @@
  * if it points into a driver and there is a call instruction before it.
  */
 
+unsigned x86_windows_starts;            /* how often Windows has started */
+
 typedef struct WinDriver {
     uint64_t base;
     uint32_t size, names, nr_names, nr_funcs;       /* the names of its functions, for the kernel itself */
@@ -46,15 +48,51 @@ static bool win_read(CPUState *cs, uint64_t at, void *to, size_t len)
     return true;
 }
 
+/*
+ * The functions with names.  A driver may have thrown away this part of its file when it was ready, and something else can be there
+ * now: every number has to make sense.
+ */
+static void win_exports(CPUState *cs, WinDriver *d, uint32_t at)
+{
+    uint8_t dir[40];
+    uint32_t funcs, names, f, n, o;
+
+    d->nr_funcs = d->nr_names = 0;
+    if (!at || at >= d->size || !win_read(cs, d->base + at, dir, sizeof(dir))) {
+        return;
+    }
+    funcs = ldl_le_p(dir + 20);
+    names = ldl_le_p(dir + 24);
+    f = ldl_le_p(dir + 28);
+    n = ldl_le_p(dir + 32);
+    o = ldl_le_p(dir + 36);
+    if (ldl_le_p(dir) || !funcs || funcs > 20000 || names > funcs || f >= d->size || n >= d->size || o >= d->size) {
+        return;
+    }
+    d->func = g_renew(uint32_t, d->func, funcs);
+    d->name_at = g_renew(uint32_t, d->name_at, names + 1);
+    d->ord = g_renew(uint16_t, d->ord, names + 1);
+    if (win_read(cs, d->base + f, d->func, 4 * funcs) && win_read(cs, d->base + n, d->name_at, 4 * names) &&
+        win_read(cs, d->base + o, d->ord, 2 * names)) {
+        d->nr_funcs = funcs;
+        d->nr_names = names;
+    }
+}
+
 /* The driver at this address.  The ones that were found stay in a list. */
 static WinDriver *win_driver(CPUState *cs, uint64_t pc)
 {
     static WinDriver list[64];
     static int n;
+    static unsigned starts;
     uint64_t b = pc & ~0xfffull;
 
     if (pc >> 47 != 0x1ffff) {
         return NULL;
+    }
+    if (starts != qatomic_read(&x86_windows_starts)) {
+        starts = qatomic_read(&x86_windows_starts);
+        n = 0;                                          /* the drivers are at new places */
     }
     for (int i = 0; i < MIN(n, ARRAY_SIZE(list)); i++) {
         if (pc - list[i].base < list[i].size) {
@@ -87,12 +125,14 @@ static WinDriver *win_driver(CPUState *cs, uint64_t pc)
         snprintf(d->name, sizeof(d->name), "%" PRIx64, b);
         /* "ataport.pdb" in the part for debuggers */
         at = ldl_le_p(pe + 24 + 160);
-        if (at && at < size && win_read(cs, b + at, dir, MIN(sizeof(dir), MAX(28, ldl_le_p(pe + 24 + 164) / 28 * 28)))) {
-            for (int i = 0; i < MIN(4, ldl_le_p(pe + 24 + 164) / 28); i++) {
-                if (ldl_le_p(dir + 28 * i + 12) == 2 && win_read(cs, b + ldl_le_p(dir + 28 * i + 20), cv, sizeof(cv)) && !memcmp(cv, "RSDS", 4)) {
+        if (at && at < size && win_read(cs, b + at, dir, sizeof(dir))) {
+            for (int i = 0; i < MIN(4, (uint32_t)ldl_le_p(pe + 24 + 164) / 28); i++) {
+                if (ldl_le_p(dir + 28 * i + 12) == 2 && (uint32_t)ldl_le_p(dir + 28 * i + 20) < size && win_read(cs, b + ldl_le_p(dir + 28 * i + 20), cv, sizeof(cv)) && !memcmp(cv, "RSDS", 4)) {
                     char *p;
 
-                    snprintf(d->name, sizeof(d->name), "%.39s", (char *)cv + 24);
+                    cv[sizeof(cv) - 1] = 0;
+                    p = strrchr((char *)cv + 24, '\\');
+                    snprintf(d->name, sizeof(d->name), "%.39s", p ? p + 1 : (char *)cv + 24);
                     p = strstr(d->name, ".pdb");
                     if (p) {
                         *p = 0;
@@ -100,18 +140,7 @@ static WinDriver *win_driver(CPUState *cs, uint64_t pc)
                 }
             }
         }
-        at = ldl_le_p(pe + 24 + 112);
-        if (at && at < size && win_read(cs, b + at, dir, 40)) {
-            d->nr_funcs = MIN(ldl_le_p(dir + 20), 20000);
-            d->nr_names = MIN(ldl_le_p(dir + 24), 20000);
-            d->func = g_new0(uint32_t, d->nr_funcs + 1);
-            d->name_at = g_new0(uint32_t, d->nr_names + 1);
-            d->ord = g_new0(uint16_t, d->nr_names + 1);
-            if (!win_read(cs, b + ldl_le_p(dir + 28), d->func, 4 * d->nr_funcs) || !win_read(cs, b + ldl_le_p(dir + 32), d->name_at, 4 * d->nr_names) ||
-                !win_read(cs, b + ldl_le_p(dir + 36), d->ord, 2 * d->nr_names)) {
-                d->nr_names = 0;
-            }
-        }
+        win_exports(cs, d, ldl_le_p(pe + 24 + 112));
         return d;
     }
     return NULL;
@@ -264,7 +293,7 @@ static void win_spot_line(unsigned steps)
     } Func;
     Func *f = g_new0(Func, 1024);
     g_autoptr(GString) g = g_string_new(NULL);
-    int n = 0;
+    int n = 0, unknown = 0;
 
     if (win_looks_kernel > 50 && steps) {
         QEMU_LOCK_GUARD(&win_say_lock);
@@ -275,7 +304,11 @@ static void win_spot_line(unsigned steps)
             if (!win_spots[i].n) {
                 continue;
             }
-            win_place(first_cpu, win_spots[i].at, s, sizeof(s));
+            if (unknown < 40) {
+                unknown += !win_place(first_cpu, win_spots[i].at, s, sizeof(s));
+            } else {
+                strcpy(s, "?");
+            }
             p = strchr(s, '+');
             if (p && strchr(s, ' ')) {
                 *p = 0;                                 /* ntkrnlmp KeSetEvent */
@@ -484,7 +517,7 @@ static int win_modules(CPUX86State *env, char *program, size_t len, WinModule *m
 /* The functions of a module that have names */
 static void win_functions(CPUState *cs, WinDriver *d)
 {
-    uint8_t h[64], pe[264], dir[40];
+    uint8_t h[64], pe[264];
     uint32_t at;
 
     d->nr_names = d->nr_funcs = 0;
@@ -493,19 +526,7 @@ static void win_functions(CPUState *cs, WinDriver *d)
         return;
     }
     d->size = ldl_le_p(pe + 24 + 56);
-    at = ldl_le_p(pe + 24 + 112);
-    if (!at || at >= d->size || !win_read(cs, d->base + at, dir, 40)) {
-        return;
-    }
-    d->nr_funcs = MIN(ldl_le_p(dir + 20), 20000);
-    d->nr_names = MIN(ldl_le_p(dir + 24), 20000);
-    d->func = g_renew(uint32_t, d->func, d->nr_funcs + 1);
-    d->name_at = g_renew(uint32_t, d->name_at, d->nr_names + 1);
-    d->ord = g_renew(uint16_t, d->ord, d->nr_names + 1);
-    if (!win_read(cs, d->base + ldl_le_p(dir + 28), d->func, 4 * d->nr_funcs) || !win_read(cs, d->base + ldl_le_p(dir + 32), d->name_at, 4 * d->nr_names) ||
-        !win_read(cs, d->base + ldl_le_p(dir + 36), d->ord, 2 * d->nr_names)) {
-        d->nr_names = 0;
-    }
+    win_exports(cs, d, ldl_le_p(pe + 24 + 112));
 }
 
 static const WinModule *win_module(const WinModule *m, int n, uint64_t pc)
