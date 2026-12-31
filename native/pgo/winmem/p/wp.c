@@ -1,7 +1,8 @@
 /* wp.c : as wm.c, with several CPUs that change the page tables of each other: pages, whole tables and top tables come and go, and what was
    behind an address is used for something else as soon as all CPUs have been told.  Everything that is read, written and run is compared with
    what the page tables said, and the marks "accessed" and "dirty" must not get lost.  s=seed c=CPUs n=steps for each one, in thousands;
-   u=1: nearly all of it with pages of programs, by programs (with UWP_TLB_BITS=6: pages without an entry, see native/tcg/far.py) */
+   u=1: nearly all of it with pages of programs, by programs (with UWP_TLB_BITS=6: pages without an entry, see native/tcg/far.py);
+   r=N: only each Nth change, so that tables stay the same for a while (native/tcg/watch.py) */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef unsigned long u64;
 #define BASE 0xffffffff80000000ul
 #define P2V(p) ((void *)(BASE + (u64)(p)))
@@ -48,7 +49,8 @@ static const int PAGES[KINDS] = { 512, 200, 512, 512 }, OWNERS[KINDS] = { GROUPS
 #define SELF 0x1edul
 static u64 dat[FRAMES]; static u32 id[FRAMES], refs[FRAMES], ro[FRAMES], ids = 1;                       /* the pages: what is in them, how often they are used, only to read */
 static u32 root[SPACES], pt[KINDS][SPACES]; static u64 *pd[KINDS][SPACES]; static int pdi[KINDS];       /* the tables are such pages, too */
-static u16 at[KINDS][SPACES][512]; static u8 perm[KINDS][SPACES][512]; static u32 seq[KINDS][SPACES][512], rec[KINDS][SPACES][512];
+static u16 at[KINDS][SPACES][512]; static u8 perm[KINDS][SPACES][512], allow[KINDS][SPACES];      /* allow: what the level above says: 1 write, 2 run */
+static u32 seq[KINDS][SPACES][512], rec[KINDS][SPACES][512];
 static u32 in[SPACES], slock[SPACES], state = 1;
 static struct { u32 how, n; volatile u32 left; u64 va[64]; } rq;
 static struct { u32 who, step, how, from, to; } h[KINDS][SPACES][512];
@@ -111,13 +113,13 @@ void trap(regs *r)
     lock(&printing); str("TRAP "); dec(r->vec); str(" CPU "); dec(c->nr); str(" at "); hex(r->rip); str(" error "); hex(r->err); str(" address "); hex(rcr2()); str(" sp "); hex(r->rsp); str(" step "); dec(c->step); str("\nWINDOWS MEMORY TEST FAIL\n"); for (;;) outb(0xf4, 1);
 }
 static struct { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
-static int um;
+static int um; static u32 rare = 1;
 static int some(void) { return um && rnd() % 8 ? USR : rnd() & 3; }
 static int kind(int *o, int *n) { int k = some(); *n = rnd() % (rnd() & 1 ? 40 : PAGES[k]); *o = owner(k, me()->cur); return k; }
 
 static void look(void)      /* one access to a page of the current space */
 {
-    cpu *c = me(); int o, n, k = kind(&o, &n), u = k == USR && (um ? rnd() % 16 : rnd() & 1), r, w = c->nr; u32 s = V(seq[k][o][n]); int d = V(at[k][o][n]), p = V(perm[k][o][n]); u32 i = V(id[d]); u64 va = VA[k] + n * PG, e, pa = dat[d]; u32 v = 0, x = 0; barrier();
+    cpu *c = me(); int o, n, k = kind(&o, &n), u = k == USR && (um ? rnd() % 16 : rnd() & 1), r, w = c->nr; u32 s = V(seq[k][o][n]); int d = V(at[k][o][n]), p = V(perm[k][o][n]) & V(allow[k][o]); u32 i = V(id[d]); u64 va = VA[k] + n * PG, e, pa = dat[d]; u32 v = 0, x = 0; barrier();
 #define SAME (!(s & 1) && (barrier(), V(seq[k][o][n]) == s))
     if (um && k == USR && rnd() % 4 == 0) {     /* a function of its own is written and called, by the program or by the system, with many other pages in between */
         for (int t = 0; t < 3; t++) {
@@ -147,7 +149,7 @@ static void change(int m)   /* other pages, or none, somewhere: @m of them in th
     for (int i = 0; i < m; i++) {
         int n = rnd() % (rnd() & 1 ? 40 : PAGES[k]); if (V(seq[k][o][n]) & 1) continue; int was = at[k][o][n], p = rnd() & 3, d = 0, how = rnd() % 8; volatile u64 *q = (u64 *)P2V(dat[pt[k][o]]) + n; u64 e;
         if (how < 2 && was) { d = was; if (ro[d]) p &= 2; refs[d]++; } else if (how < 6) d = frame(); else if (how == 6) { for (int t = 0; t < 20 && !d; t++) { int x = 1 + rnd() % (FRAMES - 1); if (refs[x] && ro[x]) { d = x; refs[x]++; } } if (!d) { d = frame(); ro[d] = 1; } p &= 2; }
-        V(seq[k][o][n])++; barrier(); e = pte(k, d, p); if (k != GLO && (in[s] >> c->nr & 1) && s == c->cur && (rnd() & 1)) q = (volatile u64 *)(0xffff000000000000ul | SELF << 39 | (((VA[k] + n * PG) >> 9) & 0x7ffffffff8ul));
+        V(seq[k][o][n])++; barrier(); e = pte(k, d, p); if (k != GLO && (in[s] >> c->nr & 1) && s == c->cur && (allow[k][o] & 1) && (rnd() & 1)) q = (volatile u64 *)(0xffff000000000000ul | SELF << 39 | (((VA[k] + n * PG) >> 9) & 0x7ffffffff8ul));
         u64 w = xchgq(q, was && (rnd() & 1) ? 0 : e); if (!!(w & 1) != !!was || ((w ^ pte(k, was, perm[k][o][n])) & ~0x60ul)) wrong("the entry was", k, o, n, w, pte(k, was, perm[k][o][n]));
         h[k][o][n].who = c->nr; h[k][o][n].step = c->step; h[k][o][n].from = was; h[k][o][n].to = d; at[k][o][n] = d; perm[k][o][n] = p;
         if (was) { nn[l] = n; va[l] = VA[k] + n * PG + (rnd() & 0xfff); old[l] = w; drop[l] = was; back[l] = e; l++; h[k][o][n].how = 1; }
@@ -175,13 +177,21 @@ static void clean(void)     /* takes the marks "accessed" and "dirty" away, like
     }
     unlock(&big_lock);
 }
+static u64 level2(int k, int o);
 static void tables(void)    /* a whole table goes, and its pages are found by another one; the old one is used for something else */
 {
     cpu *c = me(); int k = (int[]){ SES, HYP, USR }[rnd() % 3], s = rnd() & 1 ? c->cur : rnd() % SPACES, o = owner(k, s), was, now; lock(&big_lock); was = pt[k][o]; u64 *a = P2V(dat[was]), *b; static u64 e[512];
     for (int n = 0; n < 512; n++) V(seq[k][o][n])++; barrier(); V(pd[k][o][pdi[k]]) = 0; asm volatile("lock orl $0, (%%rsp)" ::: "memory"); tell(who(k, o), rnd() % 4 ? 1 : 2, 0, 0);
     for (int n = 0; n < 512; n++) { e[n] = xchgq(a + n, 0); int d = at[k][o][n]; if (n < PAGES[k]) { u64 x = pte(k, d, perm[k][o][n]); if ((e[n] ^ x) & ~0x60ul) wrong("the entry in the table was", k, o, n, e[n], x); if (d) lost(k, o, n, d, e[n], 0); } else if (e[n]) wrong("an entry", k, o, n, e[n], 0); }
     now = frame(); b = P2V(dat[now]); for (int n = 0; n < 512; n++) { int d = at[k][o][n]; b[n] = pte(k, d, perm[k][o][n]); if (d) rec[k][o][n] = words(d); }
-    V(pt[k][o]) = now; barrier(); V(pd[k][o][pdi[k]]) = dat[now] | rights(k); leave(was); barrier(); for (int n = 0; n < 512; n++) V(seq[k][o][n])++; c->done[TABLES]++; unlock(&big_lock);
+    V(pt[k][o]) = now; barrier(); V(pd[k][o][pdi[k]]) = level2(k, o); leave(was); barrier(); for (int n = 0; n < 512; n++) V(seq[k][o][n])++; c->done[TABLES]++; unlock(&big_lock);
+}
+static u64 level2(int k, int o) { int u = allow[k][o]; return dat[pt[k][o]] | 1 | (k == USR ? 4 : 0) | (u & 1 ? 2 : 0) | (u & 2 ? 0 : 1ul << 63); }
+static void upper(void)     /* the level above allows more or less than before; the table itself stays as it is */
+{
+    cpu *c = me(); int k = (int[]){ SES, HYP, USR }[rnd() % 3], s = rnd() & 1 ? c->cur : rnd() % SPACES, o = owner(k, s); lock(&big_lock);
+    for (int n = 0; n < 512; n++) V(seq[k][o][n])++; barrier(); allow[k][o] = rnd() & 1 ? 3 : rnd() & 3; u64 *e = &pd[k][o][pdi[k]], w; do w = V(*e); while (!__sync_bool_compare_and_swap(e, w, level2(k, o) | (w & 0x60)));
+    tell(who(k, o), rnd() % 4 ? 1 : 2, 0, 0); barrier(); for (int n = 0; n < 512; n++) V(seq[k][o][n])++; c->done[TOPS]++; unlock(&big_lock);
 }
 static void top(void)       /* a program ends, another one starts: the top table is another page, and the old one can be the next one's */
 {
@@ -205,7 +215,7 @@ static u64 *bigpd[GROUPS]; static u32 bigid[GROUPS][2], bigseq[GROUPS];
 static void large(void)
 {
     cpu *c = me(); int g = c->cur % GROUPS, w = rnd() & 1, r; u64 va = VA[SES] + (8ul << 21), a; u32 v, i, s;
-    if (rnd() % 6 == 0) { lock(&big_lock); V(bigseq[g])++; barrier(); u64 x[2] = { va + (rnd() & 0x1fffff), va + 0x200000 + (rnd() & 0x1fffff) }, t = bigpd[g][8] & ~0x60ul; V(bigpd[g][8]) = bigpd[g][9] & ~0x60ul; V(bigpd[g][9]) = t; i = bigid[g][0]; bigid[g][0] = bigid[g][1]; bigid[g][1] = i; asm volatile("lock orl $0, (%%rsp)" ::: "memory"); tell(who(SES, g), rnd() % 3, 2, x); barrier(); V(bigseq[g])++; unlock(&big_lock); }
+    if (rnd() % 6 == 0 && rnd() % rare == 0) { lock(&big_lock); V(bigseq[g])++; barrier(); u64 x[2] = { va + (rnd() & 0x1fffff), va + 0x200000 + (rnd() & 0x1fffff) }, t = bigpd[g][8] & ~0x60ul; V(bigpd[g][8]) = bigpd[g][9] & ~0x60ul; V(bigpd[g][9]) = t; i = bigid[g][0]; bigid[g][0] = bigid[g][1]; bigid[g][1] = i; asm volatile("lock orl $0, (%%rsp)" ::: "memory"); tell(who(SES, g), rnd() % 3, 2, x); barrier(); V(bigseq[g])++; unlock(&big_lock); }
     s = V(bigseq[g]); i = V(bigid[g][w]); barrier(); a = va + w * 0x200000 + (rnd() % 512) * PG; r = try_read((void *)a, &v); if (!(s & 1) && V(bigseq[g]) == s && (r || v != i)) wrong("large page", SES, g, w, v, i);
     s = V(bigseq[g]); i = V(bigid[g][w]); barrier(); a = va + w * 0x200000 + (rnd() % 512) * PG + 64; V(c->exec_va) = a; barrier(); r = try_exec((void *)a, &v); barrier(); V(c->exec_va) = 0; if (!(s & 1) && V(bigseq[g]) == s && (r || v != i)) wrong("run in a large page", SES, g, w, v, i); c->done[LARGE]++;
 }
@@ -225,10 +235,11 @@ static void work(void)
     asm volatile("sti"); APIC(0x3e0) = 3; APIC(0x320) = 241; APIC(0x380) = 100000;
     for (u64 i = 1; i <= steps && wrong_n < 12; i++) {
         c->step = i;
-        switch (rnd() % 128) {
+        int w = rnd() % 128; if (w >= 4 && w <= 13 && rare > 1 && rnd() % rare) w = 127;
+        switch (w) {
         case 0: case 1: case 2: case 3: if (um && rnd() % 8) look(); else go_to(rnd() % (rnd() & 1 ? 4 : SPACES)); break;
         case 4 ... 9: change(1); break; case 10: change(1 + rnd() % 30); break; case 11: clean(); break; case 12: if (rnd() % 4 == 0) tables(); break;
-        case 13: if (rnd() % 4 == 0) { if (rnd() & 1) top(); else swap(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
+        case 13: if (rnd() % 4 == 0) { int x = rnd() % 3; if (x == 0) top(); else if (x == 1) swap(); else upper(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
         default: look();
         }
         if (c->nr == 0 && i % 500000 == 0) { u64 d = 0, f = 0; for (int x = 0; x < ncpu; x++) d += cpus[x].step, f += cpus[x].done[FAULTS]; lock(&printing); dec(d); str(" steps, "); dec(f); str(" faults, "); dec(wrong_n); str(" wrong\n"); unlock(&printing); }
@@ -241,7 +252,7 @@ void main(void)
     outb(0x21, 0xff); outb(0xa1, 0xff); outb(0x3f9, 0); outb(0x3fb, 0x80); outb(0x3f8, 1); outb(0x3f9, 0); outb(0x3fb, 3);
     static const u8 nr[25] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,128,240,241,255 };
     for (int i = 0; i < 25; i++) { u64 a = ((u64 *)vectors)[i]; int v = nr[i]; idt[v].lo = a; idt[v].sel = 8; idt[v].type = v == 128 ? 0xee : 0x8e; idt[v].mid = a >> 16; idt[v].hi = a >> 32; }
-    extern u32 mbinfo; u32 *mi = P2V(mbinfo); const char *cmd = mi[0] & 4 ? P2V(mi[4]) : 0; seed0 = arg(cmd, 's', 1); int want = arg(cmd, 'c', 1); steps = arg(cmd, 'n', 2000) * 1000; um = arg(cmd, 'u', 0); cpu_start(0);
+    extern u32 mbinfo; u32 *mi = P2V(mbinfo); const char *cmd = mi[0] & 4 ? P2V(mi[4]) : 0; seed0 = arg(cmd, 's', 1); int want = arg(cmd, 'c', 1); steps = arg(cmd, 'n', 2000) * 1000; um = arg(cmd, 'u', 0); rare = arg(cmd, 'r', 1); for (int k = 0; k < KINDS; k++) for (int o = 0; o < SPACES; o++) allow[k][o] = 3; cpu_start(0);
     str("\nWINDOWS MEMORY TEST, SEVERAL CPUS\n"); u64 next = 32ul << 20; for (int d = 0; d < FRAMES; d++) { dat[d] = next; next += PG; for (u64 *q = P2V(dat[d]), i = 0; i < 512; i++) q[i] = 0; content(d); } refs[0] = 1;
 #define NEW ({ int d_ = frame(); for (u64 *q_ = P2V(dat[d_]), i_ = 0; i_ < 512; i_++) q_[i_] = 0; d_; })
     int us = NEW, ust = NEW, glo = NEW, ses[GROUPS]; for (u64 i = 0; i < (u64)(user_code_end - user_code); i++) ((u8 *)P2V(dat[us]))[i] = user_code[i];
