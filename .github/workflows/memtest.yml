@@ -1,0 +1,72 @@
+name: The addresses of Windows in the engine
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/memtest/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  jobs:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.l.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        run: python3 -c "
+          import json;
+          print('list=' + json.dumps([l.strip() for l in open('native/gpu/memtest/jobs.txt') if l.strip() and l[0] != '#']))" >> "$GITHUB_OUTPUT"
+  windows:
+    needs: jobs
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.jobs.outputs.list) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: cat native/gpu/memtest/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: oldpackage
+          run-id: ${{ env.OLD }}
+          github-token: ${{ github.token }}
+      - name: Wait for the quick engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch $ENGINE_RUN --repo ${{ github.repository }} --exit-status --interval 30 > watch.txt; tail -3 watch.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the packages
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          for where, to in (("oldpackage", "testold"), ("package", "test")):
+              for f in glob.glob(where + "/**/*", recursive=True):
+                  if os.path.splitext(f)[1].lower() not in (".appx", ".msix"): continue
+                  z = zipfile.ZipFile(f)
+                  for m in z.namelist():
+                      if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, to + "/app")
+          PYEOF
+          cp quick/qemu.dll test/app/qemu_quick.dll; cp testold/app/qemu_turbo.dll test/app/qemu_old.dll
+          cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; ls -l app/qemu_*.dll; nproc
+      - name: Run it
+        run: |
+          cd test; cp ../native/gpu/memtest/*.bin .; tr -d '\r' < ../native/gpu/memtest/run.sh > run.sh
+          IFS=';' read -ra J <<< "${{ matrix.job }}"; for j in "${J[@]}"; do bash run.sh $j; done
