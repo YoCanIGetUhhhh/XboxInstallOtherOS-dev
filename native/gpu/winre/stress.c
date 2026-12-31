@@ -1,5 +1,5 @@
-/* stress.exe FOLDER [heavy|light|mix|memory|jit|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also in FOLDER\\log.txt.
-   light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s.
+/* stress.exe FOLDER [heavy|light|mix|memory|jit|crash|died] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also in FOLDER\\log.txt.
+   light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s; died: programs with errors after 10 s, then the same.
    jit: four more threads make new code all the time, run it and check what comes out (like browsers and .NET).
    memory: with six more programs that together need more memory than there is, so Windows takes pages away and writes them to its page file.
    x86_64-w64-mingw32-gcc -O2 -msse2 -mcx16 -static -s -o stress.exe stress.c -lgdi32 -luser32 -lwinmm */
@@ -154,6 +154,8 @@ int main(int argc, char **argv)
 {
     static const char *names[8] = { "sums", "handed over", "lists", "MB of files", "pages", "programs", "clock", "pictures" }; LONG64 old[8] = { 0 };
     if (argc > 3 && !strcmp(argv[2], "worker")) return worker(atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 300);
+    if (argc > 2 && !strcmp(argv[2], "fault")) { volatile int *z = (int *)(size_t)(argc - 3); SetErrorMode(3); *z = 1; }
+    if (argc > 2 && !strcmp(argv[2], "fail")) { SetErrorMode(3); asm volatile("int $0x29" :: "c"(7)); }
     snprintf(dir, sizeof dir, "%s", argc > 1 ? argv[1] : "."); ev[0] = CreateEventA(0, 0, 0, 0); ev[1] = CreateEventA(0, 0, 0, 0); InitializeCriticalSection(&cs);
     head = _aligned_malloc(sizeof *head, 16); InitializeSListHead(head); for (int i = 0; i < 8; i++) { item *a = _aligned_malloc(sizeof *a, 16); a->used = 0; InterlockedPushEntrySList(head, &a->e); }
     const char *mode = argc > 2 ? argv[2] : "heavy"; light = !strcmp(mode, "light"); int mix = !strcmp(mode, "mix");
@@ -171,6 +173,13 @@ int main(int argc, char **argv)
     for (int r = 1;; r++) {
         char l[600]; int k = 0; Sleep(10000);
         if (mix && r % 6 == 0) light = !light;
+        if (!strcmp(mode, "died") && r == 1) {      /* two programs with an error, then the end of a program that Windows cannot do without */
+            for (int i = 0; i < 2; i++) { char c[MAX_PATH + 80], me[MAX_PATH]; STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; GetModuleFileNameA(0, me, sizeof me); snprintf(c, sizeof c, "%s x %s", me, i ? "fail" : "fault"); CreateProcessA(0, c, 0, 0, TRUE, 0, 0, 0, &si, &pi); }
+        }
+        if (!strcmp(mode, "died") && r == 2) {
+            HMODULE nt = GetModuleHandleA("ntdll.dll"); BOOLEAN was; LONG (WINAPI *priv)(ULONG, BOOLEAN, BOOLEAN, BOOLEAN *) = (void *)GetProcAddress(nt, "RtlAdjustPrivilege");
+            LONG (WINAPI *crit)(BOOLEAN, BOOLEAN *, BOOLEAN) = (void *)GetProcAddress(nt, "RtlSetProcessIsCritical"); priv(20, TRUE, FALSE, &was); crit(TRUE, 0, FALSE); ExitProcess(0xc0000005);
+        }
         if (!strcmp(mode, "crash") && r == 2) {     /* our own Windows, to see what the engine says about it */
             HMODULE nt = GetModuleHandleA("ntdll.dll"); BOOLEAN was; ULONG resp;
             LONG (WINAPI *priv)(ULONG, BOOLEAN, BOOLEAN, BOOLEAN *) = (void *)GetProcAddress(nt, "RtlAdjustPrivilege");
