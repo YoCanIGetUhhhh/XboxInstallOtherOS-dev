@@ -30,7 +30,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - run: cat native/gpu/fullwin/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - run: |
+          cat native/gpu/fullwin/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+          r=$(echo "${{ matrix.job }}" | sed -n 's/.* ENG=\([0-9]*\).*/\1/p'); if [ -n "$r" ]; then echo "ENGINE_RUN=$r" >> "$GITHUB_ENV"; fi
       - uses: actions/download-artifact@v4
         with:
           name: XboxVmHost-package
