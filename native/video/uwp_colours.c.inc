@@ -10,7 +10,8 @@
  * here.  The copy draws from then on.  What the dots got from the corners is written to the log once, as raw bits.
  *
  * If that comes out in one colour, too, there is a slow way: the processor makes a texture with red, green and blue of each
- * picture, like the textures that everything else in Firefox is drawn from.
+ * picture, like the textures that everything else in Firefox is drawn from.  (Only for pictures of two textures.  With three,
+ * the ones for the colours are parts of a larger texture, and only the program knows which.)
  */
 #include <ctype.h>
 
@@ -19,10 +20,11 @@ struct uwp_own {
    unsigned draws;                      /* before that */
    bool later;                          /* there was too little to see */
    bool slow;                           /* the processor makes the colours */
+   bool two;                            /* only for pictures of two textures */
    GLuint rgb;                          /* ... in this texture of that size */
    int rgb_w, rgb_h;
    GLint unit;                          /* where the program looks for the first texture */
-   GLint matrix, zeros, inside, three, size[3], consts[2];
+   GLint matrix, zeros, inside, all, three, size[3], consts[2];
 };
 
 static const char *uwp_own_kind[2] = { "vs", "fs" };
@@ -106,18 +108,59 @@ static bool uwp_own_solid(const char *text)
    return p && !strncmp(p, one, strlen(one)) && !strstr(p + 1, "fsout_c0.w = ") && !strstr(text, "fsout_c0 = vec4");
 }
 
-/* textureSize(vssamp0, ...) -> uwp_size0: also the size comes from here */
-static char *uwp_own_corners(const char *text)
+/*
+ * How far a corner is in the picture, from 0 to 1, as the program calculates it: "temp15.xy", and the end of the line where it
+ * is used.  @place: "vso_g0.xy", where this becomes the place in the first texture.
+ */
+static const char *uwp_own_part(const char *text, const char *place, char *part, size_t size)
+{
+   char want[80];
+   const char *p, *q, *end, *last = NULL;
+
+   snprintf(want, sizeof(want), "%s = ", place);
+   p = strstr(text, want);
+   q = p ? strstr(p, "temp") : NULL;
+   end = p ? strchr(p, '\n') : NULL;
+   if (!q || !end || q > end)
+      return NULL;
+   snprintf(want, sizeof(want), "temp%d.xy = mix(", atoi(q + 4));
+   p = strstr(text, want);
+   end = p ? strchr(p, '\n') : NULL;
+   if (!end)
+      return NULL;
+   for (q = strstr(p + strlen(want), "temp"); q && q < end; q = strstr(q + 4, "temp"))
+      last = q;
+   q = last ? strchr(last, '.') : NULL;
+   if (!q || q > end || !strchr("xyzw", q[1]) || !strchr("xyzw", q[2]))
+      return NULL;
+   snprintf(part, size, "temp%d.%c%c", atoi(last + 4), q[1], q[2]);
+   return end;
+}
+
+/*
+ * The part for the corners, with a little more.  textureSize(vssamp0, ...) -> uwp_size0: also the size of the textures comes
+ * from here.  And uwp_place is the place in the picture from 0 to 1, if @place is known.
+ */
+static char *uwp_own_corners(const char *text, const char *place, bool *known)
 {
    static const char first[] = "precision highp int;\n", add[] = "uniform highp ivec2 uwp_size0, uwp_size1, uwp_size2;\n";
-   const char *p = strstr(text, first);
-   char *out, *q, *end;
+   const char *p = strstr(text, first), *at;
+   char *out, *q, *end, part[40];
 
-   if (!p || !(out = calloc(strlen(text) + sizeof(add), 1)))
+   if (!p || !(out = calloc(strlen(text) + 400, 1)))
       return NULL;
    p += strlen(first);
    memcpy(out, text, p - text);
-   strcat(strcat(out, add), p);
+   strcat(out, add);
+   at = uwp_own_part(text, place, part, sizeof(part));
+   *known = at && at > p;
+   if (*known) {
+      strcat(out, "smooth out highp vec2 uwp_place;\n");
+      strncat(out, p, at - p);
+      sprintf(out + strlen(out), "\n uwp_place = %s;", part);
+      p = at;
+   }
+   strcat(out, p);
    for (q = strstr(out, "textureSize(vssamp"); q; q = strstr(q, "textureSize(vssamp")) {
       int depth = 0;
       char n = q[18];
@@ -264,7 +307,8 @@ static void uwp_own_numbers(const struct vrend_resource *t, float matrix[9], flo
 {
    /* one step of 256: textures with 16 bits hold 10 or 12 bits in their upper part */
    const float step = t->base.format == PIPE_FORMAT_R16_UNORM ? 256.f / 65535 : 1.f / 255;
-   const int code = t->uwp_colours & 255;
+   /* not told: as Firefox does it, small films have the colours of old television */
+   const int code = t->uwp_colours == 2 && t->uwp_h < 720 ? 6 : t->uwp_colours;
    const float kr = code == 5 || code == 6 ? .299f : code == 9 || code == 10 ? .2627f : .2126f;
    const float kb = code == 5 || code == 6 ? .114f : code == 9 || code == 10 ? .0593f : .0722f;
    const float kg = 1 - kr - kb, y = 1 / (219 * step), c = 1 / (224 * step);
@@ -278,8 +322,8 @@ static void uwp_own_numbers(const struct vrend_resource *t, float matrix[9], flo
 static bool uwp_own_convert(struct uwp_own *own, struct vrend_resource *t[3], const GLuint id[3])
 {
    const int w = t[0]->base.width0, h = t[0]->base.height0, cw = t[1]->base.width0, ch = t[1]->base.height0;
-   uint8_t *y = uwp_look_read(id[0], 0, w, h), *u = uwp_look_read(id[1], 0, cw, ch), *v = t[2] ? uwp_look_read(id[2], 0, cw, ch) : NULL;
-   const bool ok = y && u && (v || !t[2]), half = cw < w && cw * 2 >= w;
+   uint8_t *y = uwp_look_read(id[0], 0, w, h), *u = uwp_look_read(id[1], 0, cw, ch);
+   const bool ok = y && u, half = cw < w && cw * 2 >= w;
    GLint bound = 0, pbo = 0;
    float m[9], zeros[3];
    int k[9];
@@ -289,10 +333,10 @@ static bool uwp_own_convert(struct uwp_own *own, struct vrend_resource *t[3], co
       k[i] = (int)lroundf(m[i] * 256);
    for (int j = 0; ok && j < h; j++) {
       uint8_t *d = y + (size_t)j * w * 4;
-      const uint8_t *a = u + (size_t)(j * ch / h) * cw * 4, *b = v ? v + (size_t)(j * ch / h) * cw * 4 : a + 1;
+      const uint8_t *a = u + (size_t)(j * ch / h) * cw * 4;
 
       for (int i = 0; i < w; i++, d += 4) {
-         const int at = (half ? i >> 1 : i * cw / w) * 4, p = d[0] - 16, q = a[at] - 128, r = b[at] - 128;
+         const int at = (half ? i >> 1 : i * cw / w) * 4, p = d[0] - 16, q = a[at] - 128, r = a[at + 1] - 128;
 
          d[0] = CLAMP((k[0] * p + k[3] * q + k[6] * r + 128) >> 8, 0, 255);
          d[1] = CLAMP((k[1] * p + k[4] * q + k[7] * r + 128) >> 8, 0, 255);
@@ -323,7 +367,6 @@ static bool uwp_own_convert(struct uwp_own *own, struct vrend_resource *t[3], co
    }
    free(y);
    free(u);
-   free(v);
    return ok;
 }
 
@@ -362,6 +405,7 @@ static bool uwp_own_use(const struct vrend_sub_context *sub, const struct pipe_d
    glUniformMatrix3fv(own->matrix, 1, GL_FALSE, matrix);
    glUniform3fv(own->zeros, 1, zeros);
    glUniform4fv(own->inside, 2, inside);
+   glUniform2f(own->all, all_w / w, all_h / h);
    glUniform1i(own->three, t[2] != NULL);
    if (seen) {
       free(*seen);
@@ -460,6 +504,68 @@ static struct uwp_seen uwp_own_look(const uint8_t *p, int w, int h)
    return s;
 }
 
+/* The test picture: @plane 0: brighter to the right; 1: more blue downwards; 2: less red to the right */
+static inline int uwp_own_test(int plane, float x, float y)
+{
+   return (int)(!plane ? 40 + 160 * x : plane == 1 ? 64 + 128 * y : 192 - 128 * x);
+}
+
+/* How far a drawn test picture is from what it has to be, on average, when all of it can be seen; upside down is right, too */
+static int uwp_own_error(const uint8_t *p, int w, const struct uwp_seen *s, struct vrend_resource *t[3])
+{
+   const float all_w = (t[0]->uwp_w ? t[0]->uwp_w : t[0]->base.width0) / (float)t[0]->base.width0;
+   const float all_h = (t[0]->uwp_h ? t[0]->uwp_h : t[0]->base.height0) / (float)t[0]->base.height0;
+   float m[9], zeros[3], step;
+   uint64_t away[2] = { 0 };
+
+   if (!p || !s->dots)
+      return 255;
+   uwp_own_numbers(t[0], m, zeros);
+   step = zeros[0] / 16;
+   for (int y = s->y0; y < s->y1; y++)
+      for (int x = s->x0; x < s->x1; x++) {
+         const uint8_t *c = p + ((size_t)y * w + x) * 4;
+         const float fx = (x - s->x0 + .5f) / (s->x1 - s->x0) * all_w, fy = (y - s->y0 + .5f) / (s->y1 - s->y0);
+
+         for (int turned = 0; c[3] && turned < 2; turned++) {
+            const float a = (uwp_own_test(0, fx, 0) - 16) * step, b = (uwp_own_test(1, 0, (turned ? 1 - fy : fy) * all_h) - 128) * step;
+            const float d = (uwp_own_test(2, fx, 0) - 128) * step;
+
+            for (int k = 0; k < 3; k++)
+               away[turned] += abs(c[k] - (int)(CLAMP(m[k] * a + m[k + 3] * b + m[k + 6] * d, 0, 1) * 255));
+         }
+      }
+   return (int)(MIN2(away[0], away[1]) / s->dots / 3);
+}
+
+/* For the log, once: what the guest gave for this piece */
+static void uwp_own_given(const struct vrend_sub_context *sub, const struct pipe_draw_info *info)
+{
+   char text[700] = "";
+   int pos = 0;
+
+   for (unsigned i = 0; sub->ve && i < sub->ve->count && pos < (int)sizeof(text) - 80; i++) {
+      const struct vrend_vertex_element *e = &sub->ve->elements[i];
+      const struct vrend_vertex_buffer *v = &sub->vbo[e->base.vertex_buffer_index];
+      const struct vrend_resource *res = (const struct vrend_resource *)v->base.buffer;
+      const float *f;
+
+      if (!res || !e->base.instance_divisor || e->type != GL_FLOAT)
+         continue;
+      glBindBuffer(GL_COPY_READ_BUFFER, res->gl_id);
+      f = glMapBufferRange(GL_COPY_READ_BUFFER, v->base.buffer_offset + e->base.src_offset + (size_t)v->base.stride * info->start_instance,
+                           e->nr_chan * sizeof(float), GL_MAP_READ_BIT);
+      if (!f)
+         continue;
+      pos += snprintf(text + pos, sizeof(text) - pos, "%s%u:", pos ? ", " : "", i);
+      for (unsigned k = 0; k < e->nr_chan; k++)
+         pos += snprintf(text + pos, sizeof(text) - pos, " %g", f[k]);
+      glUnmapBuffer(GL_COPY_READ_BUFFER);
+   }
+   glBindBuffer(GL_COPY_READ_BUFFER, 0);
+   virgl_error("video: numbers of this piece: %s\n", text);
+}
+
 /* For the log, once: what the dots get from the corners, what the textures hold there and what the program makes of it */
 static void uwp_own_values(struct vrend_sub_context *sub, const struct pipe_draw_info *info, const char *vs, const char *renamed,
                            char place[3][64], const struct uwp_seen *s, int w, int h, const char *when)
@@ -531,9 +637,11 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    GLint unit[3] = { 0 }, bound[3] = { 0 }, active = 0, pbo = 0;
    uint8_t *theirs = NULL, *ours = NULL;
    struct uwp_seen a = { 0 }, b = { 0 };
+   struct uwp_own best = { 0 };
    char *vs = NULL, *fs = NULL, *vs2 = NULL, *fs2 = NULL, *m, place[3][64] = { "" };
    const char *zyxw;
-   int w, h;
+   int w, h, error, least = 256;
+   bool part = false;
 
    if (!to || !to->texture || to->texture->target != GL_TEXTURE_2D)
       return false;
@@ -551,7 +659,6 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    h = u_minify(to->texture->base.height0, to->level);
    for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++)
       ;
-   /* Test picture: brighter to the right, more blue downwards, less red to the right */
    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &pbo);
    if (pbo)
@@ -565,7 +672,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       for (int y = 0; data && y < th; y++)
          for (int x = 0; x < tw; x++)
             for (int k = 0; k < n; k++)
-               *d++ = !i ? 40 + 160 * x / tw : i + k == 1 ? 64 + 128 * y / th : 192 - 128 * x / tw;
+               *d++ = uwp_own_test(i + k, (float)x / tw, (float)y / th);
       glActiveTexture(GL_TEXTURE0 + unit[i]);
       glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound[i]);
       glGenTextures(1, &test[i]);
@@ -582,9 +689,9 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
 
    theirs = uwp_own_try(sub, info, w, h);
    a = uwp_own_look(theirs, w, h);
-   virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d%s (%d corners, %d pieces from %d on)\n",
-               a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, a.dots && a.differ < 3 ? ": WRONG" : "", info->count, info->instance_count,
-               info->start_instance);
+   virgl_error("video: test picture with the program's colours: %u dots, on average %d %d %d, they differ by %d, error %d%s (%d corners, %d pieces from %d on)\n",
+               a.dots, a.mean[0], a.mean[1], a.mean[2], a.differ, uwp_own_error(theirs, w, &a, t), a.dots && a.differ < 3 ? ": WRONG" : "",
+               info->count, info->instance_count, info->start_instance);
    own->later = a.dots < 256;
    if (own->later || (a.differ >= 3 && !pretend))
       goto out;
@@ -601,38 +708,52 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
    zyxw = strstr(fs, "fsout_c0.zyxw") ? ".zyxw" : "";
    memcpy(fs2, fs, m - fs);
    strcat(strcat(fs2, "void uwp_main(void)"), m + strlen("void main(void)"));
+   uwp_own_given(sub, info);
    uwp_own_values(sub, info, vs, fs2, place, &a, w, h, "last corner");
    uwp_colour_corner(true);
    uwp_own_values(sub, info, vs, fs2, place, &a, w, h, "first corner");
    free(ours);
    ours = uwp_own_try(sub, info, w, h);
    b = uwp_own_look(ours, w, h);
-   virgl_error("video: with the first corner: on average %d %d %d, they differ by %d\n", b.mean[0], b.mean[1], b.mean[2], b.differ);
+   virgl_error("video: with the first corner: on average %d %d %d, they differ by %d, error %d\n", b.mean[0], b.mean[1], b.mean[2], b.differ,
+               uwp_own_error(ours, w, &b, t));
    uwp_colour_corner(sub->hw_rs_state.flatshade_first);
 
-   vs2 = uwp_own_corners(vs);
+   vs2 = uwp_own_corners(vs, place[0], &part);
    if (uwp_own_solid(fs))
       fs2[m - fs] = 0;
    m = fs2 + strlen(fs2);
    own->unit = unit[0];
-   for (int way = 0; vs2 && way < 2 && !own->program; way++) {
-      sprintf(m, "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp int uwp_three;\n"
-              "void main(void)\n{\n%s   vec3 c = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).xyz;\n",
-              uwp_own_solid(fs) ? "   float a = 1.0;\n" : "   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n", place[0]);
-      if (!way) {
-         sprintf(m + strlen(m), "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n", place[1]);
-         if (place[2][0])
+   /*
+    * The colours from our own program at the places of the guest's one, then at our own ones; then both with colours from the
+    * processor.  The first one without fault is taken, else the best.
+    */
+   for (int way = 0; vs2 && way < (t[2] ? 1 : 4) && least > 12; way++) {
+      static const char mine[] = "uwp_place * uwp_all";
+      const bool slow = way > 1, ours_place = way & 1;
+
+      if ((ours_place && !part) || pretend > 1 + way)
+         continue;
+      sprintf(m, "\nuniform highp mat3 uwp_matrix;\nuniform highp vec3 uwp_zeros;\nuniform highp vec4 uwp_inside[2];\nuniform highp vec2 uwp_all;\n"
+              "uniform highp int uwp_three;\n%svoid main(void)\n{\n%s   vec3 c = texture(fssamp0, clamp(%s, uwp_inside[0].xy, uwp_inside[0].zw)).xyz;\n",
+              part ? "smooth in highp vec2 uwp_place;\n" : "",
+              uwp_own_solid(fs) ? "   float a = 1.0;\n" : "   uwp_main();\n   float a = clamp(fsout_c0.w, 0.0, 1.0);\n", ours_place ? mine : place[0]);
+      if (!slow) {
+         sprintf(m + strlen(m), "   c.yz = texture(fssamp1, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).xy;\n", ours_place ? mine : place[1]);
+         if (place[2][0] && !ours_place)
             sprintf(m + strlen(m), "   if (uwp_three != 0)\n"
                     "      c.z = texture(fssamp2, clamp(%s, uwp_inside[1].xy, uwp_inside[1].zw)).x;\n", place[2]);
          strcat(m, "   c = clamp(uwp_matrix * (c - uwp_zeros), 0.0, 1.0);\n");
       }
       sprintf(m + strlen(m), "   fsout_c0 = vec4(c * a, a)%s;\n}\n", zyxw);
-      own->slow = way;
+      own->slow = slow;
+      own->two = ours_place || slow;
       if (!(own->program = uwp_own_link(prog, vs2, fs2)))
          continue;
       own->matrix = glGetUniformLocation(own->program, "uwp_matrix");
       own->zeros = glGetUniformLocation(own->program, "uwp_zeros");
       own->inside = glGetUniformLocation(own->program, "uwp_inside");
+      own->all = glGetUniformLocation(own->program, "uwp_all");
       own->three = glGetUniformLocation(own->program, "uwp_three");
       for (int i = 0; i < 3; i++) {
          char name[16];
@@ -648,6 +769,7 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
       }
       uwp_own_use(sub, info, own, t, test, &ours, w, h);
       b = uwp_own_look(ours, w, h);
+      error = uwp_own_error(ours, w, &b, t);
       if (pretend && ours && theirs && b.dots) {
          uint64_t away = 0;
          int most = 0;
@@ -658,13 +780,25 @@ static bool uwp_own_check(struct vrend_sub_context *sub, const struct pipe_draw_
          }
          virgl_error("video: own colours against the program's: %.2f on average, at most %d\n", (double)away / b.dots / 3, most);
       }
-      virgl_error("video: test picture with colours from %s: %u dots, on average %d %d %d, they differ by %d: %s (textures at %s, %s, %s)\n",
-                  way ? "the processor" : "our own program", b.dots, b.mean[0], b.mean[1], b.mean[2], b.differ,
-                  b.differ >= 3 ? "they are used from now on" : "WRONG, too", place[0], place[1], place[2]);
-      if (b.differ < 3 || pretend > 1 + way) {
+      virgl_error("video: test picture with colours from %s, places from %s: %u dots, on average %d %d %d, they differ by %d, error %d%s\n",
+                  slow ? "the processor" : "our own program", ours_place ? "us" : "the program", b.dots, b.mean[0], b.mean[1], b.mean[2],
+                  b.differ, error, b.differ < 3 ? ": WRONG, too" : "");
+      if (b.differ >= 3 && error < least) {
+         if (best.program)
+            glDeleteProgram(best.program);
+         best = *own;
+         least = error;
+      } else {
          glDeleteProgram(own->program);
-         own->program = 0;
       }
+      own->program = 0;
+   }
+   if (best.program) {
+      best.rgb = own->rgb;
+      best.rgb_w = own->rgb_w;
+      best.rgb_h = own->rgb_h;
+      *own = best;
+      virgl_error("video: from now on the colours come from %s\n", own->slow ? "the processor" : "our own program");
    }
 out:
    for (int i = 0; i < 3 && t[i]; i++) {
@@ -713,7 +847,7 @@ static bool uwp_own_draw(struct vrend_sub_context *sub, const struct pipe_draw_i
          return false;
       }
    }
-   if (!uwp_own_planes(sub, t))
+   if (!uwp_own_planes(sub, t) || (prog->uwp_own->two && t[2]))
       return false;
    if (!prog->uwp_own->program) {
       const unsigned n = ++prog->uwp_own->draws;
