@@ -115,7 +115,7 @@
   inherit   A program that is not known (any more) gets the addresses of the kernel from the one before.
   fetch     All places in memory that a new address needs are fetched at the same time.
   far       A page of a program stays usable when its entry in the table of addresses is needed for another page.
-  watch     Windows: the page tables are watched, and only what comes from a table that has changed is compared.
+  watch     Repairs two mistakes with rights of pages; and page tables that are watched (switched off, see there).
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
