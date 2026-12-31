@@ -113,7 +113,7 @@ static WinDriver *win_driver(CPUState *cs, uint64_t pc)
         }
         size = ldl_le_p(pe + 24 + 56);
         if (pc - b >= size) {
-            return NULL;
+            continue;                                   /* a file in the memory of a larger one */
         }
         d = &list[n++ % ARRAY_SIZE(list)];
         g_free(d->func);
