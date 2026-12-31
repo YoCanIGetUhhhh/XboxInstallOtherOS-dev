@@ -1,2 +1,2 @@
-# how long one read takes, and starts of programs with nothing in memory
-turbo|1200|disk.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
+# names of places in Linux, interrupts per second
+turbo|700|kinfo.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
