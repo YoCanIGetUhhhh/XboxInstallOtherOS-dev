@@ -3,7 +3,7 @@
 # Usage, in a folder with app/, gpu_runner.exe, mint.iso:  minttest.sh <engine> <seconds> <script> "<VAR=value ...>" <boot: d or c>
 E=$1; T=$2; S=$3; V=$4; B=${5:-d}
 CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick -o "$E" = base ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
-SM=; for x in $V; do case $x in SMB=*) SM="-smbios type=11,value=$(tr -d '\r\n' < ${x#SMB=})";; SMBF=*) SM="-smbios type=11,path=$(cygpath -m "$PWD")/${x#SMBF=}";; EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; OPTIO=*) OPTIO=,opt_io_size=${x#OPTIO=};; VALVE=*) VALVE="-device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11";; esac; done
+SM=; for x in $V; do case $x in SMB=*) SM="-smbios type=11,value=$(tr -d '\r\n' < ${x#SMB=})";; SMBF=*) SM="-smbios type=11,path=$(cygpath -m "$PWD")/${x#SMBF=}";; EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; OPTIO=*) OPTIO=,opt_io_size=${x#OPTIO=};; SWAPGB=*) SWAPGB=${x#SWAPGB=};; VALVE=*) VALVE="-device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11";; esac; done
 # PROF=1: a profile of the virtual CPUs (only with a quick engine)
 rm -f prof.bin marks.txt kallsyms maps-*; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$(cygpath -m "$PWD")/prof.bin";; esac
 cp -f gpu_runner.exe app/; [ -f x3d_quick.dll ] && { if [ "$E" = quick ]; then cp -f x3d_quick.dll app/x3d.dll; else cp -f x3d_other.dll app/x3d.dll; fi; }; rm -rf out.txt runner.txt mouselog.txt auto.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
@@ -17,10 +17,15 @@ NB=-no-reboot; case " $V " in *" RST="*) NB=;; esac      # RST=1: Linux may star
 # SC=1: the store of compiled graphics programs, which the app keeps from one start to the next
 case " $V " in *" SC="*) mkdir -p sc; V="$V UWP_SHADER_CACHE=$W/sc"; echo "store of graphics programs: $(ls sc | wc -l) files";; esac
 echo "=== Mint: engine $E, $T s, $S, $V, boot $B"
+# SWAPGB=n: a second disk with memory that Linux can put aside, made anew at each start, as the app does it
+SW=; rm -f swap.img; [ -n "$SWAPGB" ] && { : > swap.img; fsutil sparse setflag swap.img; python -c "
+import struct, os, base64; n = $SWAPGB << 30; f = open('swap.img', 'r+b'); f.truncate(n); h = bytearray(4096); struct.pack_into('<III', h, 1024, 1, n // 4096 - 1, 0); h[1036:1052] = os.urandom(16); h[1052:1060] = b'XBOXSWAP'; h[4086:4096] = b'SWAPSPACE2'; f.write(h); f.close()
+open('fstab.txt', 'w').write('io.systemd.credential.binary:fstab.extra=' + base64.b64encode(b'/dev/disk/by-id/virtio-XBOXSWAP none swap defaults,nofail,pri=10,x-systemd.device-timeout=10s 0 0\n').decode())"
+SW="-smbios type=11,path=$(cygpath -m "$PWD")/fstab.txt -drive file=$W/swap.img,format=raw,if=none,id=sw0,cache=writeback,discard=unmap -device virtio-blk-pci,drive=sw0,serial=XBOXSWAP,iothread=io0$OPTIO"; }
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env UWP_GPU_TIMING=1 $V ${S:+UWP_SCRIPT=$W/$S} UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off $SM -accel tcg,thread=multi,tb-size=${TBS:-512} -cpu $CPU -smp 3 -m ${MEM:-3072} -nodefaults -monitor none -serial none -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 \
   -drive "file=$W/vm2.img,format=raw,if=none,id=hd0,cache=writeback,discard=unmap" -object iothread,id=io0 -device virtio-blk-pci,drive=hd0,serial=VM2,iothread=io0$OPTIO,bootindex=$([ "$B" = c ] && echo 0 || echo 5) $CD \
-  -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 $VALVE -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 $NB > runner.txt 2>&1
+  $SW -netdev user,id=n0 -device virtio-net-pci,netdev=n0,romfile=,addr=0x10 $VALVE -device virtio-tablet-pci -audiodev xaudio2,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 $NB > runner.txt 2>&1
 echo "exit $?"; [ -f broken.txt ] && { python "$(dirname "$0")/../broken.py" broken.txt "app/qemu_$E.dll" || cat broken.txt; }; rm -f broken.txt; kill $WEB 2>/dev/null; [ -f posted.txt ] && tr -d "\r" < posted.txt | sed "s/^/POST /"
 python - <<'PY'
 import glob, base64, io, os
