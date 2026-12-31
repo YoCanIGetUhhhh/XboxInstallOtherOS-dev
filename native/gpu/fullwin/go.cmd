@@ -9,6 +9,10 @@ for /l %%i in (1,1,6) do (
   pnputil /enum-devices /problem >> log.txt 2>&1
 )
 pnputil /enum-devices /connected > devices.txt 2>&1
+rem as in the Windows for homes: pages that are not in use are pressed together in memory
+sc config SysMain start= auto >nul 2>&1
+net start SysMain >nul 2>&1
+powershell -NoProfile -Command "Enable-MMAgent -MemoryCompression; Get-MMAgent" >> log.txt 2>&1
 net user test Test-12345 /add >> log.txt 2>&1
 net localgroup administrators test /add >> log.txt 2>&1
 set W="HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
