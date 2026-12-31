@@ -1,0 +1,3 @@
+# mk.sh SEED FUNCTIONS [KIND] : wi.bin with other functions
+cd /tmp/wi; python3 gen.py ${1:-1} ${2:-300} $3 > code.S && gcc -c code.S -o code.o && gcc -no-pie ref.o code.o -o ref && timeout 60 ./ref > ref.S && gcc -c ref.S -o refs.o && gcc -c -o starti.o starti.S && gcc -O2 -c -ffreestanding -fno-pic -mcmodel=kernel -mno-red-zone -mgeneral-regs-only -fno-stack-protector -fno-asynchronous-unwind-tables -fcf-protection=none -fno-builtin -Wall -Wno-misleading-indentation -Wno-unused -Wno-parentheses -o wi.o wi.c 2>&1 | grep -E "error|warning" | head -20
+ld -nostdlib -z max-page-size=4096 -T wi.ld -o wi.elf starti.o wi.o code.o refs.o 2>&1 | grep -v "RWX\|executable stack\|NOTE\|entry symbol"; objcopy -O binary wi.elf wi.bin; ls -la wi.bin
