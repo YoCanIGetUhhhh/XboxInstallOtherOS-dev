@@ -1,2 +1,2 @@
-# the desktop after a big game: TBS=1536 MEM=2816
-turbo|1300|after.txt|TBS=1536 MEM=2816 UWP_JOB_MB=9000 UWP_MEM_LIMIT=9000 SMBF=smb-direct.txt EVERY=60|c
+# how long one read takes, and starts of programs with nothing in memory
+turbo|1200|disk.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt EVERY=60|c
