@@ -78,5 +78,5 @@ jobs:
           cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; ls -l app/qemu_*.dll; nproc
       - name: Run it
         run: |
-          cd test; cp ../native/gpu/memtest/*.bin ../functions/*.bin .; tr -d '\r' < ../native/gpu/memtest/run.sh > run.sh; tr -d '\r' < ../native/gpu/memtest/runi.sh > runi.sh; tr -d '\r' < ../native/gpu/memtest/runc.sh > runc.sh
-          IFS=';' read -ra J <<< "${{ matrix.job }}"; for j in "${J[@]}"; do case "$j" in *" int "*) bash runi.sh $j;; *" cost "*) bash runc.sh $j;; *) bash run.sh $j;; esac; done
+          cd test; cp ../native/gpu/memtest/*.bin ../functions/*.bin .; tr -d '\r' < ../native/gpu/memtest/run.sh > run.sh; tr -d '\r' < ../native/gpu/memtest/runi.sh > runi.sh; tr -d '\r' < ../native/gpu/memtest/runc.sh > runc.sh; tr -d '\r' < ../native/gpu/memtest/runf.sh > runf.sh; cp ../native/gpu/memtest/*.gz .
+          IFS=';' read -ra J <<< "${{ matrix.job }}"; for j in "${J[@]}"; do case "$j" in *" int "*) bash runi.sh $j;; *" ft "*) bash runf.sh $j;; *" cost "*) bash runc.sh $j;; *) bash run.sh $j;; esac; done
