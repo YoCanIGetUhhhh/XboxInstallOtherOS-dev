@@ -9,3 +9,4 @@ turbo|_new|1|UWP_PANEL=1 SND=2 UWP_SHOT_EVERY=60 TBS=768 MEM=2816 VALVE=1|script
 turbo|_new|1|UWP_PANEL=1 SND=2 UWP_SHOT_EVERY=60 TBS=768 MEM=2816 VALVE=1|script=http://10.0.2.2:8000/aftergame.sh
 # repeat 1
 # repeat 2
+# repeat 3
