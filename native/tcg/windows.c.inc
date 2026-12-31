@@ -595,6 +595,48 @@ static void win_user_stack(CPUState *cs, const WinModule *m, int n, uint64_t sp,
     }
 }
 
+static void win_registers(CPUX86State *env, GString *g)
+{
+    static const char *const names[] = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di" };
+
+    for (int i = 0; i < 16; i++) {
+        if (i < 8) {
+            g_string_append_printf(g, "%sr%s %" PRIx64, i ? ", " : "", names[i], (uint64_t)env->regs[i]);
+        } else {
+            g_string_append_printf(g, ", r%d %" PRIx64, i, (uint64_t)env->regs[i]);
+        }
+    }
+}
+
+/*
+ * Reason 10: the target of a call is not the start of a function, says the table of all functions of the program (Control Flow Guard).
+ * ntdll looks it up with "mov r11, [table]; mov r10, rcx; shr r10, 9; mov r11, [r11 + r10 * 8]; mov r10, rcx; shr r10, 3", so
+ * r10 still has the target, and r11 what was in the table.  What is there now?
+ */
+static void win_guard(CPUState *cs, const WinModule *m, int n, uint64_t pc, uint64_t r10, uint64_t r11, GString *g)
+{
+    static const uint8_t code[] = { 0x4c, 0x8b, 0xd1, 0x49, 0xc1, 0xea, 0x09, 0x4f, 0x8b, 0x1c, 0xd3 };
+    uint8_t b[4096 + 32];
+    uint64_t base = 0, table = 0, now = 0, target = r10 << 3;
+
+    g_string_append(g, "; the call was to ");
+    win_user_place(cs, m, n, target, g);
+    for (uint64_t at = (pc & ~0xfffull) - 0x2000; at < pc + 0x2000 && !base; at += 4096) {
+        if (!win_read(cs, at, b, sizeof(b))) {
+            continue;
+        }
+        for (int i = 7; i < 4096 + 16; i++) {
+            if (!memcmp(b + i, code, sizeof(code)) && b[i - 7] == 0x4c && b[i - 6] == 0x8b && b[i - 5] == 0x1d) {
+                base = at + i + (int32_t)ldl_le_p(b + i - 4);
+                break;
+            }
+        }
+    }
+    if (base && win_read(cs, base, &table, 8) && win_read(cs, table + (target >> 9) * 8, &now, 8)) {
+        g_string_append_printf(g, "; the table had %" PRIx64 ", now it has %" PRIx64, r11, now);
+    }
+}
+
 static bool win_important(const char *p)
 {
     static const char *const names[] = { "csrss.exe", "wininit.exe", "services.exe", "lsass.exe", "winlogon.exe" };
@@ -648,6 +690,12 @@ void x86_windows_enter(CPUX86State *env, unsigned reason)
         win_user_place(cs, m, n, env->eip, g);
         win_user_stack(cs, m, n, env->regs[R_ESP], g, 10);
         fprintf(stderr, "Windows: %s gave up (int 29, reason %x) in %s\n", program, (uint32_t)env->regs[R_ECX], g->str);
+        g_string_truncate(g, 0);
+        win_registers(env, g);
+        if ((uint32_t)env->regs[R_ECX] == 10) {
+            win_guard(cs, m, n, env->eip, env->regs[10], env->regs[11], g);
+        }
+        fprintf(stderr, "Windows: its registers: %s\n", g->str);
     } else if (reason == 256 + 0x2c && said_end < 60) {         /* NtTerminateProcess(which, with what) */
         uint32_t with = env->regs[R_EDX];
         uint64_t which = env->regs[10];
