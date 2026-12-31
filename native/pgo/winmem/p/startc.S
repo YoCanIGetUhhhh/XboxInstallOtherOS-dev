@@ -178,3 +178,53 @@ stack_top: .skip 4096
 apstacks: .skip 32768 * 8
 .globl mbinfo
 mbinfo: .skip 8
+
+/* What do the borders of the 4 KB pages cost? */
+.section .text
+.balign 4096
+.globl fn_in, fn_over, fn_fall, fn_jump, fn_loop_in, fn_loop_over, fn_loop_pages
+fn_in:  movl $1, %eax
+        ret
+        .balign 32
+fn_loop_in:             /* 100 rounds in one page */
+        movl $100, %ecx
+1:      addl $1, %eax
+        testl $0x10000000, %eax
+        jnz 2f
+        subl $1, %ecx
+        jnz 1b
+2:      ret
+        .balign 32
+fn_jump: jmp fn_in2
+        .balign 4096
+fn_in2: movl $1, %eax
+        ret
+        .fill 4096 - 3 - (. - fn_in2), 1, 0xcc
+fn_over: movl $1, %eax  /* this instruction is in two pages */
+        ret
+        .balign 4096
+        .fill 4096 - 5, 1, 0xcc
+fn_fall: movl $1, %eax  /* ends with the page */
+        ret
+        .balign 4096
+        .fill 4096 - 5 - 3 - 3, 1, 0xcc
+fn_loop_over:           /* 100 rounds, the round is in two pages, one instruction, too */
+        movl $100, %ecx
+1:      addl $1, %eax
+        testl $0x10000000, %eax
+        jnz 2f
+        subl $1, %ecx
+        jnz 1b
+2:      ret
+        .balign 4096
+        .fill 4096 - 5 - 3 - 5 - 6, 1, 0xcc
+fn_loop_pages:          /* 100 rounds, each one jumps to another page and back */
+        movl $100, %ecx
+1:      addl $1, %eax
+        testl $0x10000000, %eax
+        .byte 0x0f, 0x85
+        .long 2f - . - 4
+        subl $1, %ecx
+        jnz 1b
+2:      ret
+        .balign 4096

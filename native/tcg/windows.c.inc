@@ -285,6 +285,37 @@ static void win_spot_look(CPUState *cs)
     }
 }
 
+unsigned x86_windows_vector[256];
+
+/* How often comes which interrupt?  1f, 2f: Windows' own calls to itself, d1: its clock, e1: from another CPU, 50 to bf: devices */
+static void win_vector_line(void)
+{
+    static int64_t since;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
+    double s = since ? (now - since) / 1e9 : 60;
+    g_autoptr(GString) g = g_string_new(NULL);
+    unsigned n[256];
+
+    memcpy(n, x86_windows_vector, sizeof(n));
+    memset(x86_windows_vector, 0, sizeof(x86_windows_vector));
+    since = now;
+    for (int j = 0; j < 10 && s > 1; j++) {
+        int best = 0;
+
+        for (int i = 1; i < 256; i++) {
+            best = n[i] > n[best] ? i : best;
+        }
+        if (n[best] < s) {
+            break;
+        }
+        g_string_append_printf(g, "%s%02x %.0f", j ? ", " : "", best, n[best] / s);
+        n[best] = 0;
+    }
+    if (g->len) {
+        fprintf(stderr, "time, interrupts of Windows per second: %s\n", g->str);
+    }
+}
+
 static void win_spot_line(unsigned steps)
 {
     typedef struct {
@@ -295,6 +326,7 @@ static void win_spot_line(unsigned steps)
     g_autoptr(GString) g = g_string_new(NULL);
     int n = 0, unknown = 0;
 
+    win_vector_line();
     if (win_looks_kernel > 50 && steps) {
         QEMU_LOCK_GUARD(&win_say_lock);
         for (int i = 0; i < WIN_SPOTS; i++) {
