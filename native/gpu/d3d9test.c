@@ -155,6 +155,33 @@ static void flat(void)
     IDirect3DDevice9_SetRenderState(dev, D3DRS_SHADEMODE, D3DSHADE_GOURAUD); V sm[3] = { P(400, 400, R), P(500, 400, B), P(400, 470, B) }; IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLELIST, 1, sm, sizeof(V)); check("smooth again", 401, 401, 0xf80006, 9);
 }
 static LRESULT CALLBACK wp(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcA(h, m, w, l); }
+/* many small buffers that are made, changed and dropped while others are drawn: each one draws one field of the picture in its own colour */
+static void fields(void)
+{
+    enum { N = 24, ROUNDS = 40 }; static IDirect3DVertexBuffer9 *vb[N * N]; static IDirect3DIndexBuffer9 *ib[N * N]; static int first[N * N], start[N * N]; static DWORD want[N * N]; unsigned seed = 1; int wrong = 0, made = 0, changed = 0, none = 0;
+#define RND(n) ((seed = seed * 1103515245 + 12345) / 65536 % (n))
+    IDirect3DDevice9_SetTexture(dev, 0, 0); IDirect3DDevice9_SetFVF(dev, FVF_V); IDirect3DSurface9 *rt, *sys = 0; D3DSURFACE_DESC sd; IDirect3DDevice9_GetRenderTarget(dev, 0, &rt); IDirect3DSurface9_GetDesc(rt, &sd); IDirect3DDevice9_CreateOffscreenPlainSurface(dev, sd.Width, sd.Height, sd.Format, D3DPOOL_SYSTEMMEM, &sys, 0);
+    for (int r = 0; r < ROUNDS && sys; r++) {
+        clear(0xff000000);
+        for (int i = 0; i < N * N; i++) {
+            float x = i % N * 10 - .5f, y = i / N * 10 - .5f; int fresh = !vb[i] || RND(3) == 0; void *p; int whole = RND(2);
+            if (fresh) {
+                if (vb[i]) IDirect3DVertexBuffer9_Release(vb[i]); if (ib[i]) IDirect3DIndexBuffer9_Release(ib[i]); int n = 4 + RND(RND(20) ? 200 : 9000), m = 6 + RND(RND(20) ? 300 : 90000); D3DPOOL pool = RND(2) ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT; vb[i] = 0; ib[i] = 0; first[i] = RND(n - 3); start[i] = RND(m - 5); made++;
+                if (FAILED(IDirect3DDevice9_CreateVertexBuffer(dev, n * sizeof(V), D3DUSAGE_WRITEONLY, FVF_V, pool, &vb[i], 0)) || FAILED(IDirect3DDevice9_CreateIndexBuffer(dev, m * 2, D3DUSAGE_WRITEONLY, D3DFMT_INDEX16, pool, &ib[i], 0))) { none++; if (vb[i]) IDirect3DVertexBuffer9_Release(vb[i]); vb[i] = 0; ib[i] = 0; continue; }
+                static const WORD ix[6] = { 0, 1, 2, 2, 1, 3 }; IDirect3DIndexBuffer9_Lock(ib[i], whole ? 0 : start[i] * 2, whole ? 0 : 12, &p, 0); if (whole) memset(p, 0, m * 2); memcpy((WORD *)p + (whole ? start[i] : 0), ix, 12); IDirect3DIndexBuffer9_Unlock(ib[i]);
+            }
+            if (fresh || RND(4) == 0) {
+                changed += !fresh; want[i] = 0xff000000 | (RND(256) << 16) | (RND(256) << 8) | RND(256); V v[4] = { { x, y, .5f, 1, want[i] }, { x + 10, y, .5f, 1, want[i] }, { x, y + 10, .5f, 1, want[i] }, { x + 10, y + 10, .5f, 1, want[i] } };
+                IDirect3DVertexBuffer9_Lock(vb[i], first[i] * sizeof(V), sizeof v, &p, 0); memcpy(p, v, sizeof v); IDirect3DVertexBuffer9_Unlock(vb[i]);
+            }
+            int by = RND(2); IDirect3DDevice9_SetStreamSource(dev, 0, vb[i], by ? first[i] * sizeof(V) : 0, sizeof(V)); IDirect3DDevice9_SetIndices(dev, ib[i]); IDirect3DDevice9_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, by ? 0 : first[i], 0, 4, start[i], 2);
+        }
+        D3DLOCKED_RECT l; if (FAILED(IDirect3DDevice9_GetRenderTargetData(dev, rt, sys)) || FAILED(IDirect3DSurface9_LockRect(sys, &l, 0, D3DLOCK_READONLY))) { wrong = -1; break; }
+        for (int i = 0; i < N * N; i++) if (vb[i]) { DWORD c = *(DWORD *)((char *)l.pBits + (i / N * 10 + 5) * l.Pitch + (i % N * 10 + 5) * 4); if ((c ^ want[i]) & 0xffffff) { if (wrong++ < 3) printf("field %d in round %d: %06lx, should be %06lx\n", i, r, c & 0xffffff, want[i] & 0xffffff); } } IDirect3DSurface9_UnlockRect(sys);
+    }
+    IDirect3DDevice9_SetStreamSource(dev, 0, 0, 0, 0); IDirect3DDevice9_SetIndices(dev, 0); for (int i = 0; i < N * N; i++) { if (vb[i]) IDirect3DVertexBuffer9_Release(vb[i]); if (ib[i]) IDirect3DIndexBuffer9_Release(ib[i]); } if (sys) IDirect3DSurface9_Release(sys); IDirect3DSurface9_Release(rt);
+    if (wrong || none) { bad++; printf("WRONG many small buffers: %d fields wrong, %d buffers not made\n", wrong, none); } else { ok++; printf("OK    many small buffers: %d made, %d changed\n", made * 2, changed); } fflush(stdout);
+}
 int main(int argc, char **argv)
 {
     WNDCLASSA wc = { .lpfnWndProc = wp, .hInstance = GetModuleHandleA(0), .lpszClassName = "t" }; RegisterClassA(&wc); HWND w = CreateWindowA("t", "d3d9test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 700, 540, 0, 0, wc.hInstance, 0);
@@ -200,7 +227,7 @@ int main(int argc, char **argv)
     clear(0xff202020); IDirect3DDevice9_SetFVF(dev, FVF_L); IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof *q); check("light", 320, 240, 0xff8040, 3); IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, 0);
     float fs = 0, fe = 1; IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGENABLE, 1); IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGCOLOR, 0xff0000ff); IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR); IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGSTART, *(DWORD *)&fs); IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGEND, *(DWORD *)&fe);
     clear(0xff202020); for (int i = 0; i < 4; i++) q[i].c = 0xffff0000; IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof *q); check("fog", 320, 240, 0x800080, 3); IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGENABLE, 0);
-    shaders(); more(); flat();
+    shaders(); more(); flat(); fields();
     /* textures with 6 sides, and with depth */
     IDirect3DCubeTexture9 *cu = 0; if (SUCCEEDED(IDirect3DDevice9_CreateCubeTexture(dev, 32, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &cu, 0))) { D3DLOCKED_RECT r; for (int f = 0; f < 6; f++) { IDirect3DCubeTexture9_LockRect(cu, f, 0, &r, 0, 0); for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) ((DWORD *)((char *)r.pBits + y * r.Pitch))[x] = f == 4 ? 0xff00ff00 : 0xffff0000; IDirect3DCubeTexture9_UnlockRect(cu, f, 0); }
         struct { float x, y, z, w; float u, v, s; } c[4] = { { 0, 0, .5f, 1, -.5f, .5f, 1 }, { 100, 0, .5f, 1, .5f, .5f, 1 }, { 0, 100, .5f, 1, -.5f, -.5f, 1 }, { 100, 100, .5f, 1, .5f, -.5f, 1 } }; clear(0xff000000); IDirect3DDevice9_SetTexture(dev, 0, (void *)cu); IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1); IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)); IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, c, sizeof *c); check("texture with 6 sides", 50, 50, 0x00ff00, 1); state(); }
