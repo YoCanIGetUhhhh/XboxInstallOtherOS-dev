@@ -271,7 +271,7 @@ static void tlb_flush_page_contexts(CPUState *cpu, vaddr addr,
         if (full->scope == TLB_SCOPE_GLOBAL && !(addr_page >> 63)) {
             cs->global_low = true;
         }
-        if (!cs->idxmap || (cs->idxmap >> mmu_idx & 1)) {
+        if (full->scope != TLB_SCOPE_USER && (!cs->idxmap || (cs->idxmap >> mmu_idx & 1))) {
             tlb_page_own(cs, addr_page, full);
         }
     }
