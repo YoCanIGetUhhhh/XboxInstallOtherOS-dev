@@ -98,11 +98,12 @@ user_leave: .globl user_leave
     movl %edi, %eax; movl %esi, %ecx
 user_back: movq %gs:8, %rsp; popq %r12; movl %ecx, (%r12); popq %r15; popq %r14; popq %r13; popq %r12; popq %rbp; popq %rbx; sti; ret
 .globl user_code, user_code_end
-user_code:      /* rbx: 0 read, 1 write (ecx), 2 run; rax: the address */
+user_code:      /* rbx: 0 read, 1 write (ebp), 2 run, 3 read ebp pages from here on; rax: the address */
     cmpq $1, %rbx; je 1f; ja 2f
     movl (%rax), %ecx; xorl %eax, %eax; int $0x80
 1:  movl %ebp, (%rax); xorl %eax, %eax; int $0x80
-2:  call *%rax; movl %eax, %ecx; xorl %eax, %eax; int $0x80
+2:  cmpq $3, %rbx; je 3f; call *%rax; movl %eax, %ecx; xorl %eax, %eax; int $0x80
+3:  movl (%rax), %ecx; addq $4096, %rax; decl %ebp; jnz 3b; xorl %eax, %eax; int $0x80
 user_code_end:
 .bss
 .align 4096
