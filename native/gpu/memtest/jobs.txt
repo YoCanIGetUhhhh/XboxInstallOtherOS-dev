@@ -1,6 +1,8 @@
-# name engine CPUs steps(thousands) first-seed last-seed VAR=value ...   or: name int engine CPUs functions(thousands) us sets VAR=value ...
-ia int quick 3 400 60 31,32,33,34,35,36 UWP_WINDOWS=1
-ib int quick 3 400 30 37,38,39,40,41,42
-ic int turbo 4 300 60 31,32,33,34,35,36,37,38 UWP_WINDOWS=1
-id int turbo 3 400 20 39,40,41,42
-ie int old 3 400 60 31,32,33,34,35,36
+# name engine CPUs steps(thousands) first-seed last-seed VAR=value ...   or: name int engine CPUs functions(thousands) us sets VAR=value ...   or: name cost engine
+c1 cost quick;c2 cost turbo;c3 cost old;c4 cost quick;c5 cost turbo
+c6 cost turbo;c7 cost quick;c8 cost turbo;c9 cost quick
+m1 quick 3 3000 500 529 UWP_WINDOWS=1
+m2 quick 4 2000 530 559
+m3 int quick 3 400 60 31,32,33,34,35,36 UWP_WINDOWS=1
+m4 int quick 4 300 40 37,38,39,40,41,42
+m5 quick 1 1 560 600
