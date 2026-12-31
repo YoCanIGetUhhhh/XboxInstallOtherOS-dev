@@ -37,6 +37,11 @@ jobs:
           path: package
           run-id: ${{ env.RUN }}
           github-token: ${{ github.token }}
+      - name: Wait for the quick engine
+        if: env.ENGINE_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run watch $ENGINE_RUN --repo ${{ github.repository }} --exit-status --interval 30 > watch.txt; tail -3 watch.txt
       - uses: actions/download-artifact@v4
         if: env.ENGINE_RUN != ''
         with:

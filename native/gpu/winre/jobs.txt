@@ -1,3 +1,4 @@
 # name seconds engine CPUs VAR=value ... ; the next on the same machine
-costD 200 quick 3 MODE=heavy EVERY=20 UWP_WINDOWS=1;costE 200 turbo 3 MODE=heavy EVERY=20;costF 200 quick 3 MODE=heavy EVERY=20 UWP_WINDOWS=1
 died 300 quick 3 MODE=died UWP_WINDOWS=1 EVERY=5
+crash 300 quick 3 MODE=crash UWP_WINDOWS=1 EVERY=5
+prof 420 quick 3 MODE=heavy UWP_WINDOWS=1 EVERY=30 LINES_OUT=40
