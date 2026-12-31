@@ -2,7 +2,8 @@
    behind an address is used for something else as soon as all CPUs have been told.  Everything that is read, written and run is compared with
    what the page tables said, and the marks "accessed" and "dirty" must not get lost.  s=seed c=CPUs n=steps for each one, in thousands;
    u=1: nearly all of it with pages of programs, by programs (with UWP_TLB_BITS=6: pages without an entry, see native/tcg/far.py);
-   r=N: only each Nth change, so that tables stay the same for a while (native/tcg/watch.py) */
+   r=N: only each Nth change, so that tables stay the same for a while (native/tcg/watch.py);
+   x=1: nearly only code of the session that is allowed and forbidden again; 2: also by the level above */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef unsigned long u64;
 #define BASE 0xffffffff80000000ul
 #define P2V(p) ((void *)(BASE + (u64)(p)))
@@ -113,8 +114,8 @@ void trap(regs *r)
     lock(&printing); str("TRAP "); dec(r->vec); str(" CPU "); dec(c->nr); str(" at "); hex(r->rip); str(" error "); hex(r->err); str(" address "); hex(rcr2()); str(" sp "); hex(r->rsp); str(" step "); dec(c->step); str("\nWINDOWS MEMORY TEST FAIL\n"); for (;;) outb(0xf4, 1);
 }
 static struct { u16 lo, sel; u8 ist, type; u16 mid; u32 hi, z; } idt[256];
-static int um; static u32 rare = 1;
-static int some(void) { return um && rnd() % 8 ? USR : rnd() & 3; }
+static int um, xm; static u32 rare = 1;
+static int some(void) { return xm && rnd() % 8 ? SES : um && rnd() % 8 ? USR : rnd() & 3; }
 static int kind(int *o, int *n) { int k = some(); *n = rnd() % (rnd() & 1 ? 40 : PAGES[k]); *o = owner(k, me()->cur); return k; }
 
 static void look(void)      /* one access to a page of the current space */
@@ -132,7 +133,7 @@ static void look(void)      /* one access to a page of the current space */
         }
         c->done[KEPT]++; return;
     }
-    switch (rnd() % 8) {
+    switch (xm && rnd() % 8 ? 3 : rnd() % 8) {
     default: r = u ? user(0, (void *)va, &v) : try_read((void *)va, &v); if (!SAME) goto skip; if (r != !d) wrong("read, fault", k, o, n, r, !d); else if (d && v != i) wrong("read", k, o, n, v, i); c->done[READS]++; break;
     case 1: case 2: x = v = rnd(); r = u ? user(1, (void *)(va + 8 + w * 4), &v) : try_write((void *)(va + 8 + w * 4), v); e = V(((u64 *)P2V(dat[V(pt[k][o])]))[n]); v = V(((u32 *)P2V(pa))[2 + w]); if (!SAME) goto skip; if (r != (!d || !(p & 1))) wrong("write, fault", k, o, n, r, !d || !(p & 1)); else if (!r) { if (v != x) wrong("write", k, o, n, v, x); if ((e & 0x60) != 0x60) wrong("accessed, dirty", k, o, n, e, 0x60); } c->done[WRITES]++; break;
     case 3: case 4: case 5: V(c->exec_va) = va + 64; barrier(); r = u ? user(2, (void *)(va + 64), &v) : try_exec((void *)(va + 64), &v); barrier(); V(c->exec_va) = 0; if (!SAME) goto skip; if (r != !(d && (p & 2))) wrong("run, fault", k, o, n, r, !(d && (p & 2))); else if (d && (p & 2) && v != i) wrong("run", k, o, n, v, i); c->done[RUNS]++; break;
@@ -147,7 +148,7 @@ static void change(int m)   /* other pages, or none, somewhere: @m of them in th
     cpu *c = me(); int k = some(), s = rnd() % SPACES, o, l = 0; if (rnd() & 1) s = c->cur; o = owner(k, s); static int nn[64], ds[64]; static u64 va[64], old[64]; u64 back[64]; int bn[64], bd[64], drop[64], nb = 0, nd = 0; (void)ds;
     lock(&big_lock);
     for (int i = 0; i < m; i++) {
-        int n = rnd() % (rnd() & 1 ? 40 : PAGES[k]); if (V(seq[k][o][n]) & 1) continue; int was = at[k][o][n], p = rnd() & 3, d = 0, how = rnd() % 8; volatile u64 *q = (u64 *)P2V(dat[pt[k][o]]) + n; u64 e;
+        int n = rnd() % (rnd() & 1 ? 40 : PAGES[k]); if (V(seq[k][o][n]) & 1) continue; int was = at[k][o][n], p = rnd() & 3, d = 0, how = xm && was && rnd() % 16 ? 0 : rnd() % 8; volatile u64 *q = (u64 *)P2V(dat[pt[k][o]]) + n; u64 e;
         if (how < 2 && was) { d = was; if (ro[d]) p &= 2; refs[d]++; } else if (how < 6) d = frame(); else if (how == 6) { for (int t = 0; t < 20 && !d; t++) { int x = 1 + rnd() % (FRAMES - 1); if (refs[x] && ro[x]) { d = x; refs[x]++; } } if (!d) { d = frame(); ro[d] = 1; } p &= 2; }
         V(seq[k][o][n])++; barrier(); e = pte(k, d, p); if (k != GLO && (in[s] >> c->nr & 1) && s == c->cur && (allow[k][o] & 1) && (rnd() & 1)) q = (volatile u64 *)(0xffff000000000000ul | SELF << 39 | (((VA[k] + n * PG) >> 9) & 0x7ffffffff8ul));
         u64 w = xchgq(q, was && (rnd() & 1) ? 0 : e); if (!!(w & 1) != !!was || ((w ^ pte(k, was, perm[k][o][n])) & ~0x60ul)) wrong("the entry was", k, o, n, w, pte(k, was, perm[k][o][n]));
@@ -239,7 +240,7 @@ static void work(void)
         switch (w) {
         case 0: case 1: case 2: case 3: if (um && rnd() % 8) look(); else go_to(rnd() % (rnd() & 1 ? 4 : SPACES)); break;
         case 4 ... 9: change(1); break; case 10: change(1 + rnd() % 30); break; case 11: clean(); break; case 12: if (rnd() % 4 == 0) tables(); break;
-        case 13: if (rnd() % 4 == 0) { int x = rnd() % 3; if (x == 0) top(); else if (x == 1) swap(); else upper(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
+        case 13: if (rnd() % 4 == 0) { int x = rnd() % 3; if (x == 0) top(); else if (x == 1) swap(); else if (xm != 1) upper(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
         default: look();
         }
         if (c->nr == 0 && i % 500000 == 0) { u64 d = 0, f = 0; for (int x = 0; x < ncpu; x++) d += cpus[x].step, f += cpus[x].done[FAULTS]; lock(&printing); dec(d); str(" steps, "); dec(f); str(" faults, "); dec(wrong_n); str(" wrong\n"); unlock(&printing); }
@@ -252,7 +253,7 @@ void main(void)
     outb(0x21, 0xff); outb(0xa1, 0xff); outb(0x3f9, 0); outb(0x3fb, 0x80); outb(0x3f8, 1); outb(0x3f9, 0); outb(0x3fb, 3);
     static const u8 nr[25] = { 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,128,240,241,255 };
     for (int i = 0; i < 25; i++) { u64 a = ((u64 *)vectors)[i]; int v = nr[i]; idt[v].lo = a; idt[v].sel = 8; idt[v].type = v == 128 ? 0xee : 0x8e; idt[v].mid = a >> 16; idt[v].hi = a >> 32; }
-    extern u32 mbinfo; u32 *mi = P2V(mbinfo); const char *cmd = mi[0] & 4 ? P2V(mi[4]) : 0; seed0 = arg(cmd, 's', 1); int want = arg(cmd, 'c', 1); steps = arg(cmd, 'n', 2000) * 1000; um = arg(cmd, 'u', 0); rare = arg(cmd, 'r', 1); for (int k = 0; k < KINDS; k++) for (int o = 0; o < SPACES; o++) allow[k][o] = 3; cpu_start(0);
+    extern u32 mbinfo; u32 *mi = P2V(mbinfo); const char *cmd = mi[0] & 4 ? P2V(mi[4]) : 0; seed0 = arg(cmd, 's', 1); int want = arg(cmd, 'c', 1); steps = arg(cmd, 'n', 2000) * 1000; um = arg(cmd, 'u', 0); rare = arg(cmd, 'r', 1); xm = arg(cmd, 'x', 0); for (int k = 0; k < KINDS; k++) for (int o = 0; o < SPACES; o++) allow[k][o] = 3; cpu_start(0);
     str("\nWINDOWS MEMORY TEST, SEVERAL CPUS\n"); u64 next = 32ul << 20; for (int d = 0; d < FRAMES; d++) { dat[d] = next; next += PG; for (u64 *q = P2V(dat[d]), i = 0; i < 512; i++) q[i] = 0; content(d); } refs[0] = 1;
 #define NEW ({ int d_ = frame(); for (u64 *q_ = P2V(dat[d_]), i_ = 0; i_ < 512; i_++) q_[i_] = 0; d_; })
     int us = NEW, ust = NEW, glo = NEW, ses[GROUPS]; for (u64 i = 0; i < (u64)(user_code_end - user_code); i++) ((u8 *)P2V(dat[us]))[i] = user_code[i];
