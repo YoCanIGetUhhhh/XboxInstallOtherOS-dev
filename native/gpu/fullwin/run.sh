@@ -24,4 +24,4 @@ for p in pick:
 PYEOF
   powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' | cut -c1-300
 }
-V="$*"; start $N-setup 3600; start $N $T
+V="$*"; start $N-setup 3600; start $N-two 3600; start $N $T

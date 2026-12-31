@@ -11,14 +11,14 @@ $r = (Get-WmiObject -List Win32_ShadowCopy).Create('C:\', 'ClientAccessible'); $
 cmd /c mklink /d C:\shadow "$d\" | Out-Null
 $opt = '/E', '/B', '/XJ', '/COPY:DATS', '/MT:16', '/R:0', '/W:0', '/NFL', '/NDL', '/NJH', '/NP'
 robocopy C:\shadow\Windows V:\Windows $opt /XD C:\shadow\Windows\WinSxS C:\shadow\Windows\Installer C:\shadow\Windows\assembly C:\shadow\Windows\SoftwareDistribution C:\shadow\Windows\Temp C:\shadow\Windows\Containers C:\shadow\Windows\servicing\LCU C:\shadow\Windows\CbsTemp C:\shadow\Windows\Prefetch C:\shadow\Windows\Logs C:\shadow\Windows\System32\DriverStore\Temp /XF pagefile.sys *.dmp | Select-Object -Last 9; Say 'Windows'
-New-Item -ItemType Directory -Force V:\work\s0, V:\Windows\Temp, V:\Windows\WinSxS, V:\Windows\Logs, V:\Windows\Prefetch, V:\work, V:\ProgramData, V:\Users | Out-Null
+New-Item -ItemType Directory -Force V:\work\s0, V:\work\s1, V:\work\s2, V:\Windows\Temp, V:\Windows\WinSxS, V:\Windows\Logs, V:\Windows\Prefetch, V:\work, V:\ProgramData, V:\Users | Out-Null
 foreach ($n in 'Manifests', 'Fusion', 'Catalogs') { robocopy "C:\shadow\Windows\WinSxS\$n" "V:\Windows\WinSxS\$n" $opt | Out-Null }
 Get-ChildItem C:\shadow\Windows\WinSxS -Directory | Where-Object Name -match '^(amd64|x86|wow64)_(microsoft\.windows\.(common-controls|gdiplus|isolationautomation|c\.\.-controls|i\.\.utomation)|microsoft\.vc\d+)' | ForEach-Object { robocopy $_.FullName "V:\Windows\WinSxS\$($_.Name)" $opt | Out-Null }; Say 'WinSxS'
 foreach ($n in 'Windows', 'Crypto', 'Protect', 'Network', 'User Account Pictures', 'NetFramework', 'Diagnosis', 'Search') { robocopy "C:\shadow\ProgramData\Microsoft\$n" "V:\ProgramData\Microsoft\$n" $opt /MAX:20000000 | Out-Null }
 robocopy C:\shadow\Users\Default V:\Users\Default $opt /MAX:2000000 /XD C:\shadow\Users\Default\AppData\Local C:\shadow\Users\Default\AppData\LocalLow .nuget .dotnet .vscode .cargo .rustup node_modules | Out-Null; robocopy C:\shadow\Users\Default\AppData\Local\Microsoft\Windows V:\Users\Default\AppData\Local\Microsoft\Windows $opt /MAX:2000000 | Out-Null
 robocopy C:\shadow\Users\Public V:\Users\Public $opt /MAX:2000000 | Out-Null; Say 'data'
 foreach ($n in 'Program Files', 'Program Files (x86)') { New-Item -ItemType Directory -Force "V:\$n" | Out-Null; Get-ChildItem "C:\shadow\$n" -Directory -Force | Where-Object Name -match '^(Common Files|Internet Explorer|Windows .*|WindowsApps|ModifiableWindowsApps)$' | ForEach-Object { robocopy $_.FullName "V:\$n\$($_.Name)" $opt /MAX:30000000 | Out-Null } }; Say 'the rest'
-Copy-Item stress.exe V:\work\; foreach ($f in 'go.cmd', 'work.cmd', 'work.ps1') { [IO.File]::WriteAllText("V:\work\$f", ([IO.File]::ReadAllText("$PSScriptRoot\$f").Replace("`r", "").Replace("`n", "`r`n"))) }
+Copy-Item stress.exe V:\work\; foreach ($f in 'go.cmd', 'two.cmd', 'work.cmd', 'work.ps1') { [IO.File]::WriteAllText("V:\work\$f", ([IO.File]::ReadAllText("$PSScriptRoot\$f").Replace("`r", "").Replace("`n", "`r`n"))) }
 # its settings
 reg load HKLM\S V:\Windows\System32\config\SYSTEM | Out-Null
 $cs = 'HKLM:\S\ControlSet{0:000}' -f (Get-ItemProperty HKLM:\S\Select).Current; "settings: $cs"
