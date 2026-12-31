@@ -1988,6 +1988,7 @@ namespace XboxVmHost
             {
                 SetEnvVar("UWP_FAST_SCREEN", fastScreen ? "1" : null);
                 SetEnvVar("UWP_PIN_CPUS", PinOn ? "1" : null);
+                SetEnvVar("UWP_WINDOWS", ForWindows ? "1" : null);      // see native/tcg/windows.py
                 SetEnvVar("UWP_GPU_TIMING", CaptureOn ? "1" : null);
                 SetEnvVar("UWP_GPU_SMOOTH", GpuSmoothOn ? "1" : "0");
                 SetEnvVar("UWP_GPU_THREAD", GpuThreadOn ? "1" : "0");
@@ -2350,9 +2351,22 @@ namespace XboxVmHost
             if (_stopAsked) return;
             if (_safeStop || !_gotFrame || _saving || _resuming) { StopVm(); return; }
             _safeStop = true;
+            ReleaseModifiers();
+            if (ForWindows)
+            {
+                // Windows does not know these keys. It shuts down when somebody presses the button of the PC, and that takes its time.
+                VmStatus.Text = "Windows shuts down, that can take some minutes... (press the keys again to switch it off at once)";
+                Log("Stop: Windows was asked to shut down.");
+                await System.Threading.Tasks.Task.Run(() =>
+                {
+                    try { if (Hmp("system_powerdown", 3000) == null) return; } catch { return; }
+                    for (int i = 0; i < 6000 && !_vmDone && !_stopAsked; i++) System.Threading.Thread.Sleep(100);
+                });
+                if (!_vmDone) StopVm();
+                return;
+            }
             VmStatus.Text = "Linux saves its files and switches off... (press the keys again to stop at once)";
             Log("Stop: Linux was asked to save its files and to switch off.");
-            ReleaseModifiers();
             await System.Threading.Tasks.Task.Run(() =>
             {
                 foreach (string k in new[] { "s", "u", "o" })
@@ -2370,6 +2384,7 @@ namespace XboxVmHost
         private async void RestartDesktop()
         {
             if (_stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
+            if (ForWindows) { ShowVmNote("This works only with Linux."); return; }
             ReleaseModifiers();
             ShowVmNote("The desktop starts again...");
             await System.Threading.Tasks.Task.Run(() => { try { Hmp("sendkey alt-sysrq-k", 3000); } catch { } });
@@ -2383,6 +2398,7 @@ namespace XboxVmHost
         {
             if (_ejecting || _stopAsked || _safeStop || !_gotFrame || _saving || _resuming) return;
             if (_curArgs == null || Array.IndexOf(_curArgs, "-cdrom") < 0) { ShowVmNote("There is no ISO file in the drive."); return; }
+            if (ForWindows) { ShowVmNote("The ISO file can stay in the drive: Windows starts from its own disk."); return; }
             if ((DateTime.UtcNow - _ejectAsked).TotalSeconds > 10)
             {
                 _ejectAsked = DateTime.UtcNow;
