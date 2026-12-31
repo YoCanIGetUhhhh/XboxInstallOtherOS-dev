@@ -91,13 +91,13 @@ static void tell(u32 m, int how, int n, const u64 *va)
     if (here && !first) forget(how, n, va);
     if (m) { u64 t = tsc(); int said = 0; while (rq.left) { pause(); if (!said && tsc() - t > 20000000000ul) { said = 1; lock(&printing); str("CPU "); dec(c->nr); str(" waits for "); dec(rq.left); str(" of "); hex(m); str("\n"); unlock(&printing); inc(&wrong_n, 1); } } }
 }
-static volatile u64 last_rip, last_n; extern u64 (*sti_tests[])(void);
+static volatile u64 last_rip, last_n; static volatile u32 pong, ping_mode; extern u64 (*sti_tests[])(void);
 void trap(regs *r)
 {
     cpu *c = me();
     if (r->vec == 240) { forget(rq.how, rq.n, rq.va); inc(&rq.left, -1); APIC(0xb0) = 0; return; }
     if (r->vec == 241) { c->done[TICKS]++; APIC(0x380) = 20000 + (rnd() & 0x3ffff); APIC(0xb0) = 0; return; }
-    if (r->vec == 255) return; if (r->vec == 128 && !(r->cs & 3)) return; if (r->vec == 242) { last_rip = r->rip; last_n++; APIC(0xb0) = 0; return; }
+    if (r->vec == 255) return; if (r->vec == 128 && !(r->cs & 3)) return; if (r->vec == 242 && c->nr) { pong++; APIC(0xb0) = 0; return; } if (r->vec == 242) { last_rip = r->rip; last_n++; APIC(0xb0) = 0; return; }
     if (r->cs & 3) { if (r->vec == 128) user_leave(0, r->rcx); if (r->vec == 14) { c->done[FAULTS]++; user_leave(1, r->rcx); } }
     if (r->vec == 14) {
         c->done[FAULTS]++;
@@ -218,7 +218,7 @@ static void work(void)
     }
     inc(&finished, 1);
 }
-void apmain(int nr) { cpu_start(nr); work(); for (;;) asm volatile("hlt"); }
+void apmain(int nr) { cpu_start(nr); inc(&up, 1); asm volatile("sti"); for (;;) { if (ping_mode == 1) pause(); else asm volatile("hlt"); } }
 void main(void)
 {
     outb(0x21, 0xff); outb(0xa1, 0xff); outb(0x3f9, 0); outb(0x3fb, 0x80); outb(0x3f8, 1); outb(0x3f9, 0); outb(0x3fb, 3);
@@ -270,6 +270,12 @@ void main(void)
         COST("invlpg", 20000, invlpg(VA[USR] + (i & 63) * PG)); COST("the same cr3", 20000, lcr3(dat[root[0]])); COST("cr4.pge off and on", 2000, pge());
         COST("out 0x80", 20000, outb(0x80, i)); COST("in 0x80", 20000, inb(0x80)); COST("in 0x1f7 (disk)", 20000, inb(0x1f7)); COST("in 0x608 (timer)", 20000, { u32 x; asm volatile("inl %%dx, %0" : "=a"(x) : "d"(0x608)); });
         COST("read the APIC (id)", 20000, APIC(0x20)); COST("write the APIC (EOI)", 20000, APIC(0xb0) = 0); COST("an interrupt for itself", 20000, { APIC(0x300) = 0x44000 | 242; for (int z = 0; z < 4; z++) pause(); });
+        if (want > 1) {
+            for (u64 i = 0; i < (u64)(tramp_end - tramp); i++) ((u8 *)P2V(0x8000))[i] = tramp[i]; APIC(0x300) = 0xc4500; for (volatile int i = 0; i < 3000000; i++); APIC(0x300) = 0xc4608; for (volatile int i = 0; i < 300000; i++); APIC(0x300) = 0xc4608; while (up < 2) pause();
+            COST("IPI to a CPU in HLT and answer", 20000, { u32 n = pong; APIC(0x310) = 1u << 24; APIC(0x300) = 0x4000 | 242; while (pong == n) asm volatile("" ::: "memory"); });
+            ping_mode = 1; APIC(0x310) = 1u << 24; APIC(0x300) = 0x4000 | 242;
+            COST("IPI to a CPU that works, and answer", 20000, { u32 n = pong; APIC(0x310) = 1u << 24; APIC(0x300) = 0x4000 | 242; while (pong == n) asm volatile("" ::: "memory"); });
+        }
         COST("cpuid", 20000, asm volatile("cpuid" : "=a"(lo) : "a"(1), "c"(0) : "rbx", "rdx"));
         COST("lock cmpxchg16b", 20000, asm volatile("lock cmpxchg16b (%0)" :: "r"(fx), "a"(0), "b"(0), "c"(0), "d"(0) : "memory", "cc"));
         COST("lock xadd", 20000, inc((u32 *)fx, 1)); COST("4 KB of zeros (stosq)", 5000, { u64 n = 512; void *p = P2V(dat[5]); asm volatile("rep stosq" : "+D"(p), "+c"(n) : "a"(0ul) : "memory"); });

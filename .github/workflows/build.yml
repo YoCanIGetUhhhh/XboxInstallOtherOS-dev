@@ -257,7 +257,7 @@ jobs:
           # PGO engine, first pass: an instrumented build that records which code runs during the training run.
           if [ "${{ matrix.flavor }}" = "pgo" ]; then XC="$XC -fprofile-generate -fprofile-update=atomic -Wno-coverage-mismatch -Wno-missing-profile"; XL="-fprofile-generate"; fi
           echo "compiler flags: $XC   linker flags: $XL"
-          ../configure $HMP_OPT --cc="ccache gcc" --static --target-list=x86_64-softmmu --without-default-features --enable-tcg --enable-slirp --enable-opengl --enable-virglrenderer --enable-vvfat --enable-lto --disable-werror --extra-cflags="$XC" ${XL:+--extra-ldflags="$XL"} 2>&1 | tee configure.log
+          ../configure $HMP_OPT --cc="ccache gcc" --static --target-list=x86_64-softmmu --without-default-features --enable-tcg --enable-slirp --enable-opengl --enable-virglrenderer --enable-vvfat --enable-lto --disable-qom-cast-debug --disable-werror --extra-cflags="$XC" ${XL:+--extra-ldflags="$XL"} 2>&1 | tee configure.log
 
       - name: Build QEMU
         run: |
