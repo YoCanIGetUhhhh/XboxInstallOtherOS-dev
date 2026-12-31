@@ -139,10 +139,10 @@ patch("qemu-src/ui/egl-helpers.c",
 
 patch("qemu-src/accel/tcg/tcg-accel-ops-mttcg.c",
       "static void *mttcg_cpu_thread_fn(void *arg)\n{",
-      "void uwp_pin_vcpu(int index);\nstatic void *mttcg_cpu_thread_fn(void *arg)\n{", "pinning declaration")
+      "void uwp_pin_vcpu(int index, int cpus);\nstatic void *mttcg_cpu_thread_fn(void *arg)\n{", "pinning declaration")
 patch("qemu-src/accel/tcg/tcg-accel-ops-mttcg.c",
       "    rcu_register_thread();\n    force_rcu.notifier.notify = mttcg_force_rcu;",
-      "    rcu_register_thread();\n    uwp_pin_vcpu(cpu->cpu_index);\n    force_rcu.notifier.notify = mttcg_force_rcu;", "pinning call in the vCPU thread")
+      "    rcu_register_thread();\n    uwp_pin_vcpu(cpu->cpu_index, current_machine->smp.cpus);\n    force_rcu.notifier.notify = mttcg_force_rcu;", "pinning call in the vCPU thread")
 
 # 3. util/oslib-win32.c uses mingw's __try1/__except1, an inline-asm block with a fixed label (.l_endw). The PGO
 #    rebuild may copy that block (tail duplication), which defines the label twice and fails the build. Move it
