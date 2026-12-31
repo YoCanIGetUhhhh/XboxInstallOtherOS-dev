@@ -1,0 +1,23 @@
+name: A Windows in the engine
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/winre/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  look:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Does this machine have the small Windows for repairs?
+        shell: powershell
+        run: |
+          reagentc /info
+          Get-ChildItem C:\Windows\System32\Recovery -Force -ErrorAction SilentlyContinue | Format-Table Name, Length
+          Get-ChildItem C:\Recovery -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20 | Format-Table FullName, Length
+          Get-Partition | Format-Table DiskNumber, PartitionNumber, DriveLetter, Type, Size
+          Get-ChildItem C:\Windows\Boot\DVD\PCAT, C:\Windows\Boot\PCAT -Force -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          Get-ChildItem C:\ -Recurse -Force -Include *.wim, *.sdi, *.iso -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          [Environment]::OSVersion.VersionString; (Get-PSDrive C).Free / 1GB
