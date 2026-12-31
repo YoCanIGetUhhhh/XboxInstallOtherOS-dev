@@ -221,7 +221,21 @@ static const char *win_error_name(uint32_t e)
     return "see the blue screen";
 }
 
-/* Windows has stopped for good, and this CPU says so.  The others stand still in an NMI: what were they doing? */
+/* In the thread of a CPU that still runs when another one says that Windows has stopped */
+static void windows_was(CPUState *cs, run_on_cpu_data data)
+{
+    CPUX86State *env = cpu_env(cs);
+    g_autoptr(GString) g = g_string_new(NULL);
+
+    if (env->hflags & HF_CPL_MASK) {
+        g_string_append_printf(g, "a program (%" PRIx64 ")", (uint64_t)env->eip);
+    } else {
+        win_stack(cs, env->eip, env->regs[R_ESP], g, 14);
+    }
+    fprintf(stderr, "Windows: CPU %d still ran, at level %d, in %s\n", cs->cpu_index, (int)cpu_get_apic_tpr(X86_CPU(cs)->apic_state), g->str);
+}
+
+/* Windows has stopped for good, and this CPU says so.  The others stand still in an NMI, or will soon: what were they doing? */
 void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
 {
     static int said;
@@ -232,6 +246,25 @@ void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
     }
     fprintf(stderr, "Windows has stopped with a blue screen: error %" PRIx64 " %s (%" PRIx64 ", %" PRIx64 ", %" PRIx64 ", %" PRIx64 ")\n",
             error[0], win_error_name(error[0]), error[1], error[2], error[3], error[4]);
+    if ((uint32_t)error[0] == 0xef) {                   /* CRITICAL_PROCESS_DIED: the name stands somewhere in the EPROCESS */
+        uint8_t p[0xc00];
+
+        for (int k = 0; k + 64 <= sizeof(p) && win_read(me, error[1] + k, p + k, 64); k += 64) {
+        }
+        for (int i = 16; i < sizeof(p) - 5; i++) {
+            if (!memcmp(p + i, ".exe", 5)) {
+                int j = i;
+
+                while (j > i - 12 && j > 0 && p[j - 1] > 32 && p[j - 1] < 127) {
+                    j--;
+                }
+                if (j < i) {
+                    fprintf(stderr, "Windows: the program was %s\n", (char *)p + j);
+                    break;
+                }
+            }
+        }
+    }
     CPU_FOREACH(cs) {
         CPUX86State *e = cpu_env(cs);
         g_autoptr(GString) g = g_string_new(NULL);
@@ -240,6 +273,9 @@ void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
 
         if (cs == me) {
             win_stack(cs, env->eip, env->regs[R_ESP], g, 24);
+        } else if (!(e->hflags2 & HF2_NMI_MASK)) {
+            async_run_on_cpu(cs, windows_was, RUN_ON_CPU_NULL);
+            continue;
         } else if (win_read(cs, e->idt.base + 32, idt, 16) && (idt[4] & 7) && win_read(cs, e->tr.base + 0x24 + 8 * ((idt[4] & 7) - 1), &top, 8) &&
                    win_read(cs, (top & ~15ull) - 40, frame, 40)) {
             uint64_t pc = ldq_le_p(frame), sp = ldq_le_p(frame + 24);
@@ -254,5 +290,304 @@ void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
         }
         fprintf(stderr, "Windows: CPU %d%s at level %d was in %s\n", cs->cpu_index, cs == me ? " (this one says it)" : "",
                 (int)cpu_get_apic_tpr(X86_CPU(cs)->apic_state), g->str);
+    }
+}
+
+/*
+ * ---- Programs of Windows that end with an error ----
+ *
+ * Windows stops with a blue screen if one of its own programs ends (csrss, services, lsass ...).  Why it ended is only known to
+ * the program.  So the log says where an error of a program happened, when the kernel hands it over to the program
+ * (KiUserExceptionDispatcher in ntdll), where a program gave up (int 0x29), and which program ended with an error.
+ */
+bool x86_windows_watch;
+uint64_t x86_windows_dispatch;
+
+typedef struct WinModule {
+    uint64_t base;
+    uint32_t size;
+    char name[40];
+} WinModule;
+
+static void win_text(CPUState *cs, uint64_t at, char *to, size_t len)      /* UNICODE_STRING, only the part behind the last "\\" */
+{
+    uint8_t u[16], w[2 * 260];
+    int n, first = 0, k = 0;
+
+    to[0] = 0;
+    if (!win_read(cs, at, u, 16)) {
+        return;
+    }
+    n = MIN(lduw_le_p(u) / 2, 260);
+    if (!n || !win_read(cs, ldq_le_p(u + 8), w, 2 * n)) {
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        if (w[2 * i] == '\\') {
+            first = i + 1;
+        }
+    }
+    for (int i = first; i < n && k < len - 1; i++) {
+        to[k++] = w[2 * i] >= 32 && w[2 * i] < 127 ? w[2 * i] : '?';
+    }
+    to[k] = 0;
+}
+
+/* The name of the program and its modules, from the lists that it has itself */
+static int win_modules(CPUX86State *env, char *program, size_t len, WinModule *m, int max)
+{
+    CPUState *cs = env_cpu(env);
+    uint64_t teb = env->segs[R_GS].base, peb = 0, par = 0, ldr = 0, at, end;
+    int n = 0;
+
+    snprintf(program, len, "?");
+    if (!win_read(cs, teb + 0x60, &peb, 8) || !peb || peb >> 47) {
+        return 0;
+    }
+    if (win_read(cs, peb + 0x20, &par, 8) && par) {
+        win_text(cs, par + 0x60, program, len);
+    }
+    if (!win_read(cs, peb + 0x18, &ldr, 8) || !ldr || !win_read(cs, end = ldr + 0x20, &at, 8)) {
+        return 0;
+    }
+    for (int k = 0; k < 400 && at && at != end && n < max; k++) {
+        uint8_t e[0x38];        /* from the link in the list (0x10) to the length of the module (0x40) */
+
+        if (!win_read(cs, at, e, sizeof(e))) {
+            break;
+        }
+        m[n].base = ldq_le_p(e + 0x20);
+        m[n].size = ldl_le_p(e + 0x30);
+        win_text(cs, at + 0x48, m[n].name, sizeof(m[n].name));
+        n += m[n].base != 0;
+        at = ldq_le_p(e);
+    }
+    return n;
+}
+
+/* The functions of a module that have names */
+static void win_functions(CPUState *cs, WinDriver *d)
+{
+    uint8_t h[64], pe[264], dir[40];
+    uint32_t at;
+
+    d->nr_names = d->nr_funcs = 0;
+    if (!win_read(cs, d->base, h, 64) || h[0] != 'M' || h[1] != 'Z' || (at = ldl_le_p(h + 0x3c)) > 0xe00 || !win_read(cs, d->base + at, pe, sizeof(pe)) ||
+        ldl_le_p(pe) != 0x4550 || lduw_le_p(pe + 24) != 0x20b) {
+        return;
+    }
+    d->size = ldl_le_p(pe + 24 + 56);
+    at = ldl_le_p(pe + 24 + 112);
+    if (!at || at >= d->size || !win_read(cs, d->base + at, dir, 40)) {
+        return;
+    }
+    d->nr_funcs = MIN(ldl_le_p(dir + 20), 20000);
+    d->nr_names = MIN(ldl_le_p(dir + 24), 20000);
+    d->func = g_renew(uint32_t, d->func, d->nr_funcs + 1);
+    d->name_at = g_renew(uint32_t, d->name_at, d->nr_names + 1);
+    d->ord = g_renew(uint16_t, d->ord, d->nr_names + 1);
+    if (!win_read(cs, d->base + ldl_le_p(dir + 28), d->func, 4 * d->nr_funcs) || !win_read(cs, d->base + ldl_le_p(dir + 32), d->name_at, 4 * d->nr_names) ||
+        !win_read(cs, d->base + ldl_le_p(dir + 36), d->ord, 2 * d->nr_names)) {
+        d->nr_names = 0;
+    }
+}
+
+static const WinModule *win_module(const WinModule *m, int n, uint64_t pc)
+{
+    for (int i = 0; i < n; i++) {
+        if (pc - m[i].base < m[i].size) {
+            return &m[i];
+        }
+    }
+    return NULL;
+}
+
+static void win_user_place(CPUState *cs, const WinModule *m, int n, uint64_t pc, GString *g)
+{
+    static WinDriver d;         /* the last module that was asked for */
+    const WinModule *o = win_module(m, n, pc);
+    uint32_t at, best = 0, who = 0;
+    char name[48];
+
+    if (!o) {
+        g_string_append_printf(g, "%" PRIx64, pc);
+        return;
+    }
+    if (d.base != o->base || strcmp(d.name, o->name)) {
+        d.base = o->base;
+        snprintf(d.name, sizeof(d.name), "%s", o->name);
+        win_functions(cs, &d);
+    }
+    at = pc - o->base;
+    for (uint32_t i = 0; i < d.nr_names; i++) {
+        uint32_t f = d.ord[i] < d.nr_funcs ? d.func[d.ord[i]] : 0;
+
+        if (f <= at && f > best) {
+            best = f;
+            who = d.name_at[i];
+        }
+    }
+    if (best && at - best < 0x4000 && win_read(cs, d.base + who, name, sizeof(name) - 1)) {
+        name[sizeof(name) - 1] = 0;
+        g_string_append_printf(g, "%s %s+%x (%x)", o->name, name, at - best, at);
+    } else {
+        g_string_append_printf(g, "%s+%x", o->name, at);
+    }
+}
+
+static void win_user_stack(CPUState *cs, const WinModule *m, int n, uint64_t sp, GString *g, int max)
+{
+    uint64_t v[64];
+    int k = 0;
+
+    sp &= ~7ull;
+    for (int i = 0; i < 16 && k < max; i++, sp += sizeof(v)) {
+        if (!win_read(cs, sp, v, sizeof(v))) {
+            break;
+        }
+        for (int j = 0; j < 64 && k < max; j++) {
+            uint8_t b[7];
+
+            if (win_module(m, n, v[j]) && win_read(cs, v[j] - 7, b, 7) &&
+                (b[2] == 0xe8 || (b[1] == 0xff && b[2] == 0x15) || (b[5] == 0xff && (b[6] & 0xf8) == 0xd0) || (b[4] == 0xff && (b[5] & 0xf8) == 0x50) ||
+                 (b[1] == 0xff && (b[2] & 0xf8) == 0x90))) {
+                g_string_append(g, k++ ? " < " : ", called from ");
+                win_user_place(cs, m, n, v[j], g);
+            }
+        }
+    }
+}
+
+static QemuMutex win_say_lock;
+
+static void __attribute__((constructor)) win_say_init(void)
+{
+    qemu_mutex_init(&win_say_lock);
+}
+
+static bool win_important(const char *p)
+{
+    static const char *const names[] = { "csrss.exe", "wininit.exe", "services.exe", "lsass.exe", "winlogon.exe" };
+
+    for (int i = 0; i < ARRAY_SIZE(names); i++) {
+        if (!g_ascii_strcasecmp(p, names[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A program of Windows goes to the kernel */
+void x86_windows_enter(CPUX86State *env, unsigned reason)
+{
+    static WinModule m[256];
+    static int said_end, said_fail;
+    CPUState *cs = env_cpu(env);
+    char program[60];
+    int n;
+
+    if (!qatomic_read(&x86_windows_dispatch) && reason >= 256 && env->regs[R_EAX] < 0x1000 && (env->hflags & HF_CS64_MASK)) {
+        static unsigned looks;
+
+        if (!(qatomic_fetch_inc(&looks) & 255)) {       /* where does ntdll have its KiUserExceptionDispatcher? */
+            static WinDriver d;
+
+            QEMU_LOCK_GUARD(&win_say_lock);
+            n = win_modules(env, program, sizeof(program), m, ARRAY_SIZE(m));
+            for (int i = 0; i < n; i++) {
+                if (!g_ascii_strcasecmp(m[i].name, "ntdll.dll")) {
+                    d.base = m[i].base;
+                    win_functions(cs, &d);
+                    for (uint32_t k = 0; k < d.nr_names; k++) {
+                        char name[28] = "";
+
+                        if (win_read(cs, d.base + d.name_at[k], name, 26) && !strcmp(name, "KiUserExceptionDispatcher") && d.ord[k] < d.nr_funcs) {
+                            qatomic_set(&x86_windows_dispatch, d.base + d.func[d.ord[k]]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (reason == 0x29 && said_fail < 30) {
+        g_autoptr(GString) g = g_string_new(NULL);
+
+        QEMU_LOCK_GUARD(&win_say_lock);
+        said_fail++;
+        n = win_modules(env, program, sizeof(program), m, ARRAY_SIZE(m));
+        win_user_place(cs, m, n, env->eip, g);
+        win_user_stack(cs, m, n, env->regs[R_ESP], g, 10);
+        fprintf(stderr, "Windows: %s gave up (int 29, reason %x) in %s\n", program, (uint32_t)env->regs[R_ECX], g->str);
+    } else if (reason == 256 + 0x2c && said_end < 60) {         /* NtTerminateProcess(which, with what) */
+        uint32_t with = env->regs[R_EDX];
+        uint64_t which = env->regs[10];
+
+        QEMU_LOCK_GUARD(&win_say_lock);
+        if ((with >> 28) == 0xc || (which + 1 <= 1 && (n = win_modules(env, program, sizeof(program), m, ARRAY_SIZE(m)), win_important(program)))) {
+            g_autoptr(GString) g = g_string_new(NULL);
+
+            said_end++;
+            n = win_modules(env, program, sizeof(program), m, ARRAY_SIZE(m));
+            win_user_stack(cs, m, n, env->regs[R_ESP], g, 10);
+            fprintf(stderr, "Windows: %s ends %s with %x%s\n", program, which + 1 <= 1 ? "itself" : "another program", with, g->str);
+        }
+    }
+}
+
+/* The kernel hands an error over to the program: RSP -> the registers (CONTEXT), and behind them the error (EXCEPTION_RECORD) */
+void x86_windows_exception(CPUX86State *env)
+{
+    static WinModule m[256];
+    static uint64_t was[40];
+    static unsigned said;
+    CPUState *cs = env_cpu(env);
+    uint8_t c[0x100], e[0x30], b[16];
+    uint64_t pc, sp;
+    uint32_t code;
+    char program[60];
+    int n;
+
+    if (said >= ARRAY_SIZE(was) || !win_read(cs, env->regs[R_ESP] + 0x4f0, e, sizeof(e)) || !win_read(cs, env->regs[R_ESP], c, sizeof(c))) {
+        return;
+    }
+    code = ldl_le_p(e);
+    pc = ldq_le_p(c + 0xf8);
+    sp = ldq_le_p(c + 0x98);
+    if ((code >> 28) == 0xc || (code >= 0x80000002 && code <= 0x80000004)) {
+        g_autoptr(GString) g = g_string_new(NULL);
+        g_autoptr(GString) r = g_string_new(NULL);
+
+        QEMU_LOCK_GUARD(&win_say_lock);
+        for (int i = 0; i < MIN(said, ARRAY_SIZE(was)); i++) {
+            if (was[i] == pc) {
+                return;
+            }
+        }
+        if (said >= ARRAY_SIZE(was)) {
+            return;
+        }
+        was[said++] = pc;
+        n = win_modules(env, program, sizeof(program), m, ARRAY_SIZE(m));
+        win_user_place(cs, m, n, pc, g);
+        win_user_stack(cs, m, n, sp, g, 10);
+        fprintf(stderr, "Windows: %s has error %x", program, code);
+        if (code == 0xc0000005 || code == 0xc0000006) {
+            uint64_t how = ldq_le_p(e + 0x20);
+
+            fprintf(stderr, " (it %s %" PRIx64 ")", how == 1 ? "writes to" : how == 8 ? "runs" : "reads", ldq_le_p(e + 0x28));
+        }
+        fprintf(stderr, " in %s\n", g->str);
+        for (int i = 0; i < 16; i++) {
+            static const char *const names[] = { "ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "8", "9", "10", "11", "12", "13", "14", "15" };
+
+            g_string_append_printf(r, "%sr%s %" PRIx64, i ? ", " : "", names[i], ldq_le_p(c + 0x78 + 8 * i));
+        }
+        g_string_append_printf(r, ", flags %x, mxcsr %x; the code there:", ldl_le_p(c + 0x44), ldl_le_p(c + 0x34));
+        if (win_read(cs, pc, b, sizeof(b))) {
+            for (int i = 0; i < 16; i++) {
+                g_string_append_printf(r, " %02x", b[i]);
+            }
+        }
+        fprintf(stderr, "Windows: its registers: %s\n", r->str);
     }
 }
