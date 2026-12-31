@@ -286,14 +286,14 @@ static bool apic_quiet_send(APICCommonState *s, uint32_t val)
         apic_get_delivery_bitmask(to, dest, (val >> 11) & 1);
         break;
     case 1:
-        apic_set_bit(to, s->id);
+        apic_set_bit(to, s->initial_apic_id);
         break;
     case 2:
         memset(to, 0xff, sizeof(to));
         break;
     case 3:
         memset(to, 0xff, sizeof(to));
-        apic_reset_bit(to, s->id);
+        apic_reset_bit(to, s->initial_apic_id);
         break;
     }
     foreach_apic(a, to, if (a->vapic_paddr) { return false; });

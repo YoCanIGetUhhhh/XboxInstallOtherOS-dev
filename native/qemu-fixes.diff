@@ -1,0 +1,2071 @@
+--- a/tcg/optimize.c
++++ b/tcg/optimize.c
+@@ -1410,9 +1410,10 @@
+             return fold_and(ctx, op);
+         }
+         if (fv == -1 && TCG_TARGET_HAS_orc_vec) {
++            TCGArg ta = op->args[2];
+             op->opc = INDEX_op_orc_vec;
+             op->args[2] = op->args[1];
+-            op->args[1] = op->args[3];
++            op->args[1] = ta;
+             return fold_orc(ctx, op);
+         }
+     }
+@@ -2043,7 +2044,7 @@
+ 
+ static bool fold_mul(OptContext *ctx, TCGOp *op)
+ {
+-    if (fold_const2(ctx, op) ||
++    if (fold_const2_commutative(ctx, op) ||
+         fold_xi_to_i(ctx, op, 0) ||
+         fold_xi_to_x(ctx, op, 1)) {
+         return true;
+@@ -2601,9 +2602,27 @@
+         int sh = ti_const_val(t2);
+ 
+         z_mask = do_constant_folding(op->opc, ctx->type, z_mask, sh);
+-        s_mask = do_constant_folding(op->opc, ctx->type, s_mask, sh);
+ 
+-        return fold_masks_zs(ctx, op, z_mask, s_mask);
++        switch (op->opc) {
++        CASE_OP_32_64(shr):
++        CASE_OP_32_64(rotl):
++        CASE_OP_32_64(rotr):
++            /*
++             * Logical right shift will force the sign bit zero, and
++             * a rotate may move bits unrelated to the sign into it.
++             * Don't bother computing s_mask and let fold_masks
++             * recompute from z_mask.
++             */
++            return fold_masks_z(ctx, op, z_mask);
++
++        CASE_OP_32_64(sar):
++        CASE_OP_32_64(shl):
++            s_mask = do_constant_folding(op->opc, ctx->type, s_mask, sh);
++            return fold_masks_zs(ctx, op, z_mask, s_mask);
++
++        default:
++            g_assert_not_reached();
++        }
+     }
+ 
+     switch (op->opc) {
+--- a/tcg/tcg.c
++++ b/tcg/tcg.c
+@@ -4927,7 +4933,7 @@
+ 
+     if (its->val_type == TEMP_VAL_CONST) {
+         /* Propagate constant via movi -> dupi.  */
+-        tcg_target_ulong val = its->val;
++        tcg_target_ulong val = dup_const(vece, its->val);
+         if (IS_DEAD_ARG(1)) {
+             temp_dead(s, its);
+         }
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -839,6 +839,14 @@
+      * We first acquired the lock, and since the destination pointer matches,
+      * we know for sure that @orig is in the jmp list.
+      */
++    if (dest == orig) {
++        /*
++         * In the case of a TB that links to itself, removing the entry
++         * from the list means that it won't be present later during
++         * tb_jmp_unlink -- unlink now.
++         */
++        tb_reset_jump(orig, n_orig);
++    }
+     pprev = &dest->jmp_list_head;
+     TB_FOR_EACH_JMP(dest, tb, n) {
+         if (tb == orig && n == n_orig) {
+--- a/target/i386/tcg/decode-new.c.inc
++++ b/target/i386/tcg/decode-new.c.inc
+@@ -260,6 +260,7 @@
+ #define svm(a) .intercept = SVM_EXIT_##a, .has_intercept = true,
+ 
+ #define avx2_256 .vex_special = X86_VEX_AVX2_256,
++#define vex_lig .vex_special = X86_VEX_LIG,
+ 
+ #define P_00          1
+ #define P_66          (1 << PREFIX_DATA)
+@@ -335,6 +336,8 @@
+         *entry = group9_reg;
+     } else if (op == 1) {
+         *entry = REX_W(s) ? cmpxchg16b : cmpxchg8b;
++    } else {
++        *entry = UNKNOWN_OPCODE;
+     }
+ }
+ 
+@@ -477,23 +480,33 @@
+ 
+ static void decode_0F78(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
+ {
+-    static const X86OpEntry opcodes_0F78[4] = {
+-        {},
+-        X86_OP_ENTRY3(EXTRQ_i,       V,x, None,None, I,w,  cpuid(SSE4A)), /* AMD extension */
+-        {},
+-        X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        cpuid(SSE4A)), /* AMD extension */
+-    };
+-    *entry = *decode_by_prefix(s, opcodes_0F78);
++    static const X86OpEntry opcodes_0F78_f2 =
++        X86_OP_ENTRY3(INSERTQ_i,     V,x, U,x, I,w,        cpuid(SSE4A)); /* AMD extension */
++    static const X86OpEntry opcodes_0F78_66 =
++        X86_OP_ENTRY3(EXTRQ_i,       U,x, None,None, I,w,  cpuid(SSE4A)); /* AMD extension */
++
++    entry->gen = NULL;
++    if (s->prefix & PREFIX_REPNZ) {
++        *entry = opcodes_0F78_f2;
++    } else if (s->prefix & PREFIX_REPZ) {
++        /* undefined */
++    } else if (s->prefix & PREFIX_DATA) {
++        int op = (get_modrm(s, env) >> 3) & 7;
++        if (op == 0) {
++            *entry = opcodes_0F78_66;
++        }
++    }
+ }
+ 
+ static void decode_0F79(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
+ {
++    entry->gen = NULL;
+     if (s->prefix & PREFIX_REPNZ) {
+         entry->gen = gen_INSERTQ_r; /* AMD extension */
++    } else if (s->prefix & PREFIX_REPZ) {
++        /* undefined */
+     } else if (s->prefix & PREFIX_DATA) {
+         entry->gen = gen_EXTRQ_r; /* AMD extension */
+-    } else {
+-        entry->gen = NULL;
+     };
+ }
+ 
+@@ -502,7 +515,7 @@
+     static const X86OpEntry opcodes_0F7E[4] = {
+         X86_OP_ENTRY3(MOVD_from,  E,y, None,None, P,y, vex5 mmx),
+         X86_OP_ENTRY3(MOVD_from,  E,y, None,None, V,y, vex5),
+-        X86_OP_ENTRY3(MOVQ,       V,x, None,None, W,q, vex5),  /* wrong dest Vy on SDM! */
++        X86_OP_ENTRY3(MOVQ,       V,dq,None,None, W,q, vex5),  /* wrong dest Vq on SDM! */
+         {},
+     };
+     *entry = *decode_by_prefix(s, opcodes_0F7E);
+@@ -567,7 +580,7 @@
+ {
+     static const X86OpEntry movq[4] = {
+         {},
+-        X86_OP_ENTRY3(MOVQ,    W,x,  None, None, V,q, vex5),
++        X86_OP_ENTRY3(MOVQ,    W,dq, None, None, V,q, vex5),
+         X86_OP_ENTRY3(MOVq_dq, V,dq, None, None, N,q),
+         X86_OP_ENTRY3(MOVq_dq, P,q,  None, None, U,q),
+     };
+@@ -641,7 +654,7 @@
+     [0x0a] = X86_OP_ENTRY3(PSIGND,    V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
+     [0x0b] = X86_OP_ENTRY3(PMULHRSW,  V,x,        H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
+     /* Listed incorrectly as type 4 */
+-    [0x0c] = X86_OP_ENTRY3(VPERMILPS, V,x,        H,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_00_66),
++    [0x0c] = X86_OP_ENTRY3(VPERMILPS, V,x,        H,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
+     [0x0d] = X86_OP_ENTRY3(VPERMILPD, V,x,        H,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
+     [0x0e] = X86_OP_ENTRY3(VTESTPS,   None,None,  V,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
+     [0x0f] = X86_OP_ENTRY3(VTESTPD,   None,None,  V,x,  W,x,  vex6 chk(W0) cpuid(AVX) p_66),
+@@ -749,19 +762,23 @@
+ 
+ /* five rows for no prefix, 66, F3, F2, 66+F2  */
+ static const X86OpEntry opcodes_0F38_F0toFF[16][5] = {
++    /*
++     * MOVBE and CRC32 are incorrectly listed as always doing 32-bit operation
++     * without prefix and 16-bit operation with 0x66.
++     */
+     [0] = {
+-        X86_OP_ENTRYwr(MOVBE, G,y, M,y, cpuid(MOVBE)),
+-        X86_OP_ENTRYwr(MOVBE, G,w, M,w, cpuid(MOVBE)),
++        X86_OP_ENTRYwr(MOVBE, G,v, M,v, cpuid(MOVBE)),
++        X86_OP_ENTRYwr(MOVBE, G,v, M,v, cpuid(MOVBE)),
+         {},
+         X86_OP_ENTRY2(CRC32, G,d, E,b, cpuid(SSE42)),
+         X86_OP_ENTRY2(CRC32, G,d, E,b, cpuid(SSE42)),
+     },
+     [1] = {
+-        X86_OP_ENTRYwr(MOVBE, M,y, G,y, cpuid(MOVBE)),
+-        X86_OP_ENTRYwr(MOVBE, M,w, G,w, cpuid(MOVBE)),
++        X86_OP_ENTRYwr(MOVBE, M,v, G,v, cpuid(MOVBE)),
++        X86_OP_ENTRYwr(MOVBE, M,v, G,v, cpuid(MOVBE)),
+         {},
+-        X86_OP_ENTRY2(CRC32, G,d, E,y, cpuid(SSE42)),
+-        X86_OP_ENTRY2(CRC32, G,d, E,w, cpuid(SSE42)),
++        X86_OP_ENTRY2(CRC32, G,d, E,v, cpuid(SSE42)),
++        X86_OP_ENTRY2(CRC32, G,d, E,v, cpuid(SSE42)),
+     },
+     [2] = {
+         X86_OP_ENTRY3(ANDN, G,y, B,y, E,y, vex13 cpuid(BMI1)),
+@@ -871,17 +888,17 @@
+      * For other unary operations such as VSQRTSx this is hidden by the "REPScalar"
+      * value of vex_special, because the table lists the operand types of VSQRTPx.
+      */
+-    [0x0a] = X86_OP_ENTRY4(VROUNDSS,   V,x,  H,x, W,ss, vex3 cpuid(SSE41) p_66),
+-    [0x0b] = X86_OP_ENTRY4(VROUNDSD,   V,x,  H,x, W,sd, vex3 cpuid(SSE41) p_66),
++    [0x0a] = X86_OP_ENTRY4(VROUNDSS,   V,x,  H,x, W,ss, vex3 vex_lig cpuid(SSE41) p_66),
++    [0x0b] = X86_OP_ENTRY4(VROUNDSD,   V,x,  H,x, W,sd, vex3 vex_lig cpuid(SSE41) p_66),
+     [0x0c] = X86_OP_ENTRY4(VBLENDPS,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) p_66),
+     [0x0d] = X86_OP_ENTRY4(VBLENDPD,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) p_66),
+     [0x0e] = X86_OP_ENTRY4(VPBLENDW,   V,x,  H,x,  W,x,  vex4 cpuid(SSE41) avx2_256 p_66),
+     [0x0f] = X86_OP_ENTRY4(PALIGNR,    V,x,  H,x,  W,x,  vex4 cpuid(SSSE3) mmx avx2_256 p_00_66),
+ 
+-    [0x18] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,qq, vex6 chk(W0) cpuid(AVX) p_66),
++    [0x18] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,dq, vex6 chk(W0) cpuid(AVX) p_66),
+     [0x19] = X86_OP_ENTRY3(VEXTRACTx128, W,dq, V,qq, I,b,  vex6 chk(W0) cpuid(AVX) p_66),
+ 
+-    [0x38] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,qq, vex6 chk(W0) cpuid(AVX2) p_66),
++    [0x38] = X86_OP_ENTRY4(VINSERTx128,  V,qq, H,qq, W,dq, vex6 chk(W0) cpuid(AVX2) p_66),
+     [0x39] = X86_OP_ENTRY3(VEXTRACTx128, W,dq, V,qq, I,b,  vex6 chk(W0) cpuid(AVX2) p_66),
+ 
+     /* Listed incorrectly as type 4 */
+@@ -928,8 +945,8 @@
+     static const X86OpEntry opcodes_0F10_mem[4] = {
+         X86_OP_ENTRY3(MOVDQ,      V,x,  None,None, W,x,  vex4_unal), /* MOVUPS */
+         X86_OP_ENTRY3(MOVDQ,      V,x,  None,None, W,x,  vex4_unal), /* MOVUPD */
+-        X86_OP_ENTRY3(VMOVSS_ld,  V,x,  H,x,       M,ss, vex5),
+-        X86_OP_ENTRY3(VMOVSD_ld,  V,x,  H,x,       M,sd, vex5),
++        X86_OP_ENTRY3(VMOVSS_ld,  V,x,  H,x,       M,ss, vex5 vex_lig),
++        X86_OP_ENTRY3(VMOVSD_ld,  V,x,  H,x,       M,sd, vex5 vex_lig),
+     };
+ 
+     if ((get_modrm(s, env) >> 6) == 3) {
+@@ -942,17 +959,17 @@
+ static void decode_0F11(DisasContext *s, CPUX86State *env, X86OpEntry *entry, uint8_t *b)
+ {
+     static const X86OpEntry opcodes_0F11_reg[4] = {
+-        X86_OP_ENTRY3(MOVDQ,   W,x,  None,None, V,x, vex4), /* MOVUPS */
+-        X86_OP_ENTRY3(MOVDQ,   W,x,  None,None, V,x, vex4), /* MOVUPD */
++        X86_OP_ENTRY3(MOVDQ,   W,x,  None,None, V,x, vex4_unal), /* MOVUPS */
++        X86_OP_ENTRY3(MOVDQ,   W,x,  None,None, V,x, vex4_unal), /* MOVUPD */
+         X86_OP_ENTRY3(VMOVSS,  W,x,  H,x,       V,x, vex5),
+         X86_OP_ENTRY3(VMOVLPx, W,x,  H,x,       V,q, vex5), /* MOVSD */
+     };
+ 
+     static const X86OpEntry opcodes_0F11_mem[4] = {
+-        X86_OP_ENTRY3(MOVDQ,      W,x,  None,None, V,x, vex4), /* MOVUPS */
+-        X86_OP_ENTRY3(MOVDQ,      W,x,  None,None, V,x, vex4), /* MOVUPD */
+-        X86_OP_ENTRY3(VMOVSS_st,  M,ss, None,None, V,x, vex5),
+-        X86_OP_ENTRY3(VMOVLPx_st, M,sd, None,None, V,x, vex5), /* MOVSD */
++        X86_OP_ENTRY3(MOVDQ,      W,x,  None,None, V,x, vex4_unal), /* MOVUPS */
++        X86_OP_ENTRY3(MOVDQ,      W,x,  None,None, V,x, vex4_unal), /* MOVUPD */
++        X86_OP_ENTRY3(VMOVSS_st,  M,ss, None,None, V,x, vex5 vex_lig),
++        X86_OP_ENTRY3(VMOVLPx_st, M,sd, None,None, V,x, vex5 vex_lig), /* MOVSD */
+     };
+ 
+     if ((get_modrm(s, env) >> 6) == 3) {
+@@ -976,7 +993,7 @@
+     };
+     static const X86OpEntry opcodes_0F12_reg[4] = {
+         X86_OP_ENTRY3(VMOVHLPS,  V,dq, H,dq,       U,dq, vex7),
+-        X86_OP_ENTRY3(VMOVLPx,   W,x,  H,x,        U,q,  vex5), /* MOVLPD */
++        X86_OP_ENTRY3(VMOVLPx,   W,dq, H,dq,       U,q,  vex5), /* MOVLPD */
+         X86_OP_ENTRY3(VMOVSLDUP, V,x,  None,None,  U,x,  vex4 cpuid(SSE3)),
+         X86_OP_ENTRY3(VMOVDDUP,  V,x,  None,None,  U,x,  vex5 cpuid(SSE3)),
+     };
+@@ -1249,7 +1266,7 @@
+     [0xc0] = X86_OP_ENTRY2(XADD,       E,b, G,b,            lock),
+     [0xc1] = X86_OP_ENTRY2(XADD,       E,v, G,v,            lock),
+     [0xc2] = X86_OP_ENTRY4(VCMP,       V,x, H,x, W,x,       vex2_rep3 p_00_66_f3_f2),
+-    [0xc3] = X86_OP_ENTRY3(MOV,        EM,y,G,y, None,None, cpuid(SSE2)), /* MOVNTI */
++    [0xc3] = X86_OP_ENTRY3(MOV,        EM,y,G,y, None,None, cpuid(SSE2) p_00), /* MOVNTI */
+     [0xc4] = X86_OP_ENTRY4(PINSRW,     V,dq,H,dq,E,w,       vex5 mmx p_00_66),
+     [0xc5] = X86_OP_ENTRY3(PEXTRW,     G,d, U,dq,I,b,       vex5 mmx p_00_66),
+     [0xc6] = X86_OP_ENTRY4(VSHUF,      V,x, H,x, W,x,       vex4 p_00_66),
+@@ -1339,7 +1356,7 @@
+     [0x6b] = X86_OP_ENTRY3(PACKSSDW,   V,x, H,x, W,x,  vex4 mmx avx2_256 p_00_66),
+     [0x6c] = X86_OP_ENTRY3(PUNPCKLQDQ, V,x, H,x, W,x,  vex4 p_66 avx2_256),
+     [0x6d] = X86_OP_ENTRY3(PUNPCKHQDQ, V,x, H,x, W,x,  vex4 p_66 avx2_256),
+-    [0x6e] = X86_OP_ENTRY3(MOVD_to,    V,x, None,None, E,y, vex5 mmx p_00_66),  /* wrong dest Vy on SDM! */
++    [0x6e] = X86_OP_ENTRY3(MOVD_to,    V,dq,None,None, E,y, vex5 mmx p_00_66),  /* wrong dest Vy on SDM! */
+     [0x6f] = X86_OP_GROUP0(0F6F),
+ 
+     [0x78] = X86_OP_GROUP0(0F78),
+@@ -1504,6 +1521,7 @@
+     static const X86OpEntry opcodes_grp3[16] = {
+         /* 0xf6 */
+         [0x00] = X86_OP_ENTRYrr(AND, E,b, I,b),
++        [0x01] = X86_OP_ENTRYrr(AND, E,b, I,b),
+         [0x02] = X86_OP_ENTRY1(NOT,  E,b,      lock),
+         [0x03] = X86_OP_ENTRY1(NEG,  E,b,      lock),
+         [0x04] = X86_OP_ENTRYrr(MUL, E,b, 0,b, zextT0),
+@@ -1513,6 +1531,7 @@
+ 
+         /* 0xf7 */
+         [0x08] = X86_OP_ENTRYrr(AND, E,v, I,z),
++        [0x09] = X86_OP_ENTRYrr(AND, E,v, I,z),
+         [0x0a] = X86_OP_ENTRY1(NOT,  E,v,      lock),
+         [0x0b] = X86_OP_ENTRY1(NEG,  E,v,      lock),
+         [0x0c] = X86_OP_ENTRYrr(MUL, E,v, 0,v, zextT0),
+@@ -1541,7 +1560,7 @@
+         [0x0b] = X86_OP_ENTRYr(CALLF_m, M,p),
+         [0x0c] = X86_OP_ENTRYr(JMP_m,   E,f64,                         zextT0),
+         [0x0d] = X86_OP_ENTRYr(JMPF_m,  M,p),
+-        [0x0e] = X86_OP_ENTRYr(PUSH,    E,f64),
++        [0x0e] = X86_OP_ENTRYr(PUSH,    E,d64),
+     };
+ 
+     int w = (*b & 1);
+@@ -1826,7 +1845,7 @@
+     [0xBE] = X86_OP_ENTRYwr(MOV, LoBits,v, I,v),
+     [0xBF] = X86_OP_ENTRYwr(MOV, LoBits,v, I,v),
+ 
+-    [0xC8] = X86_OP_ENTRYrr(ENTER, I,w, I,b),
++    [0xC8] = X86_OP_ENTRYrr(ENTER, I_unsigned, w, I, b),
+     [0xC9] = X86_OP_ENTRY1(LEAVE, A,d64),
+     [0xCA] = X86_OP_ENTRYr(RETF,  I,w),
+     [0xCB] = X86_OP_ENTRY0(RETF),
+@@ -1909,6 +1928,12 @@
+     return modrm;
+ }
+ 
++static bool is_mmx(const DisasContext *s, const X86OpEntry *e)
++{
++    return (e->special == X86_SPECIAL_MMX &&
++            !(s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA)));
++}
++
+ static bool decode_op_size(DisasContext *s, X86OpEntry *e, X86OpSize size, MemOp *ot)
+ {
+     switch (size) {
+@@ -1954,8 +1979,7 @@
+         return true;
+ 
+     case X86_SIZE_dq: /* SSE/AVX 128-bit */
+-        if (e->special == X86_SPECIAL_MMX &&
+-            !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        if (is_mmx(s, e)) {
+             *ot = MO_64;
+             return true;
+         }
+@@ -1973,8 +1997,7 @@
+         return true;
+ 
+     case X86_SIZE_x:  /* 128/256-bit, based on operand size */
+-        if (e->special == X86_SPECIAL_MMX &&
+-            !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        if (is_mmx(s, e)) {
+             *ot = MO_64;
+             return true;
+         }
+@@ -2057,15 +2080,19 @@
+ 
+     case X86_TYPE_S:  /* reg selects a segment register */
+         op->unit = X86_OP_SEG;
+-        goto get_reg;
++        op->n = (get_modrm(s, env) >> 3) & 7;
++        /* Values outside [CDEFGS]S, as well as storing to CS, are invalid.  */
++        if (op->n >= 6 || (op->n == R_CS && op == &decode->op[0])) {
++            return false;
++        }
++        break;
+ 
+     case X86_TYPE_P:
+         op->unit = X86_OP_MMX;
+         goto get_reg;
+ 
+     case X86_TYPE_V:  /* reg in the modrm byte selects an XMM/YMM register */
+-        if (decode->e.special == X86_SPECIAL_MMX &&
+-            !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        if (is_mmx(s, &decode->e)) {
+             op->unit = X86_OP_MMX;
+         } else {
+             op->unit = X86_OP_SSE;
+@@ -2086,8 +2113,7 @@
+         goto get_modrm;
+ 
+     case X86_TYPE_W:  /* XMM/YMM modrm operand */
+-        if (decode->e.special == X86_SPECIAL_MMX &&
+-            !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        if (is_mmx(s, &decode->e)) {
+             op->unit = X86_OP_MMX;
+         } else {
+             op->unit = X86_OP_SSE;
+@@ -2099,8 +2125,7 @@
+         goto get_modrm_reg;
+ 
+     case X86_TYPE_U:  /* R/M in the modrm byte selects an XMM/YMM register */
+-        if (decode->e.special == X86_SPECIAL_MMX &&
+-            !(s->prefix & (PREFIX_DATA | PREFIX_REPZ | PREFIX_REPNZ))) {
++        if (is_mmx(s, &decode->e)) {
+             op->unit = X86_OP_MMX;
+         } else {
+             op->unit = X86_OP_SSE;
+@@ -2375,6 +2400,13 @@
+     X86OpEntry *e = &decode->e;
+ 
+     switch (e->vex_special) {
++    case X86_VEX_None:
++        break;
++
++    case X86_VEX_LIG:
++        s->vex_l = 0;
++        break;
++
+     case X86_VEX_REPScalar:
+         /*
+          * Instructions which differ between 00/66 and F2/F3 in the
+@@ -2415,12 +2447,15 @@
+     case 4:
+     case 5:
+     case 7:
+-        if (s->prefix & PREFIX_VEX) {
++        if (is_mmx(s, e)) {
++            if (s->prefix & PREFIX_VEX) {
++                goto illegal;
++            }
++        } else if (s->prefix & PREFIX_VEX) {
+             if (!(s->flags & HF_AVX_EN_MASK)) {
+                 goto illegal;
+             }
+-        } else if (e->special != X86_SPECIAL_MMX ||
+-                   (s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA))) {
++        } else {
+             if (!(s->flags & HF_OSFXSR_MASK)) {
+                 goto illegal;
+             }
+@@ -2559,16 +2594,24 @@
+         s->prefix |= PREFIX_LOCK;
+         goto next_byte;
+     case 0x2e:
+-        s->override = R_CS;
++        if (!CODE64(s)) {
++            s->override = R_CS;
++        }
+         goto next_byte;
+     case 0x36:
+-        s->override = R_SS;
++        if (!CODE64(s)) {
++            s->override = R_SS;
++        }
+         goto next_byte;
+     case 0x3e:
+-        s->override = R_DS;
++        if (!CODE64(s)) {
++            s->override = R_DS;
++        }
+         goto next_byte;
+     case 0x26:
+-        s->override = R_ES;
++        if (!CODE64(s)) {
++            s->override = R_ES;
++        }
+         goto next_byte;
+     case 0x64:
+         s->override = R_FS;
+@@ -2598,20 +2641,16 @@
+     case 0xc5: /* 2-byte VEX */
+     case 0xc4: /* 3-byte VEX */
+         /*
+-         * VEX prefixes cannot be used except in 32-bit mode.
+-         * Otherwise the instruction is LES or LDS.
++         * Bits 6-7 of the first byte must be set except in 64-bit mode.
++         * Otherwise the instruction is LES or LDS.  Not allowed in real mode.
+          */
+-        if (CODE32(s) && !VM86(s)) {
++        if (PE(s) && !VM86(s)) {
+             static const int pp_prefix[4] = {
+                 0, PREFIX_DATA, PREFIX_REPZ, PREFIX_REPNZ
+             };
+             int vex3, vex2 = x86_ldub_code(env, s);
+ 
+             if (!CODE64(s) && (vex2 & 0xc0) != 0xc0) {
+-                /*
+-                 * 4.1.4.6: In 32-bit mode, bits [7:6] must be 11b,
+-                 * otherwise the instruction is LES or LDS.
+-                 */
+                 s->pc--; /* rewind the advance_pc() x86_ldub_code() did */
+                 break;
+             }
+@@ -2650,7 +2689,7 @@
+                     goto unknown_op;
+                 }
+             }
+-            s->vex_v = (~vex3 >> 3) & 0xf;
++            s->vex_v = (~vex3 >> 3) & (CODE64(s) ? 15 : 7);
+             s->vex_l = (vex3 >> 2) & 1;
+             s->prefix |= pp_prefix[vex3 & 3] | PREFIX_VEX;
+         }
+@@ -2820,8 +2859,7 @@
+         }
+     }
+ 
+-    if (decode.e.special == X86_SPECIAL_MMX &&
+-        !(s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA))) {
++    if (is_mmx(s, &decode.e)) {
+         gen_helper_enter_mmx(tcg_env);
+     }
+ 
+--- a/target/i386/tcg/decode-new.h
++++ b/target/i386/tcg/decode-new.h
+@@ -242,6 +242,8 @@
+  * section of the manual.
+  */
+ typedef enum X86VEXSpecial {
++    X86_VEX_None,
++
+     /* Legacy SSE instructions that allow unaligned operands */
+     X86_VEX_SSEUnaligned,
+ 
+@@ -261,6 +263,12 @@
+      * operands, and thus handled by decode_op_size.
+      */
+     X86_VEX_AVX2_256,
++
++    /*
++     * Instructions that do not care about VEX.L; used for scalar operands, because
++     * they *should* be used only with VEX.L=0 but may accept VEX.L=1 on some machines.
++     */
++    X86_VEX_LIG,
+ } X86VEXSpecial;
+ 
+ 
+--- a/target/i386/tcg/emit.c.inc
++++ b/target/i386/tcg/emit.c.inc
+@@ -53,8 +53,8 @@
+                                TCGv_i32 val);
+ typedef void (*SSEFunc_0_eppt)(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b,
+                                TCGv val);
+-typedef void (*SSEFunc_0_epppti)(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b,
+-                                 TCGv_ptr reg_c, TCGv a0, TCGv_i32 scale);
++typedef void (*SSEFunc_0_eppptit)(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b,
++                                 TCGv_ptr reg_c, TCGv a0, TCGv_i32 scale, TCGv amask);
+ typedef void (*SSEFunc_0_eppppi)(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b,
+                                   TCGv_ptr reg_c, TCGv_ptr reg_d, TCGv_i32 flags);
+ typedef void (*SSEFunc_0_eppppii)(TCGv_ptr env, TCGv_ptr reg_a, TCGv_ptr reg_b,
+@@ -352,7 +352,7 @@
+         break;
+     case X86_OP_SEG:
+         /* Note that gen_movl_seg takes care of interrupt shadow and TF.  */
+-        gen_movl_seg(s, op->n, s->T0);
++        gen_movl_seg(s, op->n, v, op->n == R_SS);
+         break;
+     case X86_OP_INT:
+         if (op->has_ea) {
+@@ -1108,18 +1108,19 @@
+ 
+ /* Same as above, but with extra arguments to the helper.  */
+ static inline void gen_vsib_avx(DisasContext *s, X86DecodedInsn *decode,
+-                                SSEFunc_0_epppti d_xmm, SSEFunc_0_epppti q_xmm,
+-                                SSEFunc_0_epppti d_ymm, SSEFunc_0_epppti q_ymm)
++                                SSEFunc_0_eppptit d_xmm, SSEFunc_0_eppptit q_xmm,
++                                SSEFunc_0_eppptit d_ymm, SSEFunc_0_eppptit q_ymm)
+ {
+-    SSEFunc_0_epppti d = s->vex_l ? d_ymm : d_xmm;
+-    SSEFunc_0_epppti q = s->vex_l ? q_ymm : q_xmm;
+-    SSEFunc_0_epppti fn = s->vex_w ? q : d;
++    SSEFunc_0_eppptit d = s->vex_l ? d_ymm : d_xmm;
++    SSEFunc_0_eppptit q = s->vex_l ? q_ymm : q_xmm;
++    SSEFunc_0_eppptit fn = s->vex_w ? q : d;
+     TCGv_i32 scale = tcg_constant_i32(decode->mem.scale);
+     TCGv_ptr index = tcg_temp_new_ptr();
++    TCGv mask = tcg_constant_tl(MAKE_64BIT_MASK(0, 8 << s->aflag));
+ 
+     /* Pass third input as (index, base, scale) */
+     tcg_gen_addi_ptr(index, tcg_env, ZMM_OFFSET(decode->mem.index));
+-    fn(tcg_env, OP_PTR0, OP_PTR1, index, s->A0, scale);
++    fn(tcg_env, OP_PTR0, OP_PTR1, index, s->A0, scale, mask);
+ 
+     /*
+      * There are two output operands, so zero OP1's high 128 bits
+@@ -2372,7 +2373,7 @@
+     gen_op_ld_v(s, MO_16, s->T1, s->A0);
+ 
+     /* load the segment here to handle exceptions properly */
+-    gen_movl_seg(s, seg, s->T1);
++    gen_movl_seg(s, seg, s->T1, false);
+ }
+ 
+ static void gen_LDS(DisasContext *s, X86DecodedInsn *decode)
+@@ -3236,8 +3237,9 @@
+     gen_push_v(s, s->T0);
+ }
+ 
+-static MemOp gen_shift_count(DisasContext *s, X86DecodedInsn *decode,
+-                             bool *can_be_zero, TCGv *count, int unit)
++static MemOp gen_shift_count_1(DisasContext *s, X86DecodedInsn *decode,
++                               bool *can_be_zero, TCGv *count, int unit,
++                               int mod)
+ {
+     MemOp ot = decode->op[0].ot;
+     int mask = (ot <= MO_32 ? 0x1f : 0x3f);
+@@ -3247,16 +3249,31 @@
+     case X86_OP_INT:
+         *count = tcg_temp_new();
+         tcg_gen_andi_tl(*count, cpu_regs[R_ECX], mask);
++
++        if (mod < mask) {
++            TCGv temp = tcg_temp_new();
++            assert(mod * 4 >= mask);
++            if (mod * 2 < mask) {
++                tcg_gen_subi_tl(temp, *count, mod * 2);
++                tcg_gen_movcond_tl(TCG_COND_GE, *count, temp, tcg_constant_tl(0), temp, *count);
++            }
++            tcg_gen_subi_tl(temp, *count, mod);
++            tcg_gen_movcond_tl(TCG_COND_GE, *count, temp, tcg_constant_tl(0), temp, *count);
++        }
+         *can_be_zero = true;
+         break;
+ 
+     case X86_OP_IMM:
+-        if ((decode->immediate & mask) == 0) {
++        decode->immediate &= mask;
++        if (mod < mask) {
++            decode->immediate %= mod;
++        }
++        if (decode->immediate == 0) {
+             *count = NULL;
+             break;
+         }
+         *count = tcg_temp_new();
+-        tcg_gen_movi_tl(*count, decode->immediate & mask);
++        tcg_gen_movi_tl(*count, decode->immediate);
+         break;
+ 
+     case X86_OP_SKIP:
+@@ -3271,6 +3288,13 @@
+     return ot;
+ }
+ 
++static MemOp gen_shift_count(DisasContext *s, X86DecodedInsn *decode,
++                             bool *can_be_zero, TCGv *count, int unit)
++{
++    return gen_shift_count_1(s, decode, can_be_zero, count, unit,
++                             INT_MAX);
++}
++
+ /*
+  * Compute existing flags in decode->cc_src, for gen_* functions that wants
+  * to set the cc_op set to CC_OP_ADCOX.  In particular, this allows rotate
+@@ -3389,29 +3413,14 @@
+ /*
+  * RCx operations are invariant modulo 8*operand_size+1.  For 8 and 16-bit operands,
+  * this is less than 0x1f (the mask applied by gen_shift_count) so reduce further.
++ * FIXME: are flags updated if the count is nonzero, but a multiple of (8 << op) + 1?
+  */
+-static void gen_rotc_mod(MemOp ot, TCGv count)
++static MemOp gen_rotc_count(DisasContext *s, X86DecodedInsn *decode,
++                            bool *can_be_zero, TCGv *count, int unit)
+ {
+-    TCGv temp;
+-
+-    switch (ot) {
+-    case MO_8:
+-        temp = tcg_temp_new();
+-        tcg_gen_subi_tl(temp, count, 18);
+-        tcg_gen_movcond_tl(TCG_COND_GE, count, temp, tcg_constant_tl(0), temp, count);
+-        tcg_gen_subi_tl(temp, count, 9);
+-        tcg_gen_movcond_tl(TCG_COND_GE, count, temp, tcg_constant_tl(0), temp, count);
+-        break;
+-
+-    case MO_16:
+-        temp = tcg_temp_new();
+-        tcg_gen_subi_tl(temp, count, 17);
+-        tcg_gen_movcond_tl(TCG_COND_GE, count, temp, tcg_constant_tl(0), temp, count);
+-        break;
+-
+-    default:
+-        break;
+-    }
++    MemOp ot = decode->op[0].ot;
++    return gen_shift_count_1(s, decode, can_be_zero, count, unit,
++                             (8 << ot) + 1);
+ }
+ 
+ /*
+@@ -3432,7 +3441,7 @@
+     bool have_1bit_cin, can_be_zero;
+     TCGv count;
+     TCGLabel *zero_label = NULL;
+-    MemOp ot = gen_shift_count(s, decode, &can_be_zero, &count, decode->op[2].unit);
++    MemOp ot = gen_rotc_count(s, decode, &can_be_zero, &count, decode->op[2].unit);
+     TCGv low, high, low_count;
+ 
+     if (!count) {
+@@ -3443,7 +3452,6 @@
+     high = tcg_temp_new();
+     low_count = tcg_temp_new();
+ 
+-    gen_rotc_mod(ot, count);
+     have_1bit_cin = gen_eflags_adcox(s, decode, true, can_be_zero);
+     if (can_be_zero) {
+         zero_label = gen_new_label();
+@@ -3484,7 +3492,7 @@
+     bool have_1bit_cin, can_be_zero;
+     TCGv count;
+     TCGLabel *zero_label = NULL;
+-    MemOp ot = gen_shift_count(s, decode, &can_be_zero, &count, decode->op[2].unit);
++    MemOp ot = gen_rotc_count(s, decode, &can_be_zero, &count, decode->op[2].unit);
+     TCGv low, high, high_count;
+ 
+     if (!count) {
+@@ -3495,7 +3503,6 @@
+     high = tcg_temp_new();
+     high_count = tcg_temp_new();
+ 
+-    gen_rotc_mod(ot, count);
+     have_1bit_cin = gen_eflags_adcox(s, decode, true, can_be_zero);
+     if (can_be_zero) {
+         zero_label = gen_new_label();
+@@ -3578,7 +3585,7 @@
+ 
+ static void gen_RET(DisasContext *s, X86DecodedInsn *decode)
+ {
+-    int16_t adjust = decode->e.op1 == X86_TYPE_I ? decode->immediate : 0;
++    uint16_t adjust = decode->e.op1 == X86_TYPE_I ? decode->immediate : 0;
+ 
+     MemOp ot = gen_pop_T0(s);
+     gen_stack_update(s, adjust + (1 << ot));
+@@ -3589,7 +3596,7 @@
+ 
+ static void gen_RETF(DisasContext *s, X86DecodedInsn *decode)
+ {
+-    int16_t adjust = decode->e.op1 == X86_TYPE_I ? decode->immediate : 0;
++    uint16_t adjust = decode->e.op1 == X86_TYPE_I ? decode->immediate : 0;
+ 
+     if (!PE(s) || VM86(s)) {
+         gen_lea_ss_ofs(s, s->A0, cpu_regs[R_ESP], 0);
+--- a/target/i386/tcg/fpu_helper.c
++++ b/target/i386/tcg/fpu_helper.c
+@@ -198,16 +198,16 @@
+     set_float_ftz_detection(float_ftz_before_rounding, &env->sse_status);
+ }
+ 
+-static inline uint8_t save_exception_flags(CPUX86State *env)
++static inline int save_exception_flags(CPUX86State *env)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->fp_status);
++    int old_flags = get_float_exception_flags(&env->fp_status);
+     set_float_exception_flags(0, &env->fp_status);
+     return old_flags;
+ }
+ 
+-static void merge_exception_flags(CPUX86State *env, uint8_t old_flags)
++static void merge_exception_flags(CPUX86State *env, int old_flags)
+ {
+-    uint8_t new_flags = get_float_exception_flags(&env->fp_status);
++    int new_flags = get_float_exception_flags(&env->fp_status);
+     float_raise(old_flags, &env->fp_status);
+     fpu_set_exception(env,
+                       ((new_flags & float_flag_invalid ? FPUS_IE : 0) |
+@@ -220,7 +220,7 @@
+ 
+ static inline floatx80 helper_fdiv(CPUX86State *env, floatx80 a, floatx80 b)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     floatx80 ret = floatx80_div(a, b, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+     return ret;
+@@ -240,7 +240,7 @@
+ 
+ void helper_flds_FT0(CPUX86State *env, uint32_t val)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     union {
+         float32 f;
+         uint32_t i;
+@@ -253,7 +253,7 @@
+ 
+ void helper_fldl_FT0(CPUX86State *env, uint64_t val)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     union {
+         float64 f;
+         uint64_t i;
+@@ -271,7 +271,7 @@
+ 
+ void helper_flds_ST0(CPUX86State *env, uint32_t val)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int new_fpstt;
+     union {
+         float32 f;
+@@ -288,7 +288,7 @@
+ 
+ void helper_fldl_ST0(CPUX86State *env, uint64_t val)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int new_fpstt;
+     union {
+         float64 f;
+@@ -338,7 +338,7 @@
+ 
+ uint32_t helper_fsts_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     union {
+         float32 f;
+         uint32_t i;
+@@ -351,7 +351,7 @@
+ 
+ uint64_t helper_fstl_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     union {
+         float64 f;
+         uint64_t i;
+@@ -364,7 +364,7 @@
+ 
+ int32_t helper_fist_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int32_t val;
+ 
+     val = floatx80_to_int32(ST0, &env->fp_status);
+@@ -378,7 +378,7 @@
+ 
+ int32_t helper_fistl_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int32_t val;
+ 
+     val = floatx80_to_int32(ST0, &env->fp_status);
+@@ -391,7 +391,7 @@
+ 
+ int64_t helper_fistll_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int64_t val;
+ 
+     val = floatx80_to_int64(ST0, &env->fp_status);
+@@ -404,7 +404,7 @@
+ 
+ int32_t helper_fistt_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int32_t val;
+ 
+     val = floatx80_to_int32_round_to_zero(ST0, &env->fp_status);
+@@ -418,7 +418,7 @@
+ 
+ int32_t helper_fisttl_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int32_t val;
+ 
+     val = floatx80_to_int32_round_to_zero(ST0, &env->fp_status);
+@@ -431,7 +431,7 @@
+ 
+ int64_t helper_fisttll_ST0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int64_t val;
+ 
+     val = floatx80_to_int64_round_to_zero(ST0, &env->fp_status);
+@@ -510,6 +510,7 @@
+ void helper_fmov_STN_ST0(CPUX86State *env, int st_index)
+ {
+     ST(st_index) = ST0;
++    env->fptags[(env->fpstt + st_index) & 7] = 0;
+ }
+ 
+ void helper_fxchg_ST0_STN(CPUX86State *env, int st_index)
+@@ -519,6 +520,12 @@
+     tmp = ST(st_index);
+     ST(st_index) = ST0;
+     ST0 = tmp;
++
++    env->fptags[env->fpstt] = 0;
++    env->fptags[(env->fpstt + st_index) & 7] = 0;
++
++    /* C1 is unconditionally cleared to 0 */
++    env->fpus &= ~0x0200;
+ }
+ 
+ /* FPU operations */
+@@ -527,21 +534,23 @@
+ 
+ void helper_fcom_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     FloatRelation ret;
+ 
+     ret = floatx80_compare(ST0, FT0, &env->fp_status);
+-    env->fpus = (env->fpus & ~0x4500) | fcom_ccval[ret + 1];
++    /* C1 is unconditionally cleared to 0 */
++    env->fpus = (env->fpus & ~0x4700) | fcom_ccval[ret + 1];
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fucom_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     FloatRelation ret;
+ 
+     ret = floatx80_compare_quiet(ST0, FT0, &env->fp_status);
+-    env->fpus = (env->fpus & ~0x4500) | fcom_ccval[ret + 1];
++    /* C1 is unconditionally cleared to 0 */
++    env->fpus = (env->fpus & ~0x4700) | fcom_ccval[ret + 1];
+     merge_exception_flags(env, old_flags);
+ }
+ 
+@@ -549,54 +558,52 @@
+ 
+ void helper_fcomi_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
+-    int eflags;
++    int old_flags = save_exception_flags(env);
+     FloatRelation ret;
+ 
+     ret = floatx80_compare(ST0, FT0, &env->fp_status);
+-    eflags = cpu_cc_compute_all(env) & ~(CC_Z | CC_P | CC_C);
+-    CC_SRC = eflags | fcomi_ccval[ret + 1];
++    /* OF, SF, and AF are unconditionally cleared to 0 */
++    CC_SRC = fcomi_ccval[ret + 1];
+     CC_OP = CC_OP_EFLAGS;
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fucomi_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
+-    int eflags;
++    int old_flags = save_exception_flags(env);
+     FloatRelation ret;
+ 
+     ret = floatx80_compare_quiet(ST0, FT0, &env->fp_status);
+-    eflags = cpu_cc_compute_all(env) & ~(CC_Z | CC_P | CC_C);
+-    CC_SRC = eflags | fcomi_ccval[ret + 1];
++    /* OF, SF, and AF are unconditionally cleared to 0 */
++    CC_SRC = fcomi_ccval[ret + 1];
+     CC_OP = CC_OP_EFLAGS;
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fadd_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST0 = floatx80_add(ST0, FT0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fmul_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST0 = floatx80_mul(ST0, FT0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fsub_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST0 = floatx80_sub(ST0, FT0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fsubr_ST0_FT0(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST0 = floatx80_sub(FT0, ST0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+@@ -615,28 +622,28 @@
+ 
+ void helper_fadd_STN_ST0(CPUX86State *env, int st_index)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST(st_index) = floatx80_add(ST(st_index), ST0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fmul_STN_ST0(CPUX86State *env, int st_index)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST(st_index) = floatx80_mul(ST(st_index), ST0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fsub_STN_ST0(CPUX86State *env, int st_index)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST(st_index) = floatx80_sub(ST(st_index), ST0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fsubr_STN_ST0(CPUX86State *env, int st_index)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST(st_index) = floatx80_sub(ST0, ST(st_index), &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+@@ -861,7 +868,7 @@
+ 
+ void helper_fbst_ST0(CPUX86State *env, target_ulong ptr)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     int v;
+     target_ulong mem_ref, mem_end;
+     int64_t val;
+@@ -1136,7 +1143,7 @@
+ 
+ void helper_f2xm1(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     uint64_t sig = extractFloatx80Frac(ST0);
+     int32_t exp = extractFloatx80Exp(ST0);
+     bool sign = extractFloatx80Sign(ST0);
+@@ -1369,7 +1376,7 @@
+ 
+ void helper_fpatan(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     uint64_t arg0_sig = extractFloatx80Frac(ST0);
+     int32_t arg0_exp = extractFloatx80Exp(ST0);
+     bool arg0_sign = extractFloatx80Sign(ST0);
+@@ -1806,9 +1813,16 @@
+     merge_exception_flags(env, old_flags);
+ }
+ 
++/* fpush() only validates the new top. FXTRACT also needs ST(1) validated. */
++static inline void fpush_fxtract(CPUX86State *env)
++{
++    fpush(env);
++    env->fptags[(env->fpstt + 1) & 7] = 0;
++}
++
+ void helper_fxtract(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     CPU_LDoubleU temp;
+ 
+     temp.d = ST0;
+@@ -1817,22 +1831,22 @@
+         /* Easy way to generate -inf and raising division by 0 exception */
+         ST0 = floatx80_div(floatx80_chs(floatx80_one), floatx80_zero,
+                            &env->fp_status);
+-        fpush(env);
++        fpush_fxtract(env);
+         ST0 = temp.d;
+     } else if (floatx80_invalid_encoding(ST0, &env->fp_status)) {
+         float_raise(float_flag_invalid, &env->fp_status);
+         ST0 = floatx80_default_nan(&env->fp_status);
+-        fpush(env);
++        fpush_fxtract(env);
+         ST0 = ST1;
+     } else if (floatx80_is_any_nan(ST0)) {
+         if (floatx80_is_signaling_nan(ST0, &env->fp_status)) {
+             float_raise(float_flag_invalid, &env->fp_status);
+             ST0 = floatx80_silence_nan(ST0, &env->fp_status);
+         }
+-        fpush(env);
++        fpush_fxtract(env);
+         ST0 = ST1;
+     } else if (floatx80_is_infinity(ST0, &env->fp_status)) {
+-        fpush(env);
++        fpush_fxtract(env);
+         ST0 = ST1;
+         ST1 = floatx80_default_inf(0, &env->fp_status);
+     } else {
+@@ -1848,7 +1862,7 @@
+         }
+         /* DP exponent bias */
+         ST0 = int32_to_floatx80(expdif, &env->fp_status);
+-        fpush(env);
++        fpush_fxtract(env);
+         BIASEXPONENT(temp);
+         ST0 = temp.d;
+     }
+@@ -1857,7 +1871,7 @@
+ 
+ static void helper_fprem_common(CPUX86State *env, bool mod)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     uint64_t quotient;
+     CPU_LDoubleU temp0, temp1;
+     int exp0, exp1, expdiff;
+@@ -2053,7 +2067,7 @@
+ 
+ void helper_fyl2xp1(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     uint64_t arg0_sig = extractFloatx80Frac(ST0);
+     int32_t arg0_exp = extractFloatx80Exp(ST0);
+     bool arg0_sign = extractFloatx80Sign(ST0);
+@@ -2151,7 +2165,7 @@
+ 
+ void helper_fyl2x(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     uint64_t arg0_sig = extractFloatx80Frac(ST0);
+     int32_t arg0_exp = extractFloatx80Exp(ST0);
+     bool arg0_sign = extractFloatx80Sign(ST0);
+@@ -2298,7 +2312,7 @@
+ 
+ void helper_fsqrt(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     if (floatx80_is_neg(ST0)) {
+         env->fpus &= ~0x4700;  /* (C3,C2,C1,C0) <-- 0000 */
+         env->fpus |= 0x400;
+@@ -2324,14 +2338,14 @@
+ 
+ void helper_frndint(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     ST0 = floatx80_round_to_int(ST0, &env->fp_status);
+     merge_exception_flags(env, old_flags);
+ }
+ 
+ void helper_fscale(CPUX86State *env)
+ {
+-    uint8_t old_flags = save_exception_flags(env);
++    int old_flags = save_exception_flags(env);
+     if (floatx80_invalid_encoding(ST1, &env->fp_status) ||
+         floatx80_invalid_encoding(ST0, &env->fp_status)) {
+         float_raise(float_flag_invalid, &env->fp_status);
+@@ -2369,7 +2383,7 @@
+     } else {
+         int n;
+         FloatX80RoundPrec save = env->fp_status.floatx80_rounding_precision;
+-        uint8_t save_flags = get_float_exception_flags(&env->fp_status);
++        int save_flags = get_float_exception_flags(&env->fp_status);
+         set_float_exception_flags(0, &env->fp_status);
+         n = floatx80_to_int32_round_to_zero(ST1, &env->fp_status);
+         set_float_exception_flags(save_flags, &env->fp_status);
+@@ -2602,6 +2616,7 @@
+     access_stw(ac, ptr + XO(legacy.fcw), env->fpuc);
+     access_stw(ac, ptr + XO(legacy.fsw), fpus);
+     access_stw(ac, ptr + XO(legacy.ftw), fptag ^ 0xff);
++    access_stw(ac, ptr + XO(legacy.fpop), 0);
+ 
+     /* In 32-bit mode this is eip, sel, dp, sel.
+        In 64-bit mode this is rip, rdp.
+@@ -2614,6 +2629,8 @@
+     for (i = 0; i < 8; i++) {
+         floatx80 tmp = ST(i);
+         do_fstt(ac, addr, tmp);
++        access_stw(ac, addr + 10, 0);
++        access_stl(ac, addr + 12, 0);
+         addr += 16;
+     }
+ }
+@@ -3269,7 +3286,7 @@
+ 
+ void update_mxcsr_from_sse_status(CPUX86State *env)
+ {
+-    uint8_t flags = get_float_exception_flags(&env->sse_status);
++    int flags = get_float_exception_flags(&env->sse_status);
+     /*
+      * The MXCSR denormal flag has opposite semantics to
+      * float_flag_input_denormal_flushed (the softfloat code sets that flag
+--- a/target/i386/tcg/int_helper.c
++++ b/target/i386/tcg/int_helper.c
+@@ -92,7 +92,7 @@
+ 
+     num = (env->regs[R_EAX] & 0xffff) | ((env->regs[R_EDX] & 0xffff) << 16);
+     den = (int16_t)t0;
+-    if (den == 0) {
++    if (den == 0 || (num == INT32_MIN && den == -1)) {
+         raise_exception_ra(env, EXCP00_DIVZ, GETPC());
+     }
+     q = (num / den);
+@@ -131,7 +131,7 @@
+ 
+     num = ((uint32_t)env->regs[R_EAX]) | ((uint64_t)((uint32_t)env->regs[R_EDX]) << 32);
+     den = t0;
+-    if (den == 0) {
++    if (den == 0 || (num == INT64_MIN && den == -1)) {
+         raise_exception_ra(env, EXCP00_DIVZ, GETPC());
+     }
+     q = (num / den);
+--- a/target/i386/tcg/ops_sse_header.h.inc
++++ b/target/i386/tcg/ops_sse_header.h.inc
+@@ -388,10 +388,10 @@
+ DEF_HELPER_4(glue(vpmaskmovq_st, SUFFIX), void, env, Reg, Reg, tl)
+ DEF_HELPER_4(glue(vpmaskmovd, SUFFIX), void, env, Reg, Reg, Reg)
+ DEF_HELPER_4(glue(vpmaskmovq, SUFFIX), void, env, Reg, Reg, Reg)
+-DEF_HELPER_6(glue(vpgatherdd, SUFFIX), void, env, Reg, Reg, Reg, tl, i32)
+-DEF_HELPER_6(glue(vpgatherdq, SUFFIX), void, env, Reg, Reg, Reg, tl, i32)
+-DEF_HELPER_6(glue(vpgatherqd, SUFFIX), void, env, Reg, Reg, Reg, tl, i32)
+-DEF_HELPER_6(glue(vpgatherqq, SUFFIX), void, env, Reg, Reg, Reg, tl, i32)
++DEF_HELPER_7(glue(vpgatherdd, SUFFIX), void, env, Reg, Reg, Reg, tl, i32, tl)
++DEF_HELPER_7(glue(vpgatherdq, SUFFIX), void, env, Reg, Reg, Reg, tl, i32, tl)
++DEF_HELPER_7(glue(vpgatherqd, SUFFIX), void, env, Reg, Reg, Reg, tl, i32, tl)
++DEF_HELPER_7(glue(vpgatherqq, SUFFIX), void, env, Reg, Reg, Reg, tl, i32, tl)
+ #if SHIFT == 2
+ DEF_HELPER_3(vpermd_ymm, void, Reg, Reg, Reg)
+ DEF_HELPER_4(vpermdq_ymm, void, Reg, Reg, Reg, i32)
+--- a/target/i386/tcg/seg_helper.c
++++ b/target/i386/tcg/seg_helper.c
+@@ -1070,17 +1070,22 @@
+     selector = (env->star >> 48) & 0xffff;
+ #ifdef TARGET_X86_64
+     if (env->hflags & HF_LMA_MASK) {
+-        cpu_load_eflags(env, (uint32_t)(env->regs[11]), TF_MASK | AC_MASK
+-                        | ID_MASK | IF_MASK | IOPL_MASK | VM_MASK | RF_MASK |
+-                        NT_MASK);
+         if (dflag == 2) {
++            uint64_t new_rip = env->regs[R_ECX];
++            if (IS_INTEL_CPU(env)) {
++                int shift = (get_pg_mode(env) & PG_MODE_LA57) ? 56 : 47;
++                int64_t sext = (int64_t)new_rip >> shift;
++                if (sext != 0 && sext != -1) {
++                    raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
++                }
++            }
+             cpu_x86_load_seg_cache(env, R_CS, (selector + 16) | 3,
+                                    0, 0xffffffff,
+                                    DESC_G_MASK | DESC_P_MASK |
+                                    DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
+                                    DESC_CS_MASK | DESC_R_MASK | DESC_A_MASK |
+                                    DESC_L_MASK);
+-            env->eip = env->regs[R_ECX];
++            env->eip = new_rip;
+         } else {
+             cpu_x86_load_seg_cache(env, R_CS, selector | 3,
+                                    0, 0xffffffff,
+@@ -1094,6 +1099,10 @@
+                                DESC_G_MASK | DESC_B_MASK | DESC_P_MASK |
+                                DESC_S_MASK | (3 << DESC_DPL_SHIFT) |
+                                DESC_W_MASK | DESC_A_MASK);
++
++        cpu_load_eflags(env, (uint32_t)(env->regs[11]), TF_MASK | AC_MASK
++                        | ID_MASK | IF_MASK | IOPL_MASK | VM_MASK | RF_MASK |
++                        NT_MASK);
+     } else
+ #endif
+     {
+@@ -1135,7 +1144,7 @@
+     sa.env = env;
+     sa.ra = 0;
+     sa.sp = env->regs[R_ESP];
+-    sa.sp_mask = 0xffff;
++    sa.sp_mask = get_sp_mask(env->segs[R_SS].flags);
+     sa.ss_base = env->segs[R_SS].base;
+     sa.mmu_index = x86_mmu_index_pl(env, 0);
+ 
+@@ -1373,11 +1382,12 @@
+ 
+     selector &= 0xffff;
+     cpl = env->hflags & HF_CPL_MASK;
++    rpl = selector & 3;
+     if ((selector & 0xfffc) == 0) {
+         /* null selector case */
+         if (seg_reg == R_SS
+ #ifdef TARGET_X86_64
+-            && (!(env->hflags & HF_CS64_MASK) || cpl == 3)
++            && (!(env->hflags & HF_CS64_MASK) || cpl == 3 || cpl != rpl)
+ #endif
+             ) {
+             raise_exception_err_ra(env, EXCP0D_GPF, 0, GETPC());
+@@ -1401,7 +1411,6 @@
+         if (!(e2 & DESC_S_MASK)) {
+             raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
+         }
+-        rpl = selector & 3;
+         dpl = (e2 >> DESC_DPL_SHIFT) & 3;
+         if (seg_reg == R_SS) {
+             /* must be writable segment */
+@@ -1933,7 +1942,7 @@
+     sa.env = env;
+     sa.ra = GETPC();
+     sa.mmu_index = x86_mmu_index_pl(env, 0);
+-    sa.sp_mask = 0xffff; /* XXXX: use SS segment size? */
++    sa.sp_mask = get_sp_mask(env->segs[R_SS].flags);
+     sa.sp = env->regs[R_ESP];
+     sa.ss_base = env->segs[R_SS].base;
+ 
+@@ -2037,7 +2046,8 @@
+             new_cs = popl(&sa) & 0xffff;
+             if (is_iret) {
+                 new_eflags = popl(&sa);
+-                if (new_eflags & VM_MASK) {
++                bool allow_vm86 = (cpl == 0) && !(env->hflags & HF_LMA_MASK);
++                if ((new_eflags & VM_MASK) && allow_vm86) {
+                     goto return_to_vm86;
+                 }
+             }
+--- a/target/i386/tcg/system/excp_helper.c
++++ b/target/i386/tcg/system/excp_helper.c
+@@ -589,7 +589,8 @@
+                 if (sext != 0 && sext != -1) {
+                     *err = (TranslateFault){
+                         .exception_index = EXCP0D_GPF,
+-                        .cr2 = addr,
++                        /* non-canonical #GP doesn't change CR2 */
++                        .cr2 = env->cr[2],
+                     };
+                     return false;
+                 }
+--- a/target/i386/tcg/system/seg_helper.c
++++ b/target/i386/tcg/system/seg_helper.c
+@@ -182,6 +182,7 @@
+         apic_poll_irq(cpu->apic_state);
+         break;
+     case CPU_INTERRUPT_SIPI:
++        cpu_reset_interrupt(cs, CPU_INTERRUPT_SIPI);
+         do_cpu_sipi(cpu);
+         break;
+     case CPU_INTERRUPT_SMI:
+--- a/target/i386/tcg/system/smm_helper.c
++++ b/target/i386/tcg/system/smm_helper.c
+@@ -168,7 +168,7 @@
+                        env->cr[0] & ~(CR0_PE_MASK | CR0_EM_MASK | CR0_TS_MASK |
+                                       CR0_PG_MASK));
+     cpu_x86_update_cr4(env, 0);
+-    env->dr[7] = 0x00000400;
++    helper_set_dr(env, 7, 0x00000400);
+ 
+     cpu_x86_load_seg_cache(env, R_CS, (env->smbase >> 4) & 0xffff, env->smbase,
+                            0xffffffff,
+@@ -233,8 +233,8 @@
+     env->eip = x86_ldq_phys(cs, sm_state + 0x7f78);
+     cpu_load_eflags(env, x86_ldl_phys(cs, sm_state + 0x7f70),
+                     ~(CC_O | CC_S | CC_Z | CC_A | CC_P | CC_C | DF_MASK));
+-    env->dr[6] = x86_ldl_phys(cs, sm_state + 0x7f68);
+-    env->dr[7] = x86_ldl_phys(cs, sm_state + 0x7f60);
++    helper_set_dr(env, 6, x86_ldl_phys(cs, sm_state + 0x7f68));
++    helper_set_dr(env, 7, x86_ldl_phys(cs, sm_state + 0x7f60));
+ 
+     cpu_x86_update_cr4(env, x86_ldl_phys(cs, sm_state + 0x7f48));
+     cpu_x86_update_cr3(env, x86_ldq_phys(cs, sm_state + 0x7f50));
+@@ -268,8 +268,8 @@
+     env->regs[R_EDX] = x86_ldl_phys(cs, sm_state + 0x7fd8);
+     env->regs[R_ECX] = x86_ldl_phys(cs, sm_state + 0x7fd4);
+     env->regs[R_EAX] = x86_ldl_phys(cs, sm_state + 0x7fd0);
+-    env->dr[6] = x86_ldl_phys(cs, sm_state + 0x7fcc);
+-    env->dr[7] = x86_ldl_phys(cs, sm_state + 0x7fc8);
++    helper_set_dr(env, 6, x86_ldl_phys(cs, sm_state + 0x7fcc));
++    helper_set_dr(env, 7, x86_ldl_phys(cs, sm_state + 0x7fc8));
+ 
+     env->tr.selector = x86_ldl_phys(cs, sm_state + 0x7fc4) & 0xffff;
+     env->tr.base = x86_ldl_phys(cs, sm_state + 0x7f64);
+--- a/target/i386/tcg/translate.c
++++ b/target/i386/tcg/translate.c
+@@ -1992,25 +1992,39 @@
+ 
+ /* move SRC to seg_reg and compute if the CPU state may change. Never
+    call this function with seg_reg == R_CS */
+-static void gen_movl_seg(DisasContext *s, X86Seg seg_reg, TCGv src)
++static void gen_movl_seg(DisasContext *s, X86Seg seg_reg, TCGv src, bool inhibit_irq)
+ {
+     if (PE(s) && !VM86(s)) {
+-        tcg_gen_trunc_tl_i32(s->tmp2_i32, src);
+-        gen_helper_load_seg(tcg_env, tcg_constant_i32(seg_reg), s->tmp2_i32);
+-        /* abort translation because the addseg value may change or
+-           because ss32 may change. For R_SS, translation must always
+-           stop as a special handling must be done to disable hardware
+-           interrupts for the next instruction */
+-        if (seg_reg == R_SS) {
+-            s->base.is_jmp = DISAS_EOB_INHIBIT_IRQ;
+-        } else if (CODE32(s) && seg_reg < R_FS) {
++        TCGv_i32 sel = tcg_temp_new_i32();
++
++        tcg_gen_trunc_tl_i32(sel, src);
++        gen_helper_load_seg(tcg_env, tcg_constant_i32(seg_reg), sel);
++
++        /*
++         * For moves to SS, the SS32 flag may change. For CODE32 only, changes
++         * to SS, DS and ES may change the ADDSEG flags.
++         */
++        if (seg_reg == R_SS || (CODE32(s) && seg_reg < R_FS)) {
+             s->base.is_jmp = DISAS_EOB_NEXT;
+         }
+     } else {
+         gen_op_movl_seg_real(s, seg_reg, src);
+-        if (seg_reg == R_SS) {
+-            s->base.is_jmp = DISAS_EOB_INHIBIT_IRQ;
+-        }
++    }
++
++    /*
++     * For MOV or POP to SS (but not LSS) translation must always
++     * stop as a special handling must be done to disable hardware
++     * interrupts for the next instruction.
++     *
++     * This is the last instruction, so it's okay to overwrite
++     * HF_TF_MASK; the next TB will start with the flag set.
++     *
++     * DISAS_EOB_INHIBIT_IRQ is a superset of DISAS_EOB_NEXT which
++     * might have been set above.
++     */
++    if (inhibit_irq) {
++        s->base.is_jmp = DISAS_EOB_INHIBIT_IRQ;
++        s->flags &= ~HF_TF_MASK;
+     }
+ }
+ 
+@@ -2134,7 +2148,7 @@
+     gen_stack_update(s, 8 * size);
+ }
+ 
+-static void gen_enter(DisasContext *s, int esp_addend, int level)
++static void gen_enter(DisasContext *s, uint16_t esp_addend, int level)
+ {
+     MemOp d_ot = mo_pushpop(s, s->dflag);
+     MemOp a_ot = mo_stacksize(s);
+@@ -2258,7 +2272,7 @@
+     if (mode == DISAS_EOB_RECHECK_TF) {
+         gen_helper_rechecking_single_step(tcg_env);
+         tcg_gen_exit_tb(NULL, 0);
+-    } else if ((s->flags & HF_TF_MASK) && mode != DISAS_EOB_INHIBIT_IRQ) {
++    } else if (s->flags & HF_TF_MASK) {
+         gen_helper_single_step(tcg_env);
+     } else if (mode == DISAS_JUMP &&
+                /* give irqs a chance to happen */
+--- a/target/i386/ops_sse.h
++++ b/target/i386/ops_sse.h
+@@ -842,7 +842,7 @@
+ 
+ void glue(helper_rsqrtps, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     int i;
+     for (i = 0; i < 2 << SHIFT; i++) {
+         d->ZMM_S(i) = float32_div(float32_one,
+@@ -855,7 +855,7 @@
+ #if SHIFT == 1
+ void helper_rsqrtss(CPUX86State *env, ZMMReg *d, ZMMReg *v, ZMMReg *s)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     int i;
+     d->ZMM_S(0) = float32_div(float32_one,
+                               float32_sqrt(s->ZMM_S(0), &env->sse_status),
+@@ -869,7 +869,7 @@
+ 
+ void glue(helper_rcpps, SUFFIX)(CPUX86State *env, ZMMReg *d, ZMMReg *s)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     int i;
+     for (i = 0; i < 2 << SHIFT; i++) {
+         d->ZMM_S(i) = float32_div(float32_one, s->ZMM_S(i), &env->sse_status);
+@@ -880,7 +880,7 @@
+ #if SHIFT == 1
+ void helper_rcpss(CPUX86State *env, ZMMReg *d, ZMMReg *v, ZMMReg *s)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     int i;
+     d->ZMM_S(0) = float32_div(float32_one, s->ZMM_S(0), &env->sse_status);
+     for (i = 1; i < 2 << SHIFT; i++) {
+@@ -1714,7 +1714,7 @@
+ void glue(helper_roundps, SUFFIX)(CPUX86State *env, Reg *d, Reg *s,
+                                   uint32_t mode)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     signed char prev_rounding_mode;
+     int i;
+ 
+@@ -1738,7 +1738,7 @@
+ void glue(helper_roundpd, SUFFIX)(CPUX86State *env, Reg *d, Reg *s,
+                                   uint32_t mode)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     signed char prev_rounding_mode;
+     int i;
+ 
+@@ -1763,7 +1763,7 @@
+ void glue(helper_roundss, SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s,
+                                   uint32_t mode)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     signed char prev_rounding_mode;
+     int i;
+ 
+@@ -1788,7 +1788,7 @@
+ void glue(helper_roundsd, SUFFIX)(CPUX86State *env, Reg *d, Reg *v, Reg *s,
+                                   uint32_t mode)
+ {
+-    uint8_t old_flags = get_float_exception_flags(&env->sse_status);
++    int old_flags = get_float_exception_flags(&env->sse_status);
+     signed char prev_rounding_mode;
+     int i;
+ 
+@@ -2362,42 +2362,42 @@
+ }
+ 
+ void glue(helper_vpgatherdd, SUFFIX)(CPUX86State *env,
+-        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale)
++        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale, target_ulong amask)
+ {
+     int i;
+     for (i = 0; i < (2 << SHIFT); i++) {
+         if (v->L(i) >> 31) {
+             target_ulong addr = a0
+                 + ((target_ulong)(int32_t)s->L(i) << scale);
+-            d->L(i) = cpu_ldl_data_ra(env, addr, GETPC());
++            d->L(i) = cpu_ldl_data_ra(env, addr & amask, GETPC());
+         }
+         v->L(i) = 0;
+     }
+ }
+ 
+ void glue(helper_vpgatherdq, SUFFIX)(CPUX86State *env,
+-        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale)
++        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale, target_ulong amask)
+ {
+     int i;
+     for (i = 0; i < (1 << SHIFT); i++) {
+         if (v->Q(i) >> 63) {
+             target_ulong addr = a0
+                 + ((target_ulong)(int32_t)s->L(i) << scale);
+-            d->Q(i) = cpu_ldq_data_ra(env, addr, GETPC());
++            d->Q(i) = cpu_ldq_data_ra(env, addr & amask, GETPC());
+         }
+         v->Q(i) = 0;
+     }
+ }
+ 
+ void glue(helper_vpgatherqd, SUFFIX)(CPUX86State *env,
+-        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale)
++        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale, target_ulong amask)
+ {
+     int i;
+     for (i = 0; i < (1 << SHIFT); i++) {
+         if (v->L(i) >> 31) {
+             target_ulong addr = a0
+                 + ((target_ulong)(int64_t)s->Q(i) << scale);
+-            d->L(i) = cpu_ldl_data_ra(env, addr, GETPC());
++            d->L(i) = cpu_ldl_data_ra(env, addr & amask, GETPC());
+         }
+         v->L(i) = 0;
+     }
+@@ -2408,14 +2408,14 @@
+ }
+ 
+ void glue(helper_vpgatherqq, SUFFIX)(CPUX86State *env,
+-        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale)
++        Reg *d, Reg *v, Reg *s, target_ulong a0, unsigned scale, target_ulong amask)
+ {
+     int i;
+     for (i = 0; i < (1 << SHIFT); i++) {
+         if (v->Q(i) >> 63) {
+             target_ulong addr = a0
+                 + ((target_ulong)(int64_t)s->Q(i) << scale);
+-            d->Q(i) = cpu_ldq_data_ra(env, addr, GETPC());
++            d->Q(i) = cpu_ldq_data_ra(env, addr & amask, GETPC());
+         }
+         v->Q(i) = 0;
+     }
+--- a/target/i386/helper.c
++++ b/target/i386/helper.c
+@@ -617,6 +617,10 @@
+ 
+ void do_cpu_sipi(X86CPU *cpu)
+ {
++    CPUX86State *env = &cpu->env;
++    if (env->hflags & HF_SMM_MASK) {
++        return;
++    }
+     apic_sipi(cpu->apic_state);
+ }
+ 
+--- a/hw/intc/apic.c
++++ b/hw/intc/apic.c
+@@ -645,8 +645,6 @@
+ {
+     APICCommonState *s = APIC(dev);
+ 
+-    cpu_reset_interrupt(CPU(s->cpu), CPU_INTERRUPT_SIPI);
+-
+     if (!s->wait_for_sipi)
+         return;
+     cpu_x86_load_seg_cache_sipi(s->cpu, s->sipi_vector);
+@@ -661,13 +659,6 @@
+     APICCommonState *apic_iter;
+     uint32_t deliver_bitmask_size = max_apic_words * sizeof(uint32_t);
+     g_autofree uint32_t *deliver_bitmask = g_new(uint32_t, max_apic_words);
+-    uint32_t current_apic_id;
+-
+-    if (is_x2apic_mode(dev)) {
+-        current_apic_id = s->initial_apic_id;
+-    } else {
+-        current_apic_id = s->id;
+-    }
+ 
+     switch (dest_shorthand) {
+     case 0:
+@@ -675,14 +666,20 @@
+         break;
+     case 1:
+         memset(deliver_bitmask, 0x00, deliver_bitmask_size);
+-        apic_set_bit(deliver_bitmask, current_apic_id);
++        /*
++         * The self and all-but-self cases do not use apic_match_dest() and
++         * directly fill in deliver_bitmask; the bitmask's indexes in turn
++         * map to local_apics[] slots which are never changed even if the
++         * xAPIC id is modified.  So use s->initial_apic_id instead of s->id.
++         */
++        apic_set_bit(deliver_bitmask, s->initial_apic_id);
+         break;
+     case 2:
+         memset(deliver_bitmask, 0xff, deliver_bitmask_size);
+         break;
+     case 3:
+         memset(deliver_bitmask, 0xff, deliver_bitmask_size);
+-        apic_reset_bit(deliver_bitmask, current_apic_id);
++        apic_reset_bit(deliver_bitmask, s->initial_apic_id);
+         break;
+     }
+ 
+--- a/hw/input/ps2.c
++++ b/hw/input/ps2.c
+@@ -72,6 +72,7 @@
+ #define AUX_SET_DEFAULT     0xF6
+ #define AUX_RESET           0xFF    /* Reset aux device */
+ #define AUX_ACK             0xFA    /* Command byte ACK. */
++#define AUX_RESEND          0xFE    /* Command NACK, send the cmd again */
+ 
+ #define MOUSE_STATUS_REMOTE     0x40
+ #define MOUSE_STATUS_ENABLED    0x20
+@@ -961,6 +962,11 @@
+                 s->mouse_type);
+             break;
+         default:
++            /*
++             * A PS/2 device answers every command it is given; an unknown
++             * one draws a resend.
++             */
++            ps2_queue(ps2, AUX_RESEND);
+             break;
+         }
+         break;
+--- a/hw/ide/core.c
++++ b/hw/ide/core.c
+@@ -138,11 +138,12 @@
+     memset(p, 0, sizeof(s->identify_data));
+ 
+     put_le16(p + 0, 0x0040);
++    /* Words 1, 3 and 6 describe the default translation (ATA-5 8.16.8) */
+     put_le16(p + 1, s->cylinders);
+-    put_le16(p + 3, s->heads);
+-    put_le16(p + 4, 512 * s->sectors); /* XXX: retired, remove ? */
++    put_le16(p + 3, s->drive_heads);
++    put_le16(p + 4, 512 * s->drive_sectors); /* XXX: retired, remove ? */
+     put_le16(p + 5, 512); /* XXX: retired, remove ? */
+-    put_le16(p + 6, s->sectors);
++    put_le16(p + 6, s->drive_sectors);
+     padstr((char *)(p + 10), s->drive_serial_str, 20); /* serial number */
+     put_le16(p + 20, 3); /* XXX: retired, remove ? */
+     put_le16(p + 21, 512); /* cache size in sectors */
+@@ -332,8 +333,8 @@
+ 
+     put_le16(p + 0, 0x848a);                    /* CF Storage Card signature */
+     put_le16(p + 1, s->cylinders);              /* Default cylinders */
+-    put_le16(p + 3, s->heads);                  /* Default heads */
+-    put_le16(p + 6, s->sectors);                /* Default sectors per track */
++    put_le16(p + 3, s->drive_heads);            /* Default heads */
++    put_le16(p + 6, s->drive_sectors);          /* Default sectors per track */
+     /* *(p + 7) := nb_sectors >> 16 -- see ide_cfata_identify_size */
+     /* *(p + 8) := nb_sectors       -- see ide_cfata_identify_size */
+     padstr((char *)(p + 10), s->drive_serial_str, 20); /* serial number */
+@@ -751,10 +742,17 @@
+      * In the future we'll be able to safely cancel the I/O if the
+      * whole DMA operation will be submitted to disk with a single
+      * aio operation with preadv/pwritev.
++     *
++     * Note: s->bus->dma->aiocb might belong to the adjacent IDEState,
++     * so we have to drain both drives to get it cleared.
+      */
+     if (s->bus->dma->aiocb) {
+         trace_ide_cancel_dma_sync_remaining();
+-        blk_drain(s->blk);
++        for (int i = 0; i < 2; i++) {
++            if (s->bus->ifs[i].blk) {
++                blk_drain(s->bus->ifs[i].blk);
++            }
++        }
+         assert(s->bus->dma->aiocb == NULL);
+     }
+ }
+@@ -799,6 +797,7 @@
+     s->error = 0; /* not needed by IDE spec, but needed by Windows */
+     sector_num = ide_get_sector(s);
+     n = s->nsector;
++    ide_set_retry(s);
+ 
+     if (n == 0) {
+         ide_transfer_stop(s);
+@@ -930,8 +929,12 @@
+     s->io_buffer_index = 0;
+     s->io_buffer_size = n * 512;
+     prep_size = s->bus->dma->ops->prepare_buf(s->bus->dma, s->io_buffer_size);
+-    /* prepare_buf() must succeed and respect the limit */
+-    assert(prep_size >= 0 && prep_size <= n * 512);
++    if (prep_size < 0) {
++        ide_dma_error(s);
++        return;
++    }
++    /* If prepare_buf() succeeds, it must respect the limit. */
++    assert(prep_size <= n * 512);
+ 
+     /*
+      * Now prep_size stores the number of bytes in the sglist, and
+@@ -1653,14 +1656,21 @@
+ /* INITIALIZE DEVICE PARAMETERS */
+ static bool cmd_specify(IDEState *s, uint8_t cmd)
+ {
+-    if (s->blk && s->drive_kind != IDE_CD) {
+-        s->heads = (s->select & (ATA_DEV_HS)) + 1;
+-        s->sectors = s->nsector;
+-        ide_bus_set_irq(s->bus);
+-    } else {
++    if (!s->blk || s->drive_kind == IDE_CD) {
+         ide_abort_command(s);
++        return true;
+     }
+ 
++    /* ATA-2 D.2.8 limits IDENTIFY DEVICE word 56, and the count, to 1..255 */
++    if (s->nsector == 0 || s->nsector > 255) {
++        ide_abort_command(s);
++        return true;
++    }
++
++    s->heads = (s->select & (ATA_DEV_HS)) + 1;
++    s->sectors = s->nsector;
++    ide_bus_set_irq(s->bus);
++
+     return true;
+ }
+ 
+--- a/block/io.c
++++ b/block/io.c
+@@ -48,6 +48,9 @@
+ static int coroutine_fn bdrv_co_do_pwrite_zeroes(BlockDriverState *bs,
+     int64_t offset, int64_t bytes, BdrvRequestFlags flags);
+ 
++static void coroutine_fn
++bdrv_wait_serialising_requests_locked(BdrvTrackedRequest *self);
++
+ static void GRAPH_RDLOCK
+ bdrv_parent_drained_begin(BlockDriverState *bs, BdrvChild *ignore)
+ {
+@@ -618,6 +621,7 @@
+         .type           = type,
+         .co             = qemu_coroutine_self(),
+         .serialising    = false,
++        .active_owner   = false,
+         .overlap_offset = offset,
+         .overlap_bytes  = bytes,
+     };
+@@ -626,6 +630,15 @@
+ 
+     qemu_mutex_lock(&bs->reqs_lock);
+     QLIST_INSERT_HEAD(&bs->tracked_requests, req, list);
++
++    /*
++     * Set .waiting_for while we're holding the lock, otherwise we'd open a race
++     * window where another request in the middle of its RMW cycle starts
++     * waiting for us, leading to potential data corruption if this request
++     * overwrites a block the RMW request has already read.
++     */
++    bdrv_wait_serialising_requests_locked(req);
++
+     qemu_mutex_unlock(&bs->reqs_lock);
+ }
+ 
+@@ -685,7 +698,20 @@
+ {
+     BdrvTrackedRequest *req;
+ 
++    if (!qatomic_read(&self->bs->serialising_in_flight)) {
++        return;
++    }
++
+     while ((req = bdrv_find_conflicting_request(self))) {
++        /*
++         * If this request is the active owner of the data blocks it accesses,
++         * no other conflicting request may exist; other requests have to wait
++         * for this one, not the other way around. If this condition is
++         * violated, RMW operations may be interrupted in the middle, operate on
++         * stale data and introduce data corruption.
++         */
++        assert(!self->active_owner);
++
+         self->waiting_for = req;
+         qemu_co_queue_wait(&req->wait_queue, &self->bs->reqs_lock);
+         self->waiting_for = NULL;
+@@ -721,11 +747,14 @@
+     Coroutine *self = qemu_coroutine_self();
+     IO_CODE();
+ 
++    qemu_mutex_lock(&bs->reqs_lock);
+     QLIST_FOREACH(req, &bs->tracked_requests, list) {
+         if (req->co == self) {
++            qemu_mutex_unlock(&bs->reqs_lock);
+             return req;
+         }
+     }
++    qemu_mutex_unlock(&bs->reqs_lock);
+ 
+     return NULL;
+ }
+@@ -781,20 +810,6 @@
+     bdrv_wakeup(bs);
+ }
+ 
+-static void coroutine_fn
+-bdrv_wait_serialising_requests(BdrvTrackedRequest *self)
+-{
+-    BlockDriverState *bs = self->bs;
+-
+-    if (!qatomic_read(&bs->serialising_in_flight)) {
+-        return;
+-    }
+-
+-    qemu_mutex_lock(&bs->reqs_lock);
+-    bdrv_wait_serialising_requests_locked(self);
+-    qemu_mutex_unlock(&bs->reqs_lock);
+-}
+-
+ void coroutine_fn bdrv_make_request_serialising(BdrvTrackedRequest *req,
+                                                 uint64_t align)
+ {
+@@ -804,6 +819,7 @@
+ 
+     tracked_request_set_serialising(req, align);
+     bdrv_wait_serialising_requests_locked(req);
++    req->active_owner = true;
+ 
+     qemu_mutex_unlock(&req->bs->reqs_lock);
+ }
+@@ -1361,8 +1377,6 @@
+          * it ensures that the CoR read and write operations are atomic and
+          * guest writes cannot interleave between them. */
+         bdrv_make_request_serialising(req, bdrv_get_cluster_size(bs));
+-    } else {
+-        bdrv_wait_serialising_requests(req);
+     }
+ 
+     if (flags & BDRV_REQ_COPY_ON_READ) {
+@@ -1917,7 +1931,18 @@
+             assert(!bs->supported_zero_flags);
+         }
+ 
+-        if (ret == -ENOTSUP && !(flags & BDRV_REQ_NO_FALLBACK)) {
++        /*
++         * TODO The ret == -EINVAL && num < alignment case is a workaround for
++         * when request_alignment is 1 on files with cache=writeback. The Linux
++         * ioctl(BLKZEROOUT) requires block alignment and will fail with
++         * EINVAL. The block layer should align the request to
++         * write_zeroes_alignment instead of trying the syscall, failing, and
++         * falling back to a bounce buffer. Doing that is not easy so for now
++         * we use a bounce buffer:
++         * https://lore.kernel.org/qemu-devel/20260109120837.2772961-1-f.ebner@proxmox.com/
++         */
++        if ((ret == -ENOTSUP || (ret == -EINVAL && num < alignment)) &&
++            !(flags & BDRV_REQ_NO_FALLBACK)) {
+             /* Fall back to bounce buffer if write zeroes is unsupported */
+             BdrvRequestFlags write_flags = flags & ~BDRV_REQ_ZERO_WRITE;
+ 
+@@ -1988,8 +2013,6 @@
+         }
+ 
+         bdrv_wait_serialising_requests_locked(req);
+-    } else {
+-        bdrv_wait_serialising_requests(req);
+     }
+ 
+     assert(req->overlap_offset <= offset);
+@@ -3439,7 +3462,6 @@
+ 
+         /* BDRV_REQ_SERIALISING is only for write operation */
+         assert(!(read_flags & BDRV_REQ_SERIALISING));
+-        bdrv_wait_serialising_requests(&req);
+ 
+         ret = src->bs->drv->bdrv_co_copy_range_from(src->bs,
+                                                     src, src_offset,
+--- a/include/block/block_int-common.h
++++ b/include/block/block_int-common.h
+@@ -80,6 +80,7 @@
+     enum BdrvTrackedRequestType type;
+ 
+     bool serialising;
++    bool active_owner;
+     int64_t overlap_offset;
+     int64_t overlap_bytes;
+ 
+--- a/hw/display/vga.c
++++ b/hw/display/vga.c
+@@ -1239,7 +1239,10 @@
+         return;
+     }
+ 
+-    if (width != s->last_width || height != s->last_height ||
++    if (surface == NULL ||
++        surface_width(surface) != width * cw ||
++        surface_height(surface) != height * cheight ||
++        width != s->last_text_width || height != s->last_text_height ||
+         cw != s->last_cw || cheight != s->last_ch || s->last_depth) {
+         s->last_scr_width = width * cw;
+         s->last_scr_height = height * cheight;
+@@ -1247,8 +1250,8 @@
+         surface = qemu_console_surface(s->con);
+         dpy_text_resize(s->con, width, height);
+         s->last_depth = 0;
+-        s->last_width = width;
+-        s->last_height = height;
++        s->last_text_width = width;
++        s->last_text_height = height;
+         s->last_ch = cheight;
+         s->last_cw = cw;
+         full_update = 1;
+@@ -1620,7 +1623,9 @@
+         height != s->last_height ||
+         s->last_depth != depth ||
+         s->last_byteswap != byteswap ||
+-        allocate_surface != surface_is_allocated(surface)) {
++        allocate_surface != surface_is_allocated(surface) ||
++        disp_width != surface_width(surface) ||
++        height != surface_height(surface)) {
+         /* display parameters changed -> need new display surface */
+         s->last_scr_width = disp_width;
+         s->last_scr_height = height;
+@@ -1629,11 +1634,12 @@
+         s->last_line_offset = s->params.line_offset;
+         s->last_depth = depth;
+         s->last_byteswap = byteswap;
+-        /* 16 extra pixels are needed for double-width planar modes.  */
+-        s->panning_buf = g_realloc(s->panning_buf,
+-                                   (disp_width + 16) * sizeof(uint32_t));
+         full_update = 1;
+     }
++
++    /* 16 extra pixels are needed for double-width planar modes. */
++    s->panning_buf = g_realloc(s->panning_buf,
++                               (disp_width + 16) * sizeof(uint32_t));
+     if (surface_data(surface) != s->vram_ptr + (s->params.start_addr * 4)
+         && !surface_is_allocated(surface)) {
+         /* base address changed (page flip) -> shared display surfaces
+@@ -1769,9 +1775,9 @@
+         dpy_gfx_replace_surface(s->con, surface);
+     }
+ 
+-    w = s->last_scr_width * surface_bytes_per_pixel(surface);
++    w = surface_width(surface) * surface_bytes_per_pixel(surface);
+     d = surface_data(surface);
+-    for(i = 0; i < s->last_scr_height; i++) {
++    for (i = 0; i < surface_height(surface); i++) {
+         memset(d, 0, w);
+         d += surface_stride(surface);
+     }
+@@ -1826,6 +1832,8 @@
+ 
+     s->last_width = -1;
+     s->last_height = -1;
++    s->last_text_width = -1;
++    s->last_text_height = -1;
+ }
+ 
+ void vga_common_reset(VGACommonState *s)
+@@ -1868,6 +1876,8 @@
+     s->last_ch = 0;
+     s->last_width = 0;
+     s->last_height = 0;
++    s->last_text_width = 0;
++    s->last_text_height = 0;
+     s->last_scr_width = 0;
+     s->last_scr_height = 0;
+     s->cursor_start = 0;
+@@ -1919,8 +1929,8 @@
+         s->graphic_mode = graphic_mode;
+         full_update = 1;
+     }
+-    if (s->last_width == -1) {
+-        s->last_width = 0;
++    if (s->last_text_width == -1) {
++        s->last_text_width = 0;
+         full_update = 1;
+     }
+ 
+@@ -1959,15 +1969,15 @@
+             break;
+         }
+ 
+-        if (width != s->last_width || height != s->last_height ||
++        if (width != s->last_text_width || height != s->last_text_height ||
+             cw != s->last_cw || cheight != s->last_ch) {
+             s->last_scr_width = width * cw;
+             s->last_scr_height = height * cheight;
+             qemu_console_resize(s->con, s->last_scr_width, s->last_scr_height);
+             dpy_text_resize(s->con, width, height);
+             s->last_depth = 0;
+-            s->last_width = width;
+-            s->last_height = height;
++            s->last_text_width = width;
++            s->last_text_height = height;
+             s->last_ch = cheight;
+             s->last_cw = cw;
+             full_update = 1;
+@@ -2052,22 +2062,22 @@
+     }
+ 
+     /* Display a message */
+-    s->last_width = 60;
+-    s->last_height = height = 3;
++    s->last_text_width = 60;
++    s->last_text_height = height = 3;
+     dpy_text_cursor(s->con, -1, -1);
+-    dpy_text_resize(s->con, s->last_width, height);
++    dpy_text_resize(s->con, s->last_text_width, height);
+ 
+-    for (dst = chardata, i = 0; i < s->last_width * height; i ++)
++    for (dst = chardata, i = 0; i < s->last_text_width * height; i ++)
+         console_write_ch(dst ++, ' ');
+ 
+     size = strlen(msg_buffer);
+-    width = (s->last_width - size) / 2;
+-    dst = chardata + s->last_width + width;
++    width = (s->last_text_width - size) / 2;
++    dst = chardata + s->last_text_width + width;
+     for (i = 0; i < size; i ++)
+         console_write_ch(dst ++, ATTR2CHTYPE(msg_buffer[i], QEMU_COLOR_BLUE,
+                                              QEMU_COLOR_BLACK, 1));
+ 
+-    dpy_text_update(s->con, 0, 0, s->last_width, height);
++    dpy_text_update(s->con, 0, 0, s->last_text_width, height);
+ }
+ 
+ static uint64_t vga_mem_read(void *opaque, hwaddr addr,
+--- a/hw/display/vga_int.h
++++ b/hw/display/vga_int.h
+@@ -122,7 +122,8 @@
+     uint32_t plane_updated;
+     uint32_t last_line_offset;
+     uint8_t last_cw, last_ch;
+-    uint32_t last_width, last_height; /* in chars or pixels */
++    uint32_t last_width, last_height; /* in pixels (graphics renderer) */
++    uint32_t last_text_width, last_text_height; /* in chars (text renderer) */
+     uint32_t last_scr_width, last_scr_height; /* in pixels */
+     uint32_t last_depth; /* in bits */
+     bool last_byteswap;
