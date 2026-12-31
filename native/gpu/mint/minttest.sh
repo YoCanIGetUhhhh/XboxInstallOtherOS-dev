@@ -3,7 +3,7 @@
 # Usage, in a folder with app/, gpu_runner.exe, mint.iso:  minttest.sh <engine> <seconds> <script> "<VAR=value ...>" <boot: d or c>
 E=$1; T=$2; S=$3; V=$4; B=${5:-d}
 CPU=max,-la57,-pku; [ "$E" = turbo -o "$E" = quick -o "$E" = base ] && CPU=max,-la57,-pku,-3dnow,-3dnowext
-SM=; for x in $V; do case $x in SMB=*) SM="-smbios type=11,value=$(tr -d '\r\n' < ${x#SMB=})";; SMBF=*) SM="-smbios type=11,path=$(cygpath -m "$PWD")/${x#SMBF=}";; EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; OPTIO=*) OPTIO=,opt_io_size=${x#OPTIO=};; SWAPGB=*) SWAPGB=${x#SWAPGB=};; VALVE=*) VALVE="-device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11";; esac; done
+SM=; for x in $V; do case $x in SMB=*) SM="-smbios type=11,value=$(tr -d '\r\n' < ${x#SMB=})";; SMBF=*) SM="-smbios type=11,path=$(cygpath -m "$PWD")/${x#SMBF=}";; SMBG=*) SM="$SM -smbios type=11,path=$(cygpath -m "$PWD")/${x#SMBG=}";; EVERY=*) EVERY=${x#EVERY=};; TBS=*) TBS=${x#TBS=};; MEM=*) MEM=${x#MEM=};; DISKGB=*) DISKGB=${x#DISKGB=};; OPTIO=*) OPTIO=,opt_io_size=${x#OPTIO=};; SWAPGB=*) SWAPGB=${x#SWAPGB=};; VALVE=*) VALVE="-device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11";; esac; done
 # PROF=1: a profile of the virtual CPUs (only with a quick engine)
 rm -f prof.bin marks.txt kallsyms maps-*; case " $V " in *" PROF=1 "*) V="$V UWP_PROF=$(cygpath -m "$PWD")/prof.bin";; esac
 cp -f gpu_runner.exe app/; [ -f x3d_quick.dll ] && { if [ "$E" = quick ]; then cp -f x3d_quick.dll app/x3d.dll; else cp -f x3d_other.dll app/x3d.dll; fi; }; rm -rf out.txt runner.txt mouselog.txt auto.txt shots; mkdir shots; W=$(cygpath -m "$PWD")
