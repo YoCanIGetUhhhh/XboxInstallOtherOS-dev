@@ -1,2 +1,3 @@
-ntoskrnl.exe near:KeIsExecutingDpc near:PsGetCurrentProcessSessionId near:MmCopyVirtualMemory near:FsRtlReleaseEofLock near:KeSynchronizeExecution near:ExpInterlockedPushEntrySList 518000 5181a0 518300 518500 518600 518700 518900 518a00 518b00 518d00 518e00 518f00
-ataport.sys near:AtaPortReleaseRequestSenseIrb near:AtaPortWritePortUchar
+ntoskrnl.exe 43d660 439fe0 43dfe0 44afe0 43dac0 268fe0 518140 5181e0 5181a0 448a20 43d8a0 339740 291fe0 448be0 297c40 338fe0 338040 2da940 2f73e0 29ffe0 29e8a0 22ffe0 23efe0 333420 43d520 439660
+ataport.sys 5fe0
+stornvme.sys 3380
