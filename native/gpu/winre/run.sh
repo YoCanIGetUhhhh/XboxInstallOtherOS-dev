@@ -10,14 +10,16 @@ if [ $E = msys ]; then      # QEMU as MSYS2 has it, without any change of ours
     -display none -device VGA,edid=on,xres=1280,yres=720 -qmp tcp:127.0.0.1:4455,server=on,wait=off -drive "file=run.vhd,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
     -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > out-$N.txt 2>&1
 else
+DA=(-drive "file=$W/run.vhd,format=raw,if=ide,index=0")      # DISK=ahci, DISK=nvme: another kind of disk
+case " $* " in *" DISK=ahci "*) DA=(-device ich9-ahci,id=ahci -drive "file=$W/run.vhd,format=raw,if=none,id=d0" -device ide-hd,drive=d0,bus=ahci.0,bootindex=0);; *" DISK=nvme "*) DA=(-drive "file=$W/run.vhd,format=raw,if=none,id=d0" -device nvme,drive=d0,serial=VM1,bootindex=0);; esac
 MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env "$@" UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-10} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $T app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out-$N.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
   -M pc,usb=off -accel tcg,thread=multi,tb-size=768 -cpu ${CPU:-max,-3dnow,-3dnowext,-la57,-pku} -smp $C -m 2816 -nodefaults -monitor none -serial "file:$W/serial-$N.txt" -rtc base=localtime \
-  -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$W/run.vhd,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
+  -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 "${DA[@]}" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
   -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$N.txt 2>&1
 fi
 R=$?; echo "=== $N ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"
 if [ $R != 0 ] && [ $R != 124 ]; then echo "--- the engine itself has ended:"; tail -6 out-$N.txt | cut -c1-700; tail -4 runner-$N.txt | cut -c1-500; echo "---"; fi
-powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' > log-$N.txt; grep -a "^cost: \|^clock: \|^memory: \|cannot" log-$N.txt; grep -a " work:" log-$N.txt | sed -n '1,4p;$p'; grep -a "wrong [1-9]" log-$N.txt | head -5
+powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' > log-$N.txt; grep -a "^cost: \|^clock: \|^memory: \|^disk: \|cannot" log-$N.txt; grep -a " work:" log-$N.txt | sed -n '1,4p;$p'; grep -a "wrong [1-9]" log-$N.txt | head -5
 [ $E = msys ] && head -5 runner-$N.txt; grep -a "now " mouselog.txt 2>/dev/null | head -4; grep -a "slept although\|Windows\|rror\|time, minute\|waited for\|exception\|longest work of the main" out-$N.txt | tail -${LINES_OUT:-14} | cut -c1-400
 python - "$N" <<'PYEOF'
 import glob, sys, io, base64

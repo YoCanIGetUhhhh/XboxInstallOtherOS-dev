@@ -1,3 +1,3 @@
 # name seconds engine CPUs VAR=value ... ; the next on the same machine
-prof 420 quick 3 MODE=heavy UWP_WINDOWS=1 EVERY=30 LINES_OUT=60
-profmem 420 quick 3 MODE=memory UWP_WINDOWS=1 EVERY=30 LINES_OUT=60
+ide 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=ide ; ahci 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=ahci ; nvme 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=nvme 
+nvme2 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=nvme ; ide2 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=ide ; ahci2 420 quick 3 MODE=disk UWP_WINDOWS=1 EVERY=60 LINES_OUT=12 DISK=ahci 

@@ -144,6 +144,38 @@ static void costs(void)
     COST("4 KB of a file from memory", 100, { SetFilePointer(h, 0, 0, FILE_BEGIN); ReadFile(h, b, sizeof b, &got, 0); }); CloseHandle(h);
     COST("a program", 1, { STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char c[] = "cmd.exe /c exit 7"; if (CreateProcessA(0, c, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) { WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); } });
 }
+/* The disk itself, past the memory that Windows has for files: @depth requests at the same time for some seconds */
+static void disk(HANDLE h, const char *name, int size, int depth, int any, int write, LONG64 whole)
+{
+    static struct { OVERLAPPED o; char *b; } q[32]; HANDLE ev[32]; LARGE_INTEGER f, a, b; LONG64 k = 0, at = 0; unsigned s = 12345; char l[200]; QueryPerformanceFrequency(&f); DWORD got; int open = 0, end = 0;
+    for (int i = 0; i < depth; i++) { if (!q[i].b) { q[i].b = VirtualAlloc(0, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); q[i].o.hEvent = CreateEventA(0, 1, 0, 0); memset(q[i].b, i + 1, 1 << 20); } ev[i] = q[i].o.hEvent; ResetEvent(ev[i]); }
+    QueryPerformanceCounter(&a);
+    for (int i = 0; !end || open; ) {
+        if (open < depth && !end) i = open; else { i = WaitForMultipleObjects(depth, ev, FALSE, INFINITE) - WAIT_OBJECT_0; if (i < 0 || i >= depth) { say("disk: waiting failed\r\n"); return; } if (!GetOverlappedResult(h, &q[i].o, &got, TRUE) || got != (DWORD)size) { snprintf(l, sizeof l, "disk: %s: error %lu\r\n", name, GetLastError()); say(l); return; } ResetEvent(ev[i]); k++; open--; QueryPerformanceCounter(&b); end = b.QuadPart - a.QuadPart > f.QuadPart * 6 || (whole < 0 && at >= -whole); if (end) { ev[i] = ev[depth - 1]; /* only wait for the others */ for (int j = 0; j < depth; j++) if (ev[j] == q[i].o.hEvent) ev[j] = ev[0]; } }
+        if (end) { if (!open) break; int left = 0; for (int j = 0; j < depth; j++) if (j != i && !HasOverlappedIoCompleted(&q[j].o)) left++; for (int j = 0; j < depth; j++) if (j != i && WaitForSingleObject(q[j].o.hEvent, 5000) == WAIT_OBJECT_0) k++; break; }
+        LONG64 w = whole < 0 ? -whole : whole, o = any ? (LONG64)(rnd(&s) % (unsigned)(w / size)) * size : at % w; at += size; q[i].o.Offset = (DWORD)o; q[i].o.OffsetHigh = (DWORD)(o >> 32);
+        if (!(write ? WriteFile(h, q[i].b, size, 0, &q[i].o) : ReadFile(h, q[i].b, size, 0, &q[i].o)) && GetLastError() != ERROR_IO_PENDING) { snprintf(l, sizeof l, "disk: %s: error %lu at %lld\r\n", name, GetLastError(), o); say(l); return; }
+        open++;
+    }
+    QueryPerformanceCounter(&b); double t = (double)(b.QuadPart - a.QuadPart) / f.QuadPart;
+    snprintf(l, sizeof l, "disk: %-40s %8.0f requests/s, %7.1f MB/s, %6.0f us each\r\n", name, k / t, k * (double)size / t / 1e6, t * 1e6 * depth / k); say(l);
+}
+static void disks(void)
+{
+    char fn[MAX_PATH], l[200]; LONG64 z = 384ll << 20; LARGE_INTEGER f, a, b; QueryPerformanceFrequency(&f); snprintf(fn, sizeof fn, "%s\\d.bin", dir);
+    HANDLE h = CreateFileA(fn, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED, 0); if (h == INVALID_HANDLE_VALUE) { say("disk: no file\r\n"); return; }
+    disk(h, "a new file, 1 MB", 1 << 20, 1, 0, 1, -z);
+    for (int r = 0; r < 2; r++) {
+        disk(h, "read in order, 1 MB", 1 << 20, 1, 0, 0, z); disk(h, "read in order, 64 KB", 65536, 1, 0, 0, z); disk(h, "read anywhere, 4 KB", 4096, 1, 1, 0, z); disk(h, "read anywhere, 4 KB, 8 at once", 4096, 8, 1, 0, z); disk(h, "read anywhere, 32 KB, 4 at once", 32768, 4, 1, 0, z);
+        disk(h, "write anywhere, 4 KB", 4096, 1, 1, 1, z); disk(h, "write anywhere, 4 KB, 8 at once", 4096, 8, 1, 1, z);
+        char d[MAX_PATH], *buf = VirtualAlloc(0, 65536, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); DWORD got; memset(buf, 7, 65536); snprintf(d, sizeof d, "%s\\many%d", dir, r); CreateDirectoryA(d, 0); QueryPerformanceCounter(&a);
+        for (int i = 0; i < 2000; i++) { snprintf(fn, sizeof fn, "%s\\%d.txt", d, i); HANDLE x = CreateFileA(fn, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); WriteFile(x, buf, 6000 + i * 7, &got, 0); CloseHandle(x); }
+        QueryPerformanceCounter(&b); snprintf(l, sizeof l, "disk: 2000 small files written: %.2f s\r\n", (double)(b.QuadPart - a.QuadPart) / f.QuadPart); say(l); QueryPerformanceCounter(&a);
+        for (int i = 0; i < 2000; i++) { snprintf(fn, sizeof fn, "%s\\%d.txt", d, i * 7 % 2000); HANDLE x = CreateFileA(fn, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, 0); ReadFile(x, buf, 65536, &got, 0); CloseHandle(x); }
+        QueryPerformanceCounter(&b); snprintf(l, sizeof l, "disk: 2000 small files read: %.2f s\r\n", (double)(b.QuadPart - a.QuadPart) / f.QuadPart); say(l);
+    }
+    CloseHandle(h); say("disk: done\r\n");
+}
 static jit J[4];
 static DWORD WINAPI jits(void *p)
 {
@@ -160,6 +192,7 @@ int main(int argc, char **argv)
     head = _aligned_malloc(sizeof *head, 16); InitializeSListHead(head); for (int i = 0; i < 8; i++) { item *a = _aligned_malloc(sizeof *a, 16); a->used = 0; InterlockedPushEntrySList(head, &a->e); }
     const char *mode = argc > 2 ? argv[2] : "heavy"; light = !strcmp(mode, "light"); int mix = !strcmp(mode, "mix");
     char lf[MAX_PATH]; snprintf(lf, sizeof lf, "%s\\log.txt", dir); com = CreateFileA(lf, GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS, FILE_FLAG_WRITE_THROUGH, 0); costs();
+    if (!strcmp(mode, "disk")) { disks(); for (;;) Sleep(10000); }
     if (!strcmp(mode, "memory")) {
         MEMORYSTATUSEX ms = { sizeof ms }; GlobalMemoryStatusEx(&ms); int each = (int)(((ms.ullAvailPhys >> 20) + 250) / 6);
         snprintf(what, sizeof what, "memory: %llu MB, %llu free, with page file %llu MB; six programs with %d MB each\r\n", ms.ullTotalPhys >> 20, ms.ullAvailPhys >> 20, ms.ullTotalPageFile >> 20, each); say(what); what[0] = 0;
