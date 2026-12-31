@@ -1,3 +1,4 @@
-# the finished package of build 103: Steam, Lutris
-turbo|900|steamagain.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=30 UWP_TB_STORE=st.bin|c
-turbo|480|libs.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+# the finished package of build 103: much memory, then a film; films with 854 x 480 dots
+turbo|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=20 UWP_TB_STORE=sq.bin|c
+turbo|520|size.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=5|c
+turbo|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=10 UWP_OWN_COLOURS=1|c
