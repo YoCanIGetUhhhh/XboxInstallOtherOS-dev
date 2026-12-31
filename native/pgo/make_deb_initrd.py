@@ -1,7 +1,7 @@
 """Builds an (uncompressed) boot image with a real program, e.g. Firefox, from Debian/Ubuntu packages.
 Packages are read in memory and written into the image; nothing is unpacked or run on the build machine.
 Usage: make_deb_initrd.py out.cpio init.sh mirror suites components pkg1,pkg2,... [file=path-in-image ...]"""
-import gzip, hashlib, io, lzma, os, re, stat, sys, tarfile, urllib.request
+import gzip, hashlib, io, lzma, os, re, stat, subprocess, sys, tarfile
 
 out_path, init_path, mirror, suites, comps, pkgs = sys.argv[1:7]
 extra = [a.split("=", 1) for a in sys.argv[7:]]
@@ -14,15 +14,11 @@ SKIP = {"debconf", "dpkg", "perl-base", "perl", "systemd", "udev", "adwaita-icon
 def get(url, sha=None):
     p = os.path.join(CACHE, hashlib.sha1(url.encode()).hexdigest())
     if not os.path.exists(p):
-        for attempt in range(4):
-            try:
-                with urllib.request.urlopen(url, timeout=180) as r:
-                    data = r.read()
-                break
-            except Exception as e:
-                err = e
-        else:
-            sys.exit("download failed: %s (%s)" % (url, err))
+        # With curl, like the other files of the build: Ubuntu's server refuses Python's own downloader (403) since 2026-12-31.
+        r = subprocess.run(["curl", "-fsSL", "--retry", "6", "--retry-delay", "10", "--retry-all-errors", "--max-time", "600", url], stdout=subprocess.PIPE)
+        if r.returncode:
+            sys.exit("download failed: %s (curl: %d)" % (url, r.returncode))
+        data = r.stdout
         open(p, "wb").write(data)
     data = open(p, "rb").read()
     if sha and hashlib.sha256(data).hexdigest() != sha:
