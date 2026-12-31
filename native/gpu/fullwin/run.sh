@@ -1,0 +1,26 @@
+#!/bin/bash
+# run.sh <name> <seconds> <engine> <CPUs> <VAR=value ...>: first start (devices are set up), then the desktop for <seconds>, with the devices that the app gives a machine for Windows
+N=$1; T=$2; E=$3; C=$4; shift 4; W=$(cygpath -m "$PWD"); D=$(tr -d '\r\n' < vhd.txt | tr '\\' '/'); cp -f gpu_runner.exe app/
+start() {   # start <name> <seconds>: until Windows restarts
+  rm -rf shots; mkdir shots; echo "=== $1: engine $E, $C CPUs, $2 s, $V"; S=$(date +%s); rm -f auto.txt; case " $V " in *" HAND="*) echo "1 $(echo " $V " | sed 's/.* HAND=\([0-9]\).*/\1/')" > auto.txt;; esac
+  MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env $V UWP_SHOTS="$W/shots" UWP_SHOT_EVERY=${EVERY:-15} UWP_PANEL=1 UWP_ANGLE_SUFFIX=_new UWP_GPU_SMOOTH=1 timeout $2 app/gpu_runner.exe "$W/app/qemu_$E.dll" "$W/out-$1.txt" qemu-system-x86_64 -L "$W/app/pc-bios" \
+    -M pc,usb=off -accel tcg,thread=multi,tb-size=768 -cpu ${CPU:-max,-3dnow,-3dnowext,-la57,-pku} -smp $C -m 2816 -nodefaults -monitor none -serial none -rtc base=localtime \
+    -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$D,format=raw,if=ide,index=0" -netdev user,id=n0,restrict=on -device e1000,netdev=n0,romfile=,addr=0x10 \
+    -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$1.txt 2>&1
+  R=$?; echo "=== $1 ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"; tail -2 runner-$1.txt | cut -c1-300
+  grep -a "Windows\|rror\|time, minute\|time, the thr\|waited for\|exception\|longest work of the main\|pointer" out-$1.txt | tail -${LINES_OUT:-60} | cut -c1-900
+  python - "$1" <<'PYEOF'
+import glob, sys, io, base64
+from PIL import Image
+f = sorted(glob.glob("shots/host-*.bmp") + glob.glob("shots/host-*.ppm"), key=lambda x: int(x.split("-")[-1][:-4])); pick = []
+for i in sorted(set([len(f) * k // 8 for k in range(1, 8)] + [len(f) - 3, len(f) - 2, len(f) - 1])):
+    if 0 <= i < len(f): pick.append(f[i])
+for p in pick:
+    b = io.BytesIO(); Image.open(p).convert("RGB").resize((960, 540)).save(b, "JPEG", quality=50); d = base64.b64encode(b.getvalue()).decode(); n = sys.argv[1] + "-" + p.split("-")[-1][:-4]
+    print("XFF 0 SHOT %s %d" % (n, len(d)))
+    for i in range(0, len(d), 200): print("XFFSHOT " + d[i:i + 200])
+    print("XFF 0 SHOTEND " + n)
+PYEOF
+  powershell -NoProfile -ExecutionPolicy Bypass -File readlog.ps1 2>&1 | tr -d '\r\0' | cut -c1-300
+}
+V="$*"; start $N-setup 3600; start $N $T

@@ -7,14 +7,58 @@ permissions:
   actions: read
   contents: read
 jobs:
-  look:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+  jobs:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.l.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        run: python3 -c "
+          import json;
+          print('list=' + json.dumps([l.strip() for l in open('native/gpu/fullwin/jobs.txt') if l.strip() and l[0] != '#']))" >> "$GITHUB_OUTPUT"
+  windows:
+    needs: jobs
+    runs-on: windows-2022
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        job: ${{ fromJson(needs.jobs.outputs.list) }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
-      - shell: powershell
-        run: native\gpu\fullwin\look.ps1
+      - run: cat native/gpu/fullwin/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
+        run: |
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix"): continue
+              z = zipfile.ZipFile(f)
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          PYEOF
+          [ -d quick ] && { cp quick/qemu.dll test/app/qemu_quick.dll; ls -l quick | head -5; }
+          cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; python -m pip install -q pillow; ls -l *.exe; nproc
+      - name: A disk with a copy of this machine's Windows
+        shell: powershell
+        run: cd test; ..\native\gpu\fullwin\make.ps1
+      - name: Run it
+        run: |
+          cd test; tr -d '\r' < ../native/gpu/fullwin/run.sh > run.sh; cp ../native/gpu/fullwin/readlog.ps1 .; bash run.sh ${{ matrix.job }}
