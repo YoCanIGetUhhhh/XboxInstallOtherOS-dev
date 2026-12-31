@@ -46,6 +46,16 @@ for p in $(arg real | tr ',' ' '); do
       if [ $((k % 2)) = 1 ]; then xdotool key Escape; sleep 1; xdotool key Up; sleep 1; xdotool key Return; sleep 2; xdotool key y; for i in 1 2 3 4 5 6 7 8; do sleep 2; [ -d /proc/$P ] || break; xdotool key space; done; ended $P 10 duke || { pkill -9 -f duke3d; wineserver -k; }
       else pkill -9 -f duke3d.exe; say "killed"; fi; look duke$k
     done;;
+  flips) # programs that switch the screen between their own buffers and end in the middle of it; without the compositor
+    xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false; sleep 3; XL=/var/log/Xorg.0.log; O=$(xrandr | awk '/ connected/{print $1}'); say "output $O"
+    st() { sudo -n cat /sys/kernel/debug/dri/0/state 2>/dev/null | grep -m3 "fb=\|crtc-pos\|allocated by" | tr '\n\t' '  '; }
+    n=0; for r in $(seq $(arg times)); do for k in kill esc mode late; do n=$((n + 1))
+      case $k in mode|late) xrandr --output $O --mode 1024x768; sleep 0.5;; esac
+      glxgears -fullscreen > /tmp/gg.txt 2>&1 & P=$!; sleep 5.6; a=$(st)
+      case $k in kill|mode) kill -9 $P;; esc) xdotool key Escape;; late) xrandr --output $O --mode 1280x720; kill -9 $P;; esac
+      [ $k = mode ] && xrandr --output $O --mode 1280x720; sleep 0.3; kill -9 $P 2>/dev/null
+      sleep 1.2; xdotool mousemove 640 300 click 3; sleep 1.5; say "round $n $k: $(grep -o "= .*" /tmp/gg.txt | head -1); before $a; now $(st)"; sleep 1.5; xdotool key Escape; sleep 0.5
+    done; done; grep -i "dirty\|flip\|present" $XL | tail -8 | cut -c1-200 | sed 's/^/XFF X /';;
   heaven) fetch heaven; find . -maxdepth 2 | head -60 | sed 's/^/XFF file /'; cd bin
     for v in $(arg video | tr ',' ' '); do
       wine $(ls | grep -i "^heaven.*exe" | head -1) -project_name Heaven -data_path ../ -engine_config ../data/heaven_4.0.cfg -system_script heaven/unigine.cpp -sound_app null -video_app $v -video_multisample 0 -video_fullscreen 0 -video_mode -1 -video_width 1024 -video_height 640 -extern_define ,RELEASE,LANGUAGE_EN,QUALITY_LOW,TESSELLATION_DISABLED > /tmp/g.txt 2> /tmp/g.err & P=$!
