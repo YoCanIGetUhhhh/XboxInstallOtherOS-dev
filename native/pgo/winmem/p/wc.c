@@ -200,7 +200,7 @@ static void cpu_start(int nr)
     u64 g = (u64)c, t = (u64)c->t; asm volatile("wrmsr" :: "c"(0xc0000101), "a"((u32)g), "d"((u32)(g >> 32)));
     u64 *g5 = &gdt[5 + 2 * nr]; g5[0] = 0x0000890000000067ul | (t & 0xffffff) << 16 | (t >> 24 & 0xff) << 56; g5[1] = t >> 32; asm volatile("ltr %w0" :: "r"(0x28 + 16 * nr));
     struct { u16 l; u64 b; } __attribute__((packed)) ip = { sizeof idt - 1, (u64)idt }; asm volatile("lidt %0" :: "m"(ip));
-    for (int i = 0; i < 20; i++) rnd(); u32 lo, hi; asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x1b)); asm volatile("wrmsr" :: "c"(0x1b), "a"(lo | 0x800), "d"(hi)); APIC(0xf0) = 0x1ff; APIC(0x80) = 0;
+    for (int i = 0; i < 20; i++) rnd(); u32 lo, hi; asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x1b)); asm volatile("wrmsr" :: "c"(0x1b), "a"(lo | 0x800), "d"(hi)); APIC(0xf0) = 0x1ff; APIC(0x80) = 0; APIC(0x350) = 0x10000; APIC(0x360) = 0x10000;
 }
 static void work(void)
 {
@@ -249,7 +249,8 @@ void main(void)
 #define COST(name, n, ...) do { t0 = tsc(); for (int i = 0; i < (n); i++) { __VA_ARGS__; } t1 = tsc() - t0; str(name); for (int x_ = sizeof(name); x_ < 34; x_++) str(" "); dec((t1 - base * (n) / 100000) / (n)); str("\n"); } while (0)
         for (int round = 0; round < 3000; round++) for (int i = 0; sti_tests[i]; i++) { u64 n = last_n, want = sti_tests[i](); if (last_n != n + 1 || last_rip != want) { static int said; if (said++ < 8) { str("WRONG: interrupt after STI, test "); dec(i); str(" round "); dec(round); str(": "); dec(last_n - n); str(" at "); hex(last_rip); str(" instead of "); hex(want); str("\n"); } } }
         str("STI is tested\n");
-        { u64 only = arg(cmd, 'i', 0); if (only == 1) COST("invlpg", 20000000, invlpg(VA[USR] + (i & 63) * PG)); if (only == 2) COST("cli, sti", 40000000, asm volatile("cli; sti")); if (only == 3) COST("an interrupt for itself", 4000000, { APIC(0x300) = 0x44000 | 242; asm volatile("nop; nop; nop"); }); if (only == 4) COST("invlpg of the kernel", 20000000, invlpg(VA[GLO] + (i & 63) * PG)); if (only) for (;;) outb(0xf4, 0); }
+        { u64 only = arg(cmd, 'i', 0); if (only == 1) COST("invlpg", 20000000, invlpg(VA[USR] + (i & 63) * PG)); if (only == 5 || only == 6) { u64 e = (u64)(only == 6 ? sc_like : sc_plain), g = (u64)&cpus[0]; u32 v = 60000000; asm volatile("wrmsr" :: "c"(0xc0000081), "a"(0), "d"(0x00100008)); asm volatile("wrmsr" :: "c"(0xc0000082), "a"((u32)e), "d"((u32)(e >> 32))); asm volatile("wrmsr" :: "c"(0xc0000084), "a"(0x4700), "d"(0)); asm volatile("rdmsr; orl $1, %%eax; wrmsr" :: "c"(0xc0000080) : "rax", "rdx"); asm volatile("wrmsr" :: "c"(0xc0000102), "a"((u32)g), "d"((u32)(g >> 32))); user(3, 0, &v); } if (only == 7) COST("cr8 up and down", 60000000, asm volatile("movq %0, %%cr8; movq %1, %%cr8" :: "r"(2ul), "r"(0ul))); if (only == 8) { u32 v; COST("a page fault", 20000000, try_read((void *)0xfffff80000000000ul, &v)); } if (only == 9) COST("int 0x80 as kernel (iretq)", 20000000, asm volatile("int $0x80" ::: "memory"));
+        if (only == 2) COST("cli, sti", 40000000, asm volatile("cli; sti")); if (only == 3) COST("an interrupt for itself", 4000000, { APIC(0x300) = 0x44000 | 242; asm volatile("nop; nop; nop"); }); if (only == 4) COST("invlpg of the kernel", 20000000, invlpg(VA[GLO] + (i & 63) * PG)); if (only) for (;;) outb(0xf4, 0); }
         COST("pause", 20000, pause()); COST("sti; nop; nop", 20000, asm volatile("sti; nop; nop")); COST("cli", 20000, asm volatile("cli")); asm volatile("sti");
         COST("xsave (7)", 20000, asm volatile("xsave64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
         COST("xsaveopt (7)", 20000, asm volatile("xsaveopt64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
