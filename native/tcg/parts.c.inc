@@ -15,7 +15,7 @@
  * the function again in another version of a file.
  */
 
-#define PARTS_ROOM      4096        /* places, 64 KB each */
+#define PARTS_ROOM      8192        /* places, 64 KB each, for each thread */
 #define PARTS_MODULES   80
 #define PARTS_SUMS      32
 
@@ -31,6 +31,23 @@ typedef struct CPUPartModule {
     uint64_t base, size;
     char name[40];
 } CPUPartModule;
+
+/* DLLs that were found once: Linux can take their first pages, with the name, out of memory later */
+#define PARTS_KNOWN     256
+
+static struct {
+    uint64_t top;
+    CPUPartModule m;
+} cpu_parts_known[PARTS_KNOWN];
+
+/* The threads of a program can all have its name */
+#define THREADS_ROOM    1024
+
+static struct {
+    uint64_t task;
+    int name;
+    unsigned n, in_linux;
+} cpu_threads[THREADS_ROOM];
 
 /* The same for exact places, and who called */
 #define SPOTS_ROOM      8192
@@ -127,8 +144,21 @@ static void cpu_part_add(CPUState *cs, int name, vaddr task)
 {
     CPUX86State *env = cpu_env(cs);
     uint64_t top = env->cr[3] & 0x000ffffffffff000ull, at = env->eip;
-    unsigned h;
+    unsigned h = (task >> 6) * 0x9e3779b1u;
 
+    for (int i = 0; i < 16; i++) {
+        int k = ((h >> 12) + i) % THREADS_ROOM;
+
+        if (!cpu_threads[k].n) {
+            cpu_threads[k].task = task;
+            cpu_threads[k].name = name;
+        }
+        if (cpu_threads[k].task == task && cpu_threads[k].name == name) {
+            cpu_threads[k].n++;
+            cpu_threads[k].in_linux += !(env->hflags & HF_CPL_MASK);
+            break;
+        }
+    }
     if (!(env->hflags & HF_CPL_MASK)) {
         cpu_parts_linux[name]++;
 #ifdef TARGET_X86_64
@@ -146,7 +176,7 @@ static void cpu_part_add(CPUState *cs, int name, vaddr task)
         at = (uint32_t)(at + env->segs[R_CS].base);
     }
     cpu_spot_add(name, top, at);
-    h = ((top >> 12) * 31 + (at >> 16) * 0x9e3779b1u + name * 7) % PARTS_ROOM;
+    h = ((task >> 6) * 31 + (at >> 16) * 0x9e3779b1u + name * 7) % PARTS_ROOM;
     for (int i = 0; i < 16; i++, h = (h + 1) % PARTS_ROOM) {
         CPUPart *p = &cpu_parts[h];
 
@@ -154,7 +184,7 @@ static void cpu_part_add(CPUState *cs, int name, vaddr task)
             *p = (CPUPart) { .top = top, .at = at, .task = task, .n = 1, .name = name };
             return;
         }
-        if (p->top == top && p->at >> 16 == at >> 16 && p->name == name) {
+        if (p->top == top && p->task == task && p->at >> 16 == at >> 16 && p->name == name) {
             p->n++;
             return;
         }
@@ -165,8 +195,21 @@ static void cpu_part_add(CPUState *cs, int name, vaddr task)
 /* A DLL of Windows that has this address in it */
 static bool cpu_part_dll(Waits *w, uint64_t addr, CPUPartModule *m)
 {
+    static unsigned next;
     uint64_t base = addr & ~0xffffull;
 
+    for (int i = 0; i < PARTS_KNOWN; i++) {
+        uint16_t mz;
+
+        if (cpu_parts_known[i].top == w->top && addr - cpu_parts_known[i].m.base < cpu_parts_known[i].m.size) {
+            if (waits_user(w, cpu_parts_known[i].m.base, &mz, 2) && mz != 0x5a4d) {
+                cpu_parts_known[i].top = 0;     /* another program has these page tables now */
+                break;
+            }
+            *m = cpu_parts_known[i].m;
+            return true;
+        }
+    }
     for (int i = 0; i < 2048 && base; i++, base -= 0x10000) {
         uint16_t mz;
         uint32_t pe, h[64], dir[4];
@@ -183,8 +226,16 @@ static bool cpu_part_dll(Waits *w, uint64_t addr, CPUPartModule *m)
         pe = (h[6] & 0xffff) == 0x20b ? h[34] : h[30];
         if (!pe || pe >= m->size || !waits_user(w, base + pe, dir, sizeof(dir)) || dir[3] >= m->size ||
             !waits_user(w, base + dir[3], m->name, sizeof(m->name) - 1)) {
-            pstrcpy(m->name, sizeof(m->name), "the program itself");
+            if (!(h[5] >> 16 & 0x2000)) {
+                pstrcpy(m->name, sizeof(m->name), "the program itself");
+            } else {
+                snprintf(m->name, sizeof(m->name), "a DLL with %u KB", h[20] >> 10);
+                return true;
+            }
         }
+        cpu_parts_known[next].top = w->top;
+        cpu_parts_known[next].m = *m;
+        next = (next + 1) % PARTS_KNOWN;
         return true;
     }
     return false;
@@ -205,14 +256,15 @@ static bool cpu_part_file(Waits *w, uint64_t addr, CPUPartModule *m)
     return true;
 }
 
-static void cpu_part_line(Waits *w, int name)
+/* @thread: only for this one, 0: all of the program */
+static void cpu_part_line(Waits *w, int name, uint64_t thread, unsigned in_linux)
 {
     CPUPartModule *mod = g_new0(CPUPartModule, PARTS_MODULES);
     struct {
         char name[40];
         unsigned n;
-    } sum[PARTS_SUMS] = { { "Linux", cpu_parts_linux[name] } };
-    unsigned all = cpu_parts_linux[name] + cpu_parts_lost[name];
+    } sum[PARTS_SUMS] = { { "Linux", in_linux } };
+    unsigned all = in_linux + (thread ? 0 : cpu_parts_lost[name]);
     int nr = 1, nr_mod = 0, searches = 0, pos = 0;
     uint64_t top = 0;
     char s[500];
@@ -222,7 +274,8 @@ static void cpu_part_line(Waits *w, int name)
         uint64_t next = 0, task = 0;
 
         for (int i = 0; i < PARTS_ROOM; i++) {
-            if (cpu_parts[i].name == name && cpu_parts[i].top > top && (!next || cpu_parts[i].top < next)) {
+            if (cpu_parts[i].name == name && (!thread || cpu_parts[i].task == thread) && cpu_parts[i].top > top &&
+                (!next || cpu_parts[i].top < next)) {
                 next = cpu_parts[i].top;
                 task = cpu_parts[i].task;
             }
@@ -246,7 +299,7 @@ static void cpu_part_line(Waits *w, int name)
             const char *is = "other";
             int k = 0;
 
-            if (p->top != top || p->name != name) {
+            if (p->top != top || p->name != name || (thread && p->task != thread)) {
                 continue;
             }
             all += p->n;
@@ -292,7 +345,7 @@ static void cpu_part_line(Waits *w, int name)
         sum[best].n = 0;
     }
     if (pos) {
-        fprintf(stderr, "time, inside %s:%s\n", cpu_task_names[name].name, s);
+        fprintf(stderr, "time, inside %s%s:%s\n", thread ? "the busiest thread of " : "", cpu_task_names[name].name, s);
         fflush(stderr);
     }
     g_free(mod);
@@ -368,6 +421,48 @@ static void cpu_spot_line(Waits *w, int name)
     fflush(stderr);
 }
 
+/* Does one thread of this program do all the work, or do several share it?  And what does the busiest one do? */
+static void cpu_thread_line(Waits *w, int name, unsigned steps)
+{
+    unsigned all = 0, threads = 0, pos = 0;
+    int first = -1;
+    char s[400];
+
+    for (int i = 0; i < THREADS_ROOM; i++) {
+        if (cpu_threads[i].n && cpu_threads[i].name == name) {
+            all += cpu_threads[i].n;
+            threads++;
+        }
+    }
+    for (int k = 0; k < 8 && threads > 1; k++) {
+        int best = -1;
+        unsigned part;
+
+        for (int i = 0; i < THREADS_ROOM; i++) {
+            if (cpu_threads[i].n && cpu_threads[i].name == name && (best < 0 || cpu_threads[i].n > cpu_threads[best].n)) {
+                best = i;
+            }
+        }
+        part = best < 0 ? 0 : (1000ull * cpu_threads[best].n + steps / 2) / steps;
+        if (part < 10) {
+            break;
+        }
+        if (first < 0) {
+            first = best;
+            if (cpu_threads[best].n * 10ull < all * 9ull) {
+                cpu_part_line(w, name, cpu_threads[best].task, cpu_threads[best].in_linux);
+            }
+        }
+        pos += snprintf(s + pos, sizeof(s) - pos, "%s %u.%u%% (%u%% of it Linux)", k ? "," : "", part / 10, part % 10,
+                        (100 * cpu_threads[best].in_linux + cpu_threads[best].n / 2) / cpu_threads[best].n);
+        cpu_threads[best].n = 0;
+    }
+    if (pos) {
+        fprintf(stderr, "time, the threads of %s, %u did something (100%% is one CPU):%s\n", cpu_task_names[name].name, threads, s);
+        fflush(stderr);
+    }
+}
+
 /* The threads that keep a CPU busy for more than a third of the time, at most three.  Before cpu_task_line(). */
 static void cpu_part_lines(unsigned steps)
 {
@@ -396,7 +491,8 @@ static void cpu_part_lines(unsigned steps)
             w->vma = g_new(WaitsVma, WAITS_VMAS);
             cpu_parts_files = waits_prepare(w);
         }
-        cpu_part_line(w, best);
+        cpu_part_line(w, best, 0, cpu_parts_linux[best]);
+        cpu_thread_line(w, best, steps);
         cpu_watch_top = 0;
         if (k < WATCHES) {
             cpu_spot_line(w, best);
@@ -412,4 +508,5 @@ static void cpu_part_lines(unsigned steps)
     memset(cpu_parts, 0, sizeof(cpu_parts));
     memset(cpu_parts_linux, 0, sizeof(cpu_parts_linux));
     memset(cpu_parts_lost, 0, sizeof(cpu_parts_lost));
+    memset(cpu_threads, 0, sizeof(cpu_threads));
 }

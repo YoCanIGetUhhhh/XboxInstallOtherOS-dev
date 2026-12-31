@@ -1,4 +1,5 @@
 cd /tmp; U=http://10.0.2.2:8000
+wget -qO- "$U/swap_$(swapon --show=NAME,SIZE,USED,PRIO --noheadings | tr -s ' \n' '__')_ahead_$(cat /sys/block/vda/queue/read_ahead_kb)_$(cat /sys/block/vdb/queue/read_ahead_kb)" > /dev/null 2>&1
 for p in full932 d3d9test32 scene932; do wget -q $U/$p.exe; done; ls -l /dev/shm; wine --version
 export WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml='
 wineboot > /dev/null 2>&1; echo "1 plain Wine"; wine full932.exe 640 480 8 w | grep "card\|present"

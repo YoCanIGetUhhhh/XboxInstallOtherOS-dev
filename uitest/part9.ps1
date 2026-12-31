@@ -33,5 +33,11 @@ for ($i = 0; $i -lt 42; $i++) { Start-Sleep 9; if ($i % 2 -eq 0 -or $i -gt 14) {
 [Win]::Hot(0x51); Start-Sleep 25; [Win]::Hot(0x51); Start-Sleep 20; Shot 'end'
 Get-Content web.txt, web2.txt -ErrorAction SilentlyContinue | Select-Object -Last 6 | ForEach-Object { Say "web: $_" }
 function Lines($f) { $h = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'); $r = New-Object IO.StreamReader $h; $t = $r.ReadToEnd(); $r.Close(); $t -split "`n" }
-foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Lines "$ls\$f" | Select-String 'game:|traight|libraries for|settings for|rror|x3d|ready|egl:|memory: \d+ of' | Select-Object -First 90 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
+foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Lines "$ls\$f" | Select-String 'game:|traight|libraries for|settings for|rror|x3d|ready|egl:|memory: \d+ of|extra room|XBOXSWAP|disk:' | Select-Object -First 90 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
 Stop-Process -Id $web.Id
+# the second disk for memory that Linux puts aside: it is there while the machine runs, and gone after the next start of the app
+function SwapFile($when) { Say ("second disk, " + $when + ": " + ((Get-ChildItem $ls -Recurse -Filter '*.swap' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) $($_.Length), takes " + ((fsutil file queryallocranges offset=0 length=$($_.Length) $_.FullName | Measure-Object).Count) + " pieces" }) -join ', ')) }
+SwapFile 'after the run'
+Get-Process XboxVmHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3; SwapFile 'app closed'
+Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 14; SwapFile 'app open again'; Shot 'again'; Files
+
