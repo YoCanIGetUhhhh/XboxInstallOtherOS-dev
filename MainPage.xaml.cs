@@ -1690,8 +1690,13 @@ namespace XboxVmHost
             // A separate disk thread (iothread), so disk work never holds up QEMU's main loop (screen, GPU, input).
             if (!extra.Contains("iothread,id=io0")) extra.AddRange(new string[] { "-object", "iothread,id=io0" });
             // A serial number gives the disk a stable /dev/disk/by-id/virtio-VM1 (etc.) name in Linux; some installers (MiniOS) require one.
-            extra.AddRange(new string[] { "-device", "virtio-blk-pci,drive=" + id + ",serial=" + (index == 0 ? VmName : VmName + "-STORAGE") + ",iothread=io0" + (bootFirst ? ",bootindex=0" : "") });
+            extra.AddRange(new string[] { "-device", "virtio-blk-pci,drive=" + id + ",serial=" + (index == 0 ? VmName : VmName + "-STORAGE") + ",iothread=io0" + DiskAhead + (bootFirst ? ",bootindex=0" : "") });
         }
+
+        // Linux takes a virtio disk for one that turns, and a new Linux (Mint 27) then reads up to 8 MB around each page of a program that
+        // is missing. When its memory is full (a big game), it does nothing but that any more, and everything stands still for minutes.
+        // If the disk names a good size for its requests, Linux reads 128 KB, as from any SSD.
+        private const string DiskAhead = ",opt_io_size=65536";
 
         // All usable disks are raw. (1.2.73 made qcow2 disks, which crash QEMU on the Xbox; those are refused before starting.)
         private static string DiskFormat(string path)
@@ -1755,7 +1760,7 @@ namespace XboxVmHost
                 string dir = SharedDir.Replace(",", ",,");
                 string big = bytes > SharedSmallBytes ? ",big=on" : "";
                 extra.AddRange(new string[] { "-drive", "if=none,id=sh0,driver=vvfat,dir=" + dir + ",label=SHARED,readonly=on" + big,
-                                              "-device", "virtio-blk-pci,drive=sh0,serial=SHARED" });
+                                              "-device", "virtio-blk-pci,drive=sh0,serial=SHARED" + DiskAhead });
                 Log("Shared folder attached (" + (bytes / (1024 * 1024)) + " MB, read-only). In Linux: sudo mount -o ro LABEL=SHARED /mnt/shared");
             }
             catch (Exception ex) { Log("Shared folder NOT attached: " + ex.Message); }

@@ -107,7 +107,18 @@ struct Tex : Thing {
     int64_t size_of() const; void count() { bytes = size_of(); counts.textures++; counts.texture_bytes += bytes; }
     bool make(); ID3D11ShaderResourceView *view(bool srgb); ID3D11RenderTargetView *target(unsigned part, bool srgb); ID3D11DepthStencilView *depth(unsigned part, bool only_read = false); void use_for_reading();
 };
-struct Buf : Thing { ID3D11Buffer *b = NULL; unsigned size = 0, isize = 0; bool dynamic = false, fresh = true; std::vector<uint8_t> copy; Buf() : Thing(T_BUF) {} ~Buf() override { if (b) { counts.buffers--; counts.buffer_bytes -= size; } drop(b); } };       /* copy: of indices, for fans */
+/* Each buffer takes 64 KB on the Xbox, no matter how small it is, and a game makes thousands of them with 15 KB on average: some hundred MB for nothing.  So those
+   that the game does not write all the time share big ones, one kind for vertices and one for indices. */
+#define SHARE_SIZE (1u << 20)
+#define SHARE_MOST (SHARE_SIZE / 4)
+#define SHARE_STEP 256u
+struct Share { ID3D11Buffer *b = NULL; bool index = false; unsigned used = 0, most = SHARE_SIZE, top = 0; std::map<unsigned, unsigned> free; };       /* free: place > size; most: no free part is bigger; top: from here on it is as new */
+static std::vector<Share *> shares;
+struct Buf : Thing {
+    ID3D11Buffer *b = NULL; unsigned size = 0, isize = 0, at = 0; Share *in = NULL; bool dynamic = false, fresh = true, old = false; std::vector<uint8_t> copy;       /* copy: of indices, for fans; at: its place in b; old: there is still something else */
+    Buf() : Thing(T_BUF) {} ~Buf() override { if (b) { counts.buffers--; counts.buffer_bytes -= size; } if (in) leave(); else { if (b) counts.buffers_real--; drop(b); } }
+    bool share(); void leave(); void clear(); unsigned part() const { return (size + SHARE_STEP - 1) & ~(SHARE_STEP - 1); }
+};
 struct Decl : Thing { std::vector<D3DVERTEXELEMENT9> e; bool flat = false; uint32_t serial = 0; Decl() : Thing(T_DECL) {} };       /* flat: the positions are places on the screen already */
 struct Program : Thing { bool pixel = false; std::vector<DWORD> code; uint32_t serial = 0; unsigned version() const { return code[0] & 0xffff; } Program() : Thing(T_PROG) {} };
 struct Question : Thing { D3DQUERYTYPE t = D3DQUERYTYPE_EVENT; ID3D11Query *q = NULL; bool begun = false; Question() : Thing(T_QUERY) {} ~Question() override { drop(q); } };
@@ -123,6 +134,28 @@ static bool room(int64_t bytes)
 {
     static int64_t sum; sum += bytes; if (sum < 1 << 20 || !x3dh_room) return true; uint32_t mb = (uint32_t)((sum + 0xfffff) >> 20); sum = 0; return x3dh_room(mb);
 }
+/* A part of a big buffer.  The graphics card does its work in the order of the calls, so a part can be used again at once. */
+bool Buf::share()
+{
+    unsigned n = part(); if (dynamic || !n || n > SHARE_MOST) return false; Share *s = NULL; std::map<unsigned, unsigned>::iterator f;
+    for (Share *x : shares) {
+        if (x->index != (isize != 0) || x->most < n) continue; unsigned most = 0; for (f = x->free.begin(); f != x->free.end() && f->second < n; ++f) if (f->second > most) most = f->second;
+        if (f != x->free.end()) { s = x; break; } x->most = most;
+    }
+    if (!s) {
+        D3D11_BUFFER_DESC d = { SHARE_SIZE, D3D11_USAGE_DEFAULT, isize ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER }; ID3D11Buffer *big = NULL; if (!room(SHARE_SIZE) || FAILED(dev->CreateBuffer(&d, NULL, &big))) return false;
+        s = new Share; s->b = big; s->index = isize != 0; s->free[0] = SHARE_SIZE; shares.push_back(s); counts.buffers_real++; f = s->free.begin();
+    }
+    at = f->first; unsigned left = f->second - n; s->free.erase(f); if (left) s->free[at + n] = left; s->used += n; in = s; b = s->b; old = at < s->top; if (at + n > s->top) s->top = at + n; return true;
+}
+static void share_drop(Share *s) { for (size_t i = 0; i < shares.size(); i++) if (shares[i] == s) { shares[i] = shares.back(); shares.pop_back(); break; } drop(s->b); delete s; counts.buffers_real--; }
+void Buf::leave()
+{
+    Share *s = in; unsigned n = part(), a = at; auto next = s->free.lower_bound(a); s->used -= n;
+    if (next != s->free.end() && a + n == next->first) { n += next->second; next = s->free.erase(next); } if (next != s->free.begin()) { auto prev = std::prev(next); if (prev->first + prev->second == a) { a = prev->first; n += prev->second; s->free.erase(prev); } }
+    s->free[a] = n; if (n > s->most) s->most = n; in = NULL; b = NULL; if (s->used) return; for (Share *x : shares) if (x != s && x->index == s->index && !x->used) { share_drop(s); return; }       /* one empty one stays */
+}
+void Buf::clear() { static uint8_t none[SHARE_MOST]; D3D11_BOX x = { at, 0, 0, at + size, 1, 1 }; ctx->UpdateSubresource(b, 0, &x, none, size, size); old = false; }
 int64_t Tex::size_of() const
 {
     int64_t n = 0; for (unsigned l = 0; l < levels; l++) { unsigned x = lw(l), y = lh(l); if (f->block == 4) { x = (x + 3) / 4; y = (y + 3) / 4; } n += (int64_t)x * y * ld(l) * faces * samples * (f->out ? f->out : 4); } return n;
@@ -585,7 +618,7 @@ bool Device9::ready(UINT type)
         RastKey k; memset(&k, 0, sizeof k); k.fill = rs[D3DRS_FILLMODE] == D3DFILL_WIREFRAME ? 2 : 3; k.cull = rs[D3DRS_CULLMODE]; k.clip = !flat || (used_ds && rs[D3DRS_ZENABLE]);       /* places on the screen are cut off only where depth counts; D3DRS_CLIPPING changes nothing */ k.scissor = rs[D3DRS_SCISSORTESTENABLE] != 0; k.ms = rs[D3DRS_MULTISAMPLEANTIALIAS] != 0; k.aa = rs[D3DRS_ANTIALIASEDLINEENABLE] != 0; k.bias = fl(rs[D3DRS_DEPTHBIAS]); k.slope = fl(rs[D3DRS_SLOPESCALEDEPTHBIAS]); if (!(k.bias > -1000 && k.bias < 1000)) k.bias = 0; if (!(k.slope > -1000 && k.slope < 1000)) k.slope = 0;
         k.depth_bits = used_ds ? used_ds->f->depth == F_(D16_UNORM) ? 16 : used_ds->f->depth == F_(D32_FLOAT) ? 32 : 24 : 24; ctx->RSSetState(rast_state(k)); dirty &= ~D_RAST;
     }
-    if (dirty & D_VB) { ID3D11Buffer *b[16]; UINT s[16], o[16]; for (int i = 0; i < 16; i++) { b[i] = st[i].b ? st[i].b->b : NULL; s[i] = st[i].stride; o[i] = st[i].offset; } ctx->IASetVertexBuffers(0, 16, b, s, o); dirty &= ~D_VB; }
+    if (dirty & D_VB) { ID3D11Buffer *b[16]; UINT s[16], o[16]; for (int i = 0; i < 16; i++) { Buf *v = st[i].b; if (v && v->old) v->clear(); b[i] = v ? v->b : NULL; s[i] = st[i].stride; o[i] = st[i].offset + (v ? v->at : 0); } ctx->IASetVertexBuffers(0, 16, b, s, o); dirty &= ~D_VB; }
     constants(); if ((dirty_tex | dirty_samp) & (samplers_of_ps | 0xf0000)) textures(); return true;
 }
 static D3D11_PRIMITIVE_TOPOLOGY topology(UINT t) { static const uint8_t m[] = { 0, 1, 2, 3, 4, 5, 4 }; static UINT last = ~0u; return (D3D11_PRIMITIVE_TOPOLOGY)m[t < 7 ? t : 0]; }
@@ -613,7 +646,7 @@ void Device9::draw_indexed(const uint32_t *p)
         std::vector<uint32_t> v(count * 3); size_t n = ib->copy.size() / ib->isize; auto at = [&](unsigned i) { i += start; return i >= n ? 0u : four ? ((uint32_t *)ib->copy.data())[i] : ((uint16_t *)ib->copy.data())[i]; }; for (unsigned i = 0; i < count; i++) { v[i * 3] = at(i + 1); v[i * 3 + 1] = at(i + 2); v[i * 3 + 2] = at(0); }
         unsigned off; ID3D11Buffer *b = up_room(up_ib, up_isize, up_iat, v.size() * 4, 4, D3D11_BIND_INDEX_BUFFER, v.data(), &off); if (!b) return; ctx->IASetIndexBuffer(b, F_(R32_UINT), off); ctx->DrawIndexed(count * 3, 0, base); dirty |= D_IB; return;
     }
-    if (dirty & D_IB) { ctx->IASetIndexBuffer(ib->b, four ? F_(R32_UINT) : F_(R16_UINT), 0); dirty &= ~D_IB; } unsigned n = instances(*this); if (n > 1 || (st[0].freq & D3DSTREAMSOURCE_INDEXEDDATA)) ctx->DrawIndexedInstanced(corners(type, count), n, start, base, 0); else ctx->DrawIndexed(corners(type, count), start, base);
+    if (dirty & D_IB) { if (ib->old) ib->clear(); ctx->IASetIndexBuffer(ib->b, four ? F_(R32_UINT) : F_(R16_UINT), ib->at); dirty &= ~D_IB; } unsigned n = instances(*this); if (n > 1 || (st[0].freq & D3DSTREAMSOURCE_INDEXEDDATA)) ctx->DrawIndexedInstanced(corners(type, count), n, start, base, 0); else ctx->DrawIndexed(corners(type, count), start, base);
 }
 void Device9::draw_up(const uint32_t *p, const uint8_t *data, size_t have)
 {
@@ -710,7 +743,7 @@ void Device9::put_buffer(const uint32_t *p, const uint8_t *data, size_t have)
 {
     Buf *b = (Buf *)get(p[0], T_BUF); unsigned off = p[1], n = p[2], how = p[3]; if (!b || n > have || off > b->size || n > b->size - off || !n) return; if (b->isize) memcpy(b->copy.data() + off, data, n); if (!b->b) return;
     size_t taken = n; if (b->dynamic) { D3D11_MAPPED_SUBRESOURCE m; bool whole = how == 1 || b->fresh; if (SUCCEEDED(ctx->Map(b->b, 0, whole ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) { memcpy((char *)m.pData + off, data, n); ctx->Unmap(b->b, 0); b->fresh = false; if (whole) taken = b->size; } }
-    else { D3D11_BOX x = { off, 0, 0, off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, off == 0 && n == b->size ? NULL : &x, data, n, n); } on_the_way(taken);
+    else { if (b->old && n != b->size) { b->clear(); taken += b->size; } b->old = false; D3D11_BOX x = { b->at + off, 0, 0, b->at + off + n, 1, 1 }; ctx->UpdateSubresource(b->b, 0, !b->in && n == b->size ? NULL : &x, data, n, n); } on_the_way(taken);
 }
 
 /* ---- Answers ---- */
@@ -811,7 +844,7 @@ bool Device9::run(const uint32_t *p, unsigned words, const uint8_t *data, size_t
         case X3D_C_DRAW_INDEXED: NEED(6) counts.draws++; draw_indexed(q); break;
         case X3D_C_DRAW_UP: NEED(7) counts.draws++; draw_up(q, d, dn); break;
         case X3D_C_NEW_TEXTURE: { NEED(9) Tex *t = new Tex; t->kind = q[1]; t->w = q[2]; t->h = q[3]; t->d = q[4]; t->levels = q[5]; t->usage = q[6]; t->f = format_of(q[7]); t->samples = q[8] >= 2 && q[8] <= 16 ? q[8] : 1; t->faces = t->kind == 1 ? 6 : 1; t->autogen = q[6] & D3DUSAGE_AUTOGENMIPMAP; if (!t->f || t->levels > 15 || !t->levels || t->w > 16384 || t->h > 16384 || t->d > 2048) { delete t; break; } add(q[0], t); t->make(); break; }
-        case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = room(b->size) ? dev->CreateBuffer(&x, NULL, &b->b) : E_OUTOFMEMORY; if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); else { counts.buffers++; counts.buffer_bytes += b->size; } add(q[0], b); break; }
+        case X3D_C_NEW_BUFFER: { NEED(5) if (q[2] > 1u << 28) break; Buf *b = new Buf; b->size = (q[2] + 3) & ~3; b->isize = q[1] ? q[4] : 0; b->dynamic = q[3] & D3DUSAGE_DYNAMIC; if (b->isize) b->copy.resize(b->size); D3D11_BUFFER_DESC x = { b->size, b->dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, q[1] ? (UINT)D3D11_BIND_INDEX_BUFFER : (UINT)D3D11_BIND_VERTEX_BUFFER, b->dynamic ? (UINT)D3D11_CPU_ACCESS_WRITE : 0 }; HRESULT hr = S_OK; if (!b->share()) { hr = room(b->size) ? dev->CreateBuffer(&x, NULL, &b->b) : E_OUTOFMEMORY; if (SUCCEEDED(hr)) counts.buffers_real++; } if (FAILED(hr)) ONCE("no buffer of %u bytes: 0x%lx", b->size, (unsigned long)hr); else { counts.buffers++; counts.buffer_bytes += b->size; } add(q[0], b); break; }
         case X3D_C_NEW_DECL: { NEED(1) Decl *x = new Decl; for (unsigned i = 0; i + 2 < n + 1 && i / 2 < 64; i += 2) { D3DVERTEXELEMENT9 e; memcpy(&e, q + 1 + i, 8); if (e.Stream > 15) continue; if (e.Usage == D3DDECLUSAGE_POSITIONT && !e.UsageIndex) x->flat = true; x->e.push_back(e); } x->serial = serial_of('l', x->e.data(), x->e.size() * sizeof(D3DVERTEXELEMENT9)); add(q[0], x); break; }
         case X3D_C_NEW_SHADER: { NEED(3) if (q[2] > dn / 4 || q[2] < 2) break; Program *x = new Program; x->pixel = q[1]; x->code.assign((const DWORD *)d, (const DWORD *)d + q[2]); x->serial = serial_of(q[1] ? 'p' : 'v', d, q[2] * 4); add(q[0], x); break; }
         case X3D_C_NEW_QUERY: { NEED(2) Question *x = new Question; x->t = (D3DQUERYTYPE)q[1]; add(q[0], x); break; }
@@ -933,7 +966,7 @@ static void t_tidy(void)
 {
     if (!running || !devices.empty()) return;
     for (auto &v : all_vs) if (v.second) { drop(v.second->vs); drop(v.second->il); delete v.second; } for (auto &v : all_ps) if (v.second) { drop(v.second->ps); delete v.second; } for (auto &v : all_gs) if (v.second) { drop(v.second->gs); delete v.second; }
-    all_vs.clear(); all_ps.clear(); all_gs.clear();
+    all_vs.clear(); all_ps.clear(); all_gs.clear(); for (size_t i = shares.size(); i--;) if (!shares[i]->used) share_drop(shares[i]);
 }
 static void t_counts(X3DCounts *c) { counts.programs = programs_made; counts.kept = all_vs.size() + all_ps.size() + all_gs.size(); counts.programs_ms = programs_ms / 1000.0; *c = counts; counts.longest = 0; }
 static void t_hooks(void (*ready)(void), void (*text)(const char *), int (*memory)(uint32_t)) { x3dh_ready = ready; x3dh_say = text; x3dh_room = memory; }
