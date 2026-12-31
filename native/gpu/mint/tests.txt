@@ -1,5 +1,4 @@
-# a small picture: which of the two changes is good? both, only longer awake, only the others apart, old
-quick|560|tiny.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1|c
-quick|560|tiny.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1 UWP_PIN_OTHERS=0|c
-quick|560|tiny.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1 UWP_IDLE_MAX=200|c
-quick|560|tiny.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1 UWP_PIN_OTHERS=0 UWP_IDLE_MAX=200|c
+# the finished package of build 101: clicks, place of the picture, films with stored graphics programs
+turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|640|place.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|330|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=5 SC=1|c
