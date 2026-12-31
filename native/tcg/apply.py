@@ -15,7 +15,6 @@
   lazy      Flags and XMM/YMM registers stay in host registers across memory accesses; also fixes flags that were lost
             when the store of a SETcc instruction had a page fault.
   ahead     Flags are not stored if the next block overwrites them before anything reads them.
-  fixes     Errors of QEMU 10.0 itself that a program in the guest can run into.
   sha       SHA-1 and SHA-256 instructions run directly on the host CPU; string compares keep the other XMM registers.
   ras       Guest calls and returns use the host's return prediction: a return goes to the next block without a lookup.
   xlink     Direct jumps and calls to other guest pages are linked directly, with one compare to check the page.
@@ -110,7 +109,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "fixes", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

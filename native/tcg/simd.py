@@ -491,11 +491,11 @@ void update_mxcsr_status(CPUX86State *env)
 """),
 ("""void update_mxcsr_from_sse_status(CPUX86State *env)
 {
-    uint8_t flags = get_float_exception_flags(&env->sse_status);
+    int flags = get_float_exception_flags(&env->sse_status);
 """,
 """void update_mxcsr_from_sse_status(CPUX86State *env)
 {
-    uint8_t flags = get_float_exception_flags(&env->sse_status);
+    int flags = get_float_exception_flags(&env->sse_status);
 
     env->mxcsr |= env_cpu(env)->neg.host_fpcsr & 0x3f;
 """),

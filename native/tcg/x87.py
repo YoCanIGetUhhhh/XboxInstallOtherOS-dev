@@ -930,8 +930,7 @@ sub("target/i386/tcg/decode-new.c.inc", [(
 """#include "simd-host.c.inc"
 #include "mmx-host.c.inc"
 """), (
-"""    if (decode.e.special == X86_SPECIAL_MMX &&
-        !(s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA))) {
+"""    if (is_mmx(s, &decode.e)) {
         gen_helper_enter_mmx(tcg_env);
     }
 """,
@@ -942,8 +941,7 @@ sub("target/i386/tcg/decode-new.c.inc", [(
         gen_fpu_env(s);
     }
 
-    if (decode.e.special == X86_SPECIAL_MMX &&
-        !(s->prefix & (PREFIX_REPZ | PREFIX_REPNZ | PREFIX_DATA))) {
+    if (is_mmx(s, &decode.e)) {
         gen_helper_enter_mmx(tcg_env);
     }
 """)])

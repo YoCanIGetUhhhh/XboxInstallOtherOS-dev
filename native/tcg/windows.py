@@ -6,7 +6,9 @@
    the next block of code follows directly if no interrupt waits.
 2. With UWP_WINDOWS=1 (the app sets it for a machine for Windows) the virtual PC says that it is one, in the way that Windows
    knows from Hyper-V.  Windows does not end everything then because an interrupt came late ("relaxed timing"), and it tells the
-   virtual PC with which error it has stopped.  The log has the error and the drivers that were at work.
+   virtual PC with which error it has stopped.  The log has the error and the drivers that were at work.  It also gets a page with
+   which every program can work out the time from the time stamp counter: Windows asked the HPET before, a call of the system and
+   an access to a device each time.
 3. If a CPU does not leave a high level for 5 s, the log says in which driver it is.  (After 20 s Windows would stop with
    DPC_WATCHDOG_VIOLATION.)
 
@@ -66,7 +68,11 @@ sub("target/i386/helper.h", [("""DEF_HELPER_FLAGS_3(write_crN, TCG_CALL_NO_RWG, 
 """, """DEF_HELPER_FLAGS_3(write_crN, TCG_CALL_NO_RWG, void, env, int, tl)
 DEF_HELPER_FLAGS_2(write_cr8, TCG_CALL_NO_RWG, void, env, tl)
 """)])
-sub("target/i386/tcg/system/misc_helper.c", [("""void helper_wrmsr(CPUX86State *env)
+sub("target/i386/tcg/system/misc_helper.c", [("""#include "qemu/main-loop.h"
+""", """#include "qemu/main-loop.h"
+#include "qemu/lockable.h"
+#include "qemu/timer.h"
+"""), ("""void helper_wrmsr(CPUX86State *env)
 {
     uint64_t val;
 """, """void helper_write_cr8(CPUX86State *env, target_ulong val)
@@ -93,9 +99,61 @@ sub("target/i386/tcg/system/misc_helper.c", [("""void helper_wrmsr(CPUX86State *
  * ---- What Windows knows from Hyper-V ----
  *
  * Only a few things: who the system is, a page with the code for calls to the virtual PC (each call says that it is not known),
- * the number of the CPU, and the five numbers of a blue screen.
+ * the number of the CPU, the time, and the five numbers of a blue screen.
  */
-static uint64_t win_os, win_calls, win_error[5];
+static uint64_t win_os, win_calls, win_error[5], win_time_page;
+
+/*
+ * The time in steps of 100 ns: (time stamp counter * scale >> 64) + offset.  The scale is found when the page is set up, from the
+ * time that has gone by since Windows (its loader) asked for the first time; one microsecond more or less in some seconds is what a
+ * clock of a real PC has, too.
+ */
+static struct {
+    QemuMutex lock;
+    int64_t ticks, ns;
+    uint64_t hz, scale;
+    int64_t offset;
+} win_time;
+
+static void __attribute__((constructor)) windows_time_init(void)
+{
+    qemu_mutex_init(&win_time.lock);
+}
+
+void x86_windows_time_start(CPUX86State *env)
+{
+    if (!qatomic_read(&win_time.ns)) {
+        QEMU_LOCK_GUARD(&win_time.lock);
+        if (!win_time.ns) {
+            win_time.ticks = cpu_get_tsc(env);
+            qatomic_set(&win_time.ns, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+        }
+    }
+}
+
+static void windows_time_scale(CPUX86State *env)
+{
+    int64_t ticks, ns;
+
+    x86_windows_time_start(env);
+    QEMU_LOCK_GUARD(&win_time.lock);
+    if (win_time.scale) {
+        return;
+    }
+    do {
+        ticks = cpu_get_tsc(env) - win_time.ticks;
+        ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - win_time.ns;
+    } while (ns < NANOSECONDS_PER_SECOND / 2);     /* waits at the most half a second, once */
+    win_time.hz = (unsigned __int128)ticks * NANOSECONDS_PER_SECOND / ns;
+    win_time.scale = ((unsigned __int128)ns << 64) / ((unsigned __int128)ticks * 100);
+    win_time.offset = win_time.ns / 100 - (int64_t)(((unsigned __int128)win_time.ticks * win_time.scale) >> 64);
+}
+
+static uint64_t windows_time(CPUX86State *env)
+{
+    windows_time_scale(env);
+    return (uint64_t)(((unsigned __int128)(cpu_get_tsc(env) + env->tsc_adjust) * win_time.scale) >> 64) + win_time.offset;
+}
 
 static bool windows_wrmsr(CPUX86State *env, uint32_t reg, uint64_t val)
 {
@@ -109,6 +167,24 @@ static bool windows_wrmsr(CPUX86State *env, uint32_t reg, uint64_t val)
         win_calls = val;
         if ((val & 1) && win_os) {
             address_space_write(&address_space_memory, val & ~0xfffull, MEMTXATTRS_UNSPECIFIED, code, sizeof(code));
+        }
+        return true;
+    case 0x40000021:            /* HV_X64_MSR_REFERENCE_TSC */
+        win_time_page = val;
+        if (val & 1) {
+            struct {
+                uint32_t number, none;
+                uint64_t scale;
+                int64_t offset;
+            } page = { 0 };
+
+            windows_time_scale(env);
+            page.number = 1;
+            page.scale = win_time.scale;
+            page.offset = win_time.offset;
+            address_space_write(&address_space_memory, val & ~0xfffull, MEMTXATTRS_UNSPECIFIED, &page, sizeof(page));
+            fprintf(stderr, "Windows: it takes the time from the time stamp counter, %u.%03u MHz\\n", (unsigned)(win_time.hz / 1000000),
+                    (unsigned)(win_time.hz / 1000 % 1000));
         }
         return true;
     case 0x40000100 ... 0x40000104:     /* HV_X64_MSR_CRASH_P0 ... P4 */
@@ -135,6 +211,19 @@ static bool windows_rdmsr(CPUX86State *env, uint32_t reg, uint64_t *val)
         return true;
     case 0x40000002:            /* HV_X64_MSR_VP_INDEX */
         *val = env_cpu(env)->cpu_index;
+        return true;
+    case 0x40000020:            /* HV_X64_MSR_TIME_REF_COUNT */
+        *val = windows_time(env);
+        return true;
+    case 0x40000021:
+        *val = win_time_page;
+        return true;
+    case 0x40000022:            /* HV_X64_MSR_TSC_FREQUENCY */
+        windows_time_scale(env);
+        *val = win_time.hz;
+        return true;
+    case 0x40000023:            /* HV_X64_MSR_APIC_FREQUENCY: the timer counts nanoseconds */
+        *val = NANOSECONDS_PER_SECOND;
         return true;
     case 0x40000100 ... 0x40000104:
         *val = win_error[reg - 0x40000100];
@@ -218,6 +307,7 @@ sub("target/i386/cpu.h", [("""bool x86_quiet_interrupt(CPUState *cs, bool *taken
 /* This machine is for Windows: see native/tcg/windows.py */
 bool x86_for_windows(void);
 void x86_windows_stopped(CPUX86State *env, const uint64_t error[5]);
+void x86_windows_time_start(CPUX86State *env);
 """)])
 sub("target/i386/cpu.c", [("""void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
                    uint32_t *eax, uint32_t *ebx,
@@ -242,17 +332,19 @@ void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
 """), ("""    } else if (index >= 0x40000000) {
         limit = 0x40000001;
 """, """    } else if (index >= 0x40000000 && index <= 0x40000005 && x86_for_windows()) {
-        /* As "-cpu ...,hv_relaxed,hv_crash,hv_vpindex" with KVM */
+        /* As "-cpu ...,hv_relaxed,hv_crash,hv_vpindex,hv_time,hv_frequencies" with KVM */
         static const uint32_t say[6][4] = {
             { 0x40000005, 0x7263694d, 0x666f736f, 0x76482074 },     /* "Microsoft Hv" */
             { 0x31237648, 0, 0, 0 },                                /* "Hv#1" */
             { 0x3839, 0x000a0000, 0, 0 },                           /* the version */
-            { 1 << 5 | 1 << 6, 0, 0, 1 << 10 },                     /* there are: calls, numbers of CPUs, numbers of a blue screen */
+            /* there are: calls, numbers of CPUs, the time, how fast the clocks are, numbers of a blue screen */
+            { 1 << 5 | 1 << 6 | 1 << 1 | 1 << 9 | 1 << 11, 0, 0, 1 << 10 | 1 << 8 },
             { 1 << 5, 0xffffffff, 0, 0 },                           /* relaxed timing, please */
             { 64, 64, 0, 0 },                                       /* CPUs at the most */
         };
         const uint32_t *r = say[index - 0x40000000];
 
+        x86_windows_time_start(env);
         *eax = r[0];
         *ebx = r[1];
         *ecx = r[2];
