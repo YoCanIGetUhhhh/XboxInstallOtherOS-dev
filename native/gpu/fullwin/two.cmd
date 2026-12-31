@@ -4,7 +4,7 @@ echo %date% %time% second start >> log.txt
 schtasks /run /tn work0 >> log.txt 2>&1
 start "" powershell -NoProfile -ExecutionPolicy Bypass -File C:\work\work.ps1
 start "" stress.exe C:\work\s1 mix
-ping -n 1500 127.0.0.1 >nul
+ping -n 900 127.0.0.1 >nul
 echo %date% %time% a user >> log.txt
 net user test Qw-98765x /add >> log.txt 2>&1
 net user test >> log.txt 2>&1
