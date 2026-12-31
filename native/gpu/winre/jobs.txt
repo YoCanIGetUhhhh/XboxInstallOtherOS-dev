@@ -1,10 +1,6 @@
-# how often does it happen? name seconds engine CPUs VAR=value ...
-n1 900 normal 3 MODE=memory EVERY=20
-n2 900 normal 3 MODE=memory EVERY=20
-n3 900 normal 3 MODE=memory EVERY=20
-n4 900 normal 3 MODE=memory EVERY=20
-n5 900 normal 3 MODE=memory EVERY=20
-t1 900 turbo 3 MODE=memory EVERY=20
-t2 900 turbo 3 MODE=memory EVERY=20
-t3 900 turbo 3 MODE=memory EVERY=20
-t4 900 turbo 3 MODE=memory EVERY=20
+# the newest QEMU of MSYS2, without any change of ours
+m1 900 msys 3 MODE=memory EVERY=20
+m2 900 msys 3 MODE=memory EVERY=20
+m3 900 msys 3 MODE=memory EVERY=20
+m4 900 msys 3 MODE=memory EVERY=20
+m5 900 msys 3 MODE=memory EVERY=20

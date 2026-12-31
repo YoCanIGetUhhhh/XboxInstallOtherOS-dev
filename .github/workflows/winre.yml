@@ -63,5 +63,6 @@ jobs:
         run: cd test; ..\native\gpu\winre\make.ps1
       - name: Run it
         run: |
-          cd test; tr -d '\r' < ../native/gpu/winre/run.sh > run.sh
+          cd test; tr -d '\r' < ../native/gpu/winre/run.sh > run.sh; cp ../native/gpu/winre/qmpshots.py .
+          case "${{ matrix.job }}" in *" msys "*) for i in 1 2 3; do /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-qemu > pac.txt 2>&1 && break; sleep 10; done; tail -2 pac.txt; /c/msys64/ucrt64/bin/qemu-system-x86_64.exe --version;; esac
           IFS=';' read -ra J <<< "${{ matrix.job }}"; for j in "${J[@]}"; do bash run.sh $j; done
