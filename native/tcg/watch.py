@@ -27,7 +27,9 @@ And: if mmu_translate() had to find an address, the page tables were read a seco
 a right of the same page in between, the entry had the old rights and the note said "as in the page tables now", so each comparison let it
 stay: a page could still be written to or run.  For all systems, also Linux.  13 of 80 runs of wp.c with x=1 failed with build 104.)
 
-Only for Windows (UWP_WINDOWS=1).  UWP_WATCH=0 switches it off.
+NOT IN USE: only with UWP_WATCH=1 (and UWP_WINDOWS=1).  All tests of the tiny system pass, but the fuller Windows stopped with blue screens
+(PFN_LIST_CORRUPT, KERNEL_SECURITY_CHECK_FAILURE), had wrong results, and a change of programs took 80000 to 360000 ticks instead of 20000
+to 40000 (runs 53050073750 and 53050073728).  The two repairs below are always in use.
 """
 import sys
 
@@ -103,7 +105,7 @@ static void watch_first(void)
 {
     const char *s = getenv("UWP_WINDOWS"), *off = getenv("UWP_WATCH");
 
-    if (!watch_pages && s && s[0] == '1' && !(off && off[0] == '0')) {
+    if (!watch_pages && s && s[0] == '1' && off && off[0] == '1') {
         qemu_spin_init(&watch_lock);
         watch_pages = g_new0(WatchPage, WATCH_PAGES);
         tlb_watch_on = true;
