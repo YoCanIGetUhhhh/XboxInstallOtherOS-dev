@@ -32,7 +32,7 @@ Press 'Start *'; Start-Sleep 75; [Win]::SetForegroundWindow($hw) | Out-Null; [Wi
 [In]::Key(0x1B); [In]::Chord(0x11, 0x12, 0x54); Start-Sleep 14; [In]::Text('clear; wget -qO- 10.0.2.2:8000/w | sh'); [In]::Enter()
 for ($i = 0; $i -lt 42; $i++) { Start-Sleep 9; if ($i % 2 -eq 0 -or $i -gt 14) { Shot ("run{0:d2}" -f $i) }; $w = Get-Content web.txt -ErrorAction SilentlyContinue | Select-String 'GET /end'; if ($w) { break } }
 [Win]::Hot(0x51); Start-Sleep 25; [Win]::Hot(0x51); Start-Sleep 20; Shot 'end'
-Get-Content web.txt, web2.txt -ErrorAction SilentlyContinue | Select-Object -Last 6 | ForEach-Object { Say "web: $_" }
+Get-Content web.txt, web2.txt -ErrorAction SilentlyContinue | Select-String 'swap_|groups_|end' | Select-Object -Last 6 | ForEach-Object { Say "web: $_" }
 function Lines($f) { $h = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite'); $r = New-Object IO.StreamReader $h; $t = $r.ReadToEnd(); $r.Close(); $t -split "`n" }
 foreach ($f in 'checks.log', 'qemu-out.txt') { if (Test-Path "$ls\$f") { Say $f; Lines "$ls\$f" | Select-String 'game:|traight|libraries for|settings for|rror|x3d|ready|egl:|memory: \d+ of|extra room|XBOXSWAP|disk:' | Select-Object -First 90 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(300, $l.Length))) } } }
 Stop-Process -Id $web.Id
