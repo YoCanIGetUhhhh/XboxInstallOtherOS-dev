@@ -1,15 +1,13 @@
 """Gets a Linux kernel with a built-in virtio disk driver (Ubuntu 24.04's generic kernel): get_kernel.py out mirror suite
 Needs the zstd program (part of the MSYS2 tools)."""
-import hashlib, io, lzma, re, subprocess, sys, tarfile, urllib.request
+import hashlib, io, lzma, re, subprocess, sys, tarfile
 out, mirror, suite = sys.argv[1:4]
 def get(u):
-    for n in range(4):
-        try:
-            with urllib.request.urlopen(u, timeout=180) as r:
-                return r.read()
-        except Exception as e:
-            err = e
-    sys.exit("download failed: %s (%s)" % (u, err))
+    # with curl: see make_deb_initrd.py
+    r = subprocess.run(["curl", "-fsSL", "--retry", "6", "--retry-delay", "10", "--retry-all-errors", "--max-time", "600", u], stdout=subprocess.PIPE)
+    if r.returncode:
+        sys.exit("download failed: %s (curl: %d)" % (u, r.returncode))
+    return r.stdout
 idx = {}
 for comp in ("main",):
     for b in lzma.decompress(get("%s/dists/%s/%s/binary-amd64/Packages.xz" % (mirror, suite, comp))).decode().split("\n\n"):

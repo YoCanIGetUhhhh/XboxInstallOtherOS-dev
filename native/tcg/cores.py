@@ -28,7 +28,7 @@ def sub(path, pairs):
 
 # 1. the rounds of the main thread
 s = open(ROOT + "util/main-loop.c").read()
-for a, b in (("    uwp_main_busy = 0;\n", "    uwp_main_busy = 0;\n    uwp_main_wall += cpu_get_host_ticks() - uwp_main_since;\n"),
+for a, b in (("    uwp_main_busy = 0;\n", "    uwp_main_busy = 0;\n    uwp_main_wall += uwp_main_since ? cpu_get_host_ticks() - uwp_main_since : 0;\n"),
              ("    uwp_main_busy = 1;\n", "    uwp_main_busy = 1;\n    uwp_main_since = cpu_get_host_ticks();\n"),
              ("volatile int uwp_main_busy;\n", "volatile int uwp_main_busy;\nuint64_t uwp_main_wall, uwp_main_since;\n")):
     n = s.count(a)
@@ -129,8 +129,13 @@ UWPThreadName uwp_thread_names[64];
 void uwp_thread_named(unsigned id, const char *name)
 {
     static unsigned n;
-    UWPThreadName *t = &uwp_thread_names[qatomic_fetch_inc(&n) % ARRAY_SIZE(uwp_thread_names)];
+    UWPThreadName *t;
 
+    /* These come and go all the time, there would soon be no other name left. */
+    if (name && !strcmp(name, "worker")) {
+        return;
+    }
+    t = &uwp_thread_names[qatomic_fetch_inc(&n) % ARRAY_SIZE(uwp_thread_names)];
     t->id = 0;
     snprintf(t->name, sizeof(t->name), "%s", name ? name : "?");
     qatomic_store_release(&t->id, id);
@@ -248,6 +253,8 @@ static void cpu_threads_line(bool print)
                 snprintf(name, sizeof(name), "main thread");
             } else if (id == uwp_page_id) {
                 snprintf(name, sizeof(name), "the app's page");
+            } else if (id == uwp_gpu_id) {
+                snprintf(name, sizeof(name), "graphics thread");
             } else {
                 WITH_RCU_READ_LOCK_GUARD() {
                     CPU_FOREACH(cs) {

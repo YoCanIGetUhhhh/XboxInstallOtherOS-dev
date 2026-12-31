@@ -11,6 +11,9 @@
 - One call of Windows for one request.  Linux reads into pages that lie anywhere in its memory, and each of these pieces of
   4 KB was a call of its own.  And they all went by a handle that does one thing at a time, so a flush or a slow read held
   up everything else.  See raw_co_rw().
+- The thread of the disks hears from Windows itself that a request has ended (raw_arrived()).  Before, a thread of the pool
+  waited for each one and then told it: two threads had to be woken for each request, and on the Xbox that takes much longer
+  than the disk (0.5 to 2 ms in place of 0.14).  While requests are on their way, it looks around for a moment before it sleeps.
 """
 
 def patch(path, old, new, what):
@@ -316,6 +319,8 @@ typedef struct RawWork {
     HANDLE h, event;
     DWORD done, error;
     uint8_t *data;
+    Coroutine *co;
+    struct RawWork *next;       /* in BDRVRawState.on_way */
 } RawWork;
 
 static RawWork *raw_spare[RAW_SPARE];
@@ -385,22 +390,94 @@ static int raw_wait_worker(void *opaque)
     return 0;
 }
 
-/* w->done and w->error say what has happened.  True if it had to wait. */
-static bool coroutine_fn raw_co_piece(RawWork *w, void *p, DWORD len, int64_t at, bool write)
+static bool raw_ended(RawWork *w)
 {
+    return (DWORD)qatomic_read(&w->ov.Internal) != STATUS_PENDING;
+}
+
+/* In the thread that has started them: some requests have ended */
+static void raw_arrived(EventNotifier *e)
+{
+    BDRVRawState *s = container_of(e, BDRVRawState, arrived);
+    RawWork **p = &s->on_way, *w, *ready = NULL, **last = &ready;
+
+    event_notifier_test_and_clear(e);
+    while ((w = *p)) {
+        if (raw_ended(w)) {
+            *p = w->next;
+            w->next = NULL;
+            *last = w;
+            last = &w->next;
+        } else {
+            p = &w->next;
+        }
+    }
+    while ((w = ready)) {
+        ready = w->next;
+        s->arrived_ctx->uwp_soon--;
+        raw_wait_worker(w);
+        aio_co_wake(w->co);
+    }
+}
+
+/* Each call of ReadFile and WriteFile takes the mark of the event away, also if it was there for another request */
+static void raw_look_again(BDRVRawState *s)
+{
+    for (RawWork *w = s->on_way; w; w = w->next) {
+        if (raw_ended(w)) {
+            event_notifier_set(&s->arrived);
+            break;
+        }
+    }
+}
+
+/* Only for the threads of disks: in the main thread it stays as it was */
+static void raw_arrived_on(BDRVRawState *s, AioContext *ctx)
+{
+    if (s->arrived_ok && ctx != qemu_get_aio_context()) {
+        s->arrived_ctx = ctx;
+        aio_set_event_notifier(ctx, &s->arrived, raw_arrived, NULL, NULL);
+    }
+}
+
+static void raw_arrived_off(BDRVRawState *s)
+{
+    if (s->arrived_ctx) {
+        assert(!s->on_way);
+        aio_set_event_notifier(s->arrived_ctx, &s->arrived, NULL, NULL, NULL);
+        s->arrived_ctx = NULL;
+    }
+}
+
+/* w->done and w->error say what has happened.  True if it had to wait. */
+static bool coroutine_fn raw_co_piece(BDRVRawState *s, RawWork *w, void *p, DWORD len, int64_t at, bool write)
+{
+    const bool here = s->arrived_ctx && qemu_get_current_aio_context() == s->arrived_ctx;
+
     memset(&w->ov, 0, sizeof(w->ov));
-    w->ov.hEvent = w->event;
+    w->ov.hEvent = here ? event_notifier_get_handle(&s->arrived) : w->event;
     w->ov.Offset = at;
     w->ov.OffsetHigh = at >> 32;
     w->done = 0;
     w->error = 0;
     if (write ? WriteFile(w->h, p, len, NULL, &w->ov) : ReadFile(w->h, p, len, NULL, &w->ov)) {
         raw_wait_worker(w);
+        raw_look_again(s);
         return false;
     }
     w->error = GetLastError();
     if (w->error != ERROR_IO_PENDING) {
+        raw_look_again(s);
         return false;
+    }
+    if (here) {
+        w->co = qemu_coroutine_self();
+        w->next = s->on_way;
+        s->on_way = w;
+        s->arrived_ctx->uwp_soon++;
+        raw_look_again(s);
+        qemu_coroutine_yield();
+        return true;
     }
     thread_pool_submit_co(raw_wait_worker, w);
     return true;
@@ -427,7 +504,7 @@ static int coroutine_fn raw_co_rw(BlockDriverState *bs, int64_t offset, int64_t 
         if (write && !single) {
             qemu_iovec_to_buf(qiov, done, p, n);
         }
-        waited |= raw_co_piece(w, p, n, offset + done, write);
+        waited |= raw_co_piece(s, w, p, n, offset + done, write);
         if (!write && !single) {
             qemu_iovec_from_buf(qiov, done, p, w->done);
         }
@@ -481,6 +558,10 @@ patch(p, """typedef struct BDRVRawState {
 """, """typedef struct BDRVRawState {
     HANDLE hfile;
     HANDLE hio;             /* UWP: for reads and writes, see raw_co_rw() */
+    EventNotifier arrived;  /* UWP: one of these requests has ended, see raw_arrived() */
+    bool arrived_ok;
+    AioContext *arrived_ctx;
+    struct RawWork *on_way;
 """, "one call for one request, field")
 patch(p, """typedef struct BDRVRawReopenState {
     HANDLE hfile;
@@ -501,6 +582,52 @@ patch(p, """    if (!use_aio && (flags & BDRV_O_RDWR) && (flags & BDRV_O_UNMAP))
     if (!use_aio && (flags & BDRV_O_RDWR) && (flags & BDRV_O_UNMAP)) {
         DWORD n = 0;
 """, "one call for one request, open")
+patch(p, """static void raw_detach_aio_context(BlockDriverState *bs)
+{
+    BDRVRawState *s = bs->opaque;
+
+""", """static void raw_arrived_on(BDRVRawState *s, AioContext *ctx);
+static void raw_arrived_off(BDRVRawState *s);
+
+static void raw_detach_aio_context(BlockDriverState *bs)
+{
+    BDRVRawState *s = bs->opaque;
+
+    raw_arrived_off(s);
+""", "requests end in the thread of the disks, detach")
+patch(p, """                                   AioContext *new_context)
+{
+    BDRVRawState *s = bs->opaque;
+
+""", """                                   AioContext *new_context)
+{
+    BDRVRawState *s = bs->opaque;
+
+    raw_arrived_on(s, new_context);
+""", "requests end in the thread of the disks, attach")
+patch(p, """    /* When extending regular files, we get zeros from the OS */
+    bs->supported_truncate_flags = BDRV_REQ_ZERO_WRITE;
+""", """    /* UWP_DISK_POOL=1: a thread of the pool waits for each request, as before */
+    s->arrived_ok = !getenv("UWP_DISK_POOL") && !event_notifier_init(&s->arrived, false);
+    raw_arrived_on(s, bdrv_get_aio_context(bs));
+
+    /* When extending regular files, we get zeros from the OS */
+    bs->supported_truncate_flags = BDRV_REQ_ZERO_WRITE;
+""", "requests end in the thread of the disks, open")
+patch(p, """static void raw_close(BlockDriverState *bs)
+{
+    BDRVRawState *s = bs->opaque;
+
+""", """static void raw_close(BlockDriverState *bs)
+{
+    BDRVRawState *s = bs->opaque;
+
+    raw_arrived_off(s);
+    if (s->arrived_ok) {
+        event_notifier_cleanup(&s->arrived);
+        s->arrived_ok = false;
+    }
+""", "requests end in the thread of the disks, close")
 patch(p, """    CloseHandle(s->hfile);
     if (s->sparse) {
 """, """    CloseHandle(s->hfile);
@@ -538,3 +665,48 @@ patch(p, """        CloseHandle(rs->hfile);
 
     g_free(rs);
 """, "one call for one request, not opened again")
+
+# ---- a request that ends soon: the thread looks around for a moment, that is shorter than to sleep and to be woken
+p = "qemu-src/include/block/aio.h"
+patch(p, """    EventNotifier notifier;
+""", """    EventNotifier notifier;
+
+    /* UWP: requests that Windows will soon have done (block/file-win32.c); only for the thread of this context */
+    unsigned uwp_soon;
+""", "requests that end soon")
+p = "qemu-src/util/aio-win32.c"
+patch(p, """bool aio_poll(AioContext *ctx, bool blocking)
+{
+""", """#define AIO_LOOK_NS     (300 * SCALE_US)
+
+static DWORD aio_wait(AioContext *ctx, unsigned count, HANDLE *events, int timeout)
+{
+    if (timeout && ctx->uwp_soon) {
+        int64_t start = get_clock();
+
+        do {
+            DWORD ret = WaitForMultipleObjects(count, events, FALSE, 0);
+
+            if (ret != WAIT_TIMEOUT) {
+                return ret;
+            }
+            for (int i = 0; i < 20; i++) {
+                cpu_relax();
+            }
+        } while (get_clock() - start < AIO_LOOK_NS);
+    }
+    return WaitForMultipleObjects(count, events, FALSE, timeout);
+}
+
+bool aio_poll(AioContext *ctx, bool blocking)
+{
+""", "a look around before the thread sleeps")
+patch(p, """        ret = WaitForMultipleObjects(count, events, FALSE, timeout);
+        if (blocking) {
+""", """        ret = aio_wait(ctx, count, events, timeout);
+        if (blocking) {
+""", "a look around before the thread sleeps, call")
+s = open(p).read()
+if '#include "qemu/processor.h"' not in s:
+    s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n#include "qemu/processor.h"\n#include "qemu/timer.h"\n', 1)
+    open(p, "w").write(s)
