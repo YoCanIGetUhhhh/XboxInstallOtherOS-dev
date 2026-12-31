@@ -11,9 +11,9 @@ Nearly none of these pages has ever been used by the other programs.  Now a tabl
 17 bits of its number) which address spaces have it, and only those are told.  If a page is gone from a table, its mark goes, too,
 unless there is another page with the same lowest bits: in the table both would be at the same place.
 
-Also: entries that nobody uses have to go at some time, so a sixteenth of them was forgotten with each 20th comparison.  Windows
-compares 35000 to 70000 times per second (Linux a hundred times less), so all addresses were thrown away 15 times per second and
-looked up again.  Now a sixteenth goes at most each 30 ms.
+(Entries that nobody uses have to go at some time, a sixteenth of them with each 20th comparison: see reach.py.  "At most each 30 ms" was
+tried here and is worse: Windows compares 25000 to 40000 times per second, with 5000 entries instead of 2000 each time, 40000 ticks
+instead of 20000.  There were 30 % less addresses to look up, but that saved only a fifth of what the comparisons took.)
 """
 import sys
 
@@ -292,25 +292,6 @@ sub("accel/tcg/cputlb.c", [("""    k = (tb_jc_private_slots >> slot) & 1 ? &cs->
         }
     } else {
         k = tlb_code_global(cpu, page) ? &cs->kernel_code : &cs->session_code;
-    }
-""")])
-
-sub("accel/tcg/cputlb.c", [("""    uint16_t round;             /* see tlb_recheck_locked() */
-""", """    uint16_t round;             /* see tlb_recheck_locked() */
-    uint16_t turn;
-    int64_t turned;
-"""), ("""#define TLB_TURN 20
-""", """#define TLB_TURN 20
-#define TLB_TURN_TICKS 100000000        /* and not more often than this: 27 to 45 ms */
-"""), ("""    unsigned round = cpu->neg.tlb.c.ctxs->cur->round++;
-    uint64_t turn = round % TLB_TURN ? 0 : 0xfull << 4 * (round / TLB_TURN % 16);
-""", """    CPUTLBContext *cur = cpu->neg.tlb.c.ctxs->cur;
-    unsigned round = cur->round++;
-    uint64_t turn = 0;
-
-    if (round % TLB_TURN == 0 && cpu_get_host_ticks() - cur->turned > TLB_TURN_TICKS) {
-        turn = 0xfull << 4 * (cur->turn++ % 16);
-        cur->turned = cpu_get_host_ticks();
     }
 """)])
 
