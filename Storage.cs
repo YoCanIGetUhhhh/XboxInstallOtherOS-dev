@@ -210,6 +210,7 @@ namespace XboxVmHost
                 bytes[m.Slot] = 0;
                 where[disk] = m.Slot;
                 where[dir + "\\vmstate" + sfx + ".bin"] = m.Slot;
+                where[dir + "\\vmstate" + sfx + ".swap"] = m.Slot;
                 where[Local("media" + sfx + ".img")] = m.Slot;
             }
             for (int area = 0; area < (dev ? 2 : 1); area++)

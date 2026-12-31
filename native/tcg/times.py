@@ -488,6 +488,8 @@ static void cpu_programs_line(void)
 
 #ifdef _WIN32
 void uwp_x3d_line(void);        /* ui/uwp-x3d.c, see native/x3d */
+void uwp_disk_line(void);       /* block/file-win32.c, see native/patch_qemu_disk.py */
+void uwp_linux_memory_line(void);   /* hw/virtio/virtio-balloon.c, see native/patch_qemu_memory.py */
 #endif
 
 /* What the programs give to the graphics card and read back, for each picture on the screen */
@@ -612,6 +614,59 @@ static void cpu_net_line(double secs)
 }
 #endif
 
+/*
+ * Waits for 2 to 6 ms, never the same time: Sleep() ends with a tick of the clock of Windows, and with these ticks come the
+ * timer interrupts of the guest, so Linux was seen at work six times as often as it is.
+ */
+static void cpu_times_sleep(uint32_t r)
+{
+#ifdef _WIN32
+    static HANDLE timer;
+    static bool tried;
+    LARGE_INTEGER due = { .QuadPart = -(int64_t)(20000 + (r >> 8) % 40000) };
+
+    if (!tried) {
+        tried = true;
+        timer = CreateWaitableTimerExW(NULL, NULL, 2 /* high resolution */, TIMER_ALL_ACCESS);
+    }
+    if (timer && SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE) && WaitForSingleObject(timer, 50) == WAIT_OBJECT_0) {
+        return;
+    }
+#endif
+    g_usleep(2000 + (r >> 8) % 4000);
+}
+
+static void cpu_times_pause(void)
+{
+    static uint32_t r = 1;
+
+    r = r * 1103515245 + 12345;
+    cpu_times_sleep(r);
+}
+
+/*
+ * Now and then (15 times a second) the CPUs are looked at.  Windows wakes everybody at its own ticks, on the Xbox every 2 ms
+ * and also with the exact timer: also the thread that brings the timer interrupts.  Right after a tick Linux would always be
+ * found in the middle of one, so a part of the time to the next tick has to pass first.
+ */
+static bool cpu_times_look(void)
+{
+    static uint32_t r = 1;
+    static int wait;
+    int64_t until;
+
+    if (--wait > 0) {
+        return false;
+    }
+    r = r * 1103515245 + 12345;
+    wait = 12 + (r >> 8) % 9;
+    until = get_clock() + (r >> 11) % 2000000;
+    while (get_clock() < until) {
+        cpu_relax();
+    }
+    return true;
+}
+
 static void *cpu_times_thread(void *opaque)
 {
     static CPUWhere main_does[CPU_WHERES], gpu_does[CPU_WHERES], lock_of[CPU_WHERES], main_lock[CPU_WHERES];
@@ -630,7 +685,11 @@ static void *cpu_times_thread(void *opaque)
         const void *fn;
         int line;
 
-        g_usleep(4000);
+        cpu_times_pause();
+        /* each time */
+        if (!cpu_times_look()) {
+            continue;
+        }
         in = uwp_main_in;
         fn = uwp_main_fn;
         file = uwp_bql_file;
@@ -698,6 +757,8 @@ static void *cpu_times_thread(void *opaque)
                 cpu_moved_line(&last, &now);
 #ifdef _WIN32
                 uwp_x3d_line();
+                uwp_disk_line();
+                uwp_linux_memory_line();
 #endif
                 cpu_programs_line();
             }
@@ -713,6 +774,10 @@ static void *cpu_times_thread(void *opaque)
 #endif
     cpu_where_line("last minute, the graphics thread did", gpu_does);
     cpu_where_line("last minute, its drawing commands", gl_does);
+#ifdef _WIN32
+    uwp_disk_line();
+    uwp_linux_memory_line();
+#endif
     cpu_programs_line();
     rcu_unregister_thread();
     return NULL;

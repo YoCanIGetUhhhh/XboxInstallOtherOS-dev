@@ -48,6 +48,13 @@ int uwp_memory_wanted(void);
 extern void (*uwp_memory_kick)(void);
 /* One line for the log */
 const char *uwp_memory_text(char *buf, size_t size);
+/* 32 MB that nobody uses, for a moment without any memory.  Use: true if it was there.  Fill: for later.  Any thread. */
+bool uwp_memory_reserve_use(void);
+void uwp_memory_reserve_fill(void);
+#ifdef _WIN32
+/* Memory for a part of a table that has its addresses already.  Without it the app ends: this takes the reserve, then it waits.  Any thread. */
+bool uwp_memory_commit(void *p, size_t size);
+#endif
 
 /* Pages of the guest that are not in use.  With the lock of all devices. */
 bool uwp_ram_lend(RAMBlock *rb, ram_addr_t offset);
@@ -198,6 +205,66 @@ int uwp_memory_wanted(void)
     return qatomic_xchg(&memory_want, 0);
 }
 
+/* ---- For bad times ---- */
+
+#define MEMORY_RESERVE (32 * MiB)
+static void *memory_reserve;
+
+bool uwp_memory_reserve_use(void)
+{
+    void *p = qatomic_xchg(&memory_reserve, NULL);
+    char text[80];
+
+    if (!p) {
+        return false;
+    }
+#ifdef _WIN32
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    g_free(p);
+#endif
+    fprintf(stderr, "memory: the reserve is in use (%s)\n", uwp_memory_text(text, sizeof(text)));
+    fflush(stderr);
+    return true;
+}
+
+void uwp_memory_reserve_fill(void)
+{
+    void *p;
+
+    if (qatomic_read(&memory_reserve)) {
+        return;
+    }
+#ifdef _WIN32
+    p = VirtualAlloc(NULL, MEMORY_RESERVE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+#else
+    p = g_try_malloc(MEMORY_RESERVE);
+#endif
+    if (p && qatomic_cmpxchg(&memory_reserve, NULL, p)) {
+#ifdef _WIN32
+        VirtualFree(p, 0, MEM_RELEASE);
+#else
+        g_free(p);
+#endif
+    }
+}
+
+#ifdef _WIN32
+bool uwp_memory_commit(void *p, size_t size)
+{
+    for (int wait = 0; !VirtualAlloc(p, size, MEM_COMMIT, PAGE_READWRITE); wait++) {
+        if (wait == 300) {
+            return false;
+        }
+        if (!uwp_memory_reserve_use()) {
+            uwp_memory_want(200);
+            Sleep(10);
+        }
+    }
+    return true;
+}
+#endif
+
 /* ---- Pages of the guest that are not in use ---- */
 
 static RAMBlock *lent_block;
@@ -249,6 +316,9 @@ static bool lent_back(unsigned long n, bool wait)
         qemu_mutex_unlock(&lent_lock);
         if (ok || !wait || i == 500) {
             break;
+        }
+        if (uwp_memory_reserve_use()) {
+            continue;
         }
         uwp_memory_want(200);
         g_usleep(10 * 1000);
@@ -476,11 +546,13 @@ patch(B, """static void virtio_balloon_device_realize(DeviceState *dev, Error **
  */
 #define VALVE_LOW   320     /* less is left: Linux gives something */
 #define VALVE_GOAL  480     /* ... until this is left */
-#define VALVE_HIGH  800     /* more is left: Linux gets something back */
+#define VALVE_HIGH  640     /* more is left: Linux gets something back */
 #define VALVE_MS    250
 
 static QEMUTimer *valve_timer;
 static bool valve_loaded;
+/* The thread of the graphics card gives back what Direct3D only keeps for later; NULL: there is none.  See patch_qemu_x3d.py */
+void (*uwp_graphics_trim)(void);
 
 static void valve_kick(void)
 {
@@ -491,7 +563,7 @@ static void valve_tick(void *opaque)
 {
     VirtIOBalloon *s = VIRTIO_BALLOON(opaque);
     VirtIODevice *vdev = VIRTIO_DEVICE(s);
-    static int64_t wait_until, moved, said, rest_until;
+    static int64_t wait_until, moved, said, rest_until, trimmed = -100000;
     static int last_lent, said_want, lines;
     int64_t now = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
     int left = uwp_memory_left(), wanted = uwp_memory_wanted();
@@ -514,9 +586,25 @@ static void valve_tick(void *opaque)
     if (left == INT_MAX) {
         return;
     }
+    if (left < 40) {
+        uwp_memory_reserve_use();
+    } else if (left > VALVE_GOAL) {
+        uwp_memory_reserve_fill();
+    }
     if (lent != last_lent) {
         last_lent = lent;
         moved = now;
+    }
+    /*
+     * First what nobody needs: a game can leave some hundred MB in the heaps and in the reserves of Direct3D.
+     * Again from time to time, as long as Linux has to do without a part of its memory.
+     */
+    if (uwp_graphics_trim && now - trimmed > (left < VALVE_LOW + 32 ? 30000 : 60000) && (left < VALVE_LOW + 32 || lent)) {
+        trimmed = now;
+        uwp_graphics_trim();
+        if (left >= VALVE_LOW - 100 && !wanted) {
+            return;
+        }
     }
     /* What Linux has not given yet.  If it has nothing more, it is left alone for a while. */
     coming = want > lent ? want - lent : 0;
@@ -533,8 +621,8 @@ static void valve_tick(void *opaque)
             moved = now;
         }
     } else if (left > VALVE_HIGH && want > 0 && now > wait_until) {
-        want = MAX(want - MIN(QEMU_ALIGN_UP(left - VALVE_HIGH, 32), 64), 0);
-        wait_until = now + 2000;
+        want = MAX(want - MIN(QEMU_ALIGN_UP(left - VALVE_HIGH, 32), left > 1000 ? 128 : 64), 0);
+        wait_until = now + (left > 1000 ? 500 : 2000);
     }
     if (want != old) {
         virtio_balloon_to_target(s, (ram_addr_t)(ram - want) << 20);
@@ -545,6 +633,40 @@ static void valve_tick(void *opaque)
             said = now;
         }
     }
+}
+
+/*
+ * For the log, once a minute: how Linux is doing with its memory.  Its driver tells that every VALVE_ASK seconds.  Called from the
+ * thread that writes the times.
+ */
+#define VALVE_ASK   10
+
+static VirtIOBalloon *valve_balloon;
+
+void uwp_linux_memory_line(void);
+void uwp_linux_memory_line(void)
+{
+    static uint64_t last[3];
+    VirtIOBalloon *s = qatomic_read(&valve_balloon);
+    uint64_t now[3], v[4];
+
+    if (!s || s->stats[VIRTIO_BALLOON_S_MEMTOT] + 1 < 2) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        now[i] = s->stats[i == 0 ? VIRTIO_BALLOON_S_SWAP_IN : i == 1 ? VIRTIO_BALLOON_S_SWAP_OUT : VIRTIO_BALLOON_S_MAJFLT];
+        if (now[i] < last[i]) {
+            last[i] = 0;
+        }
+    }
+    v[0] = s->stats[VIRTIO_BALLOON_S_MEMFREE];
+    v[1] = s->stats[VIRTIO_BALLOON_S_MEMTOT];
+    v[2] = s->stats[VIRTIO_BALLOON_S_AVAIL];
+    v[3] = s->stats[VIRTIO_BALLOON_S_CACHES];
+    fprintf(stderr, "memory of Linux: %d of %d MB free, %d MB can be free, %d MB of files; %d MB came back from the swap file, "
+            "%d MB went there, %u times something had to be read first\\n", (int)(v[0] >> 20), (int)(v[1] >> 20), (int)(v[2] >> 20),
+            (int)(v[3] >> 20), (int)((now[0] - last[0]) >> 20), (int)((now[1] - last[1]) >> 20), (unsigned)(now[2] - last[2]));
+    memcpy(last, now, sizeof(last));
 }
 
 static void virtio_balloon_device_realize(DeviceState *dev, Error **errp)
@@ -560,6 +682,12 @@ patch(B, """    reset_stats(s);
     valve_timer = timer_new_ms(QEMU_CLOCK_REALTIME, valve_tick, s);
     timer_mod(valve_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + VALVE_MS);
     qatomic_set(&uwp_memory_kick, valve_kick);
+    if (!s->stats_timer) {
+        s->stats_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, balloon_stats_poll_cb, s);
+        s->stats_poll_interval = VALVE_ASK;
+        balloon_stats_change_timer(s, VALVE_ASK);
+    }
+    qatomic_set(&valve_balloon, s);
     fprintf(stderr, "memory valve: on%s\\n", uwp_memory_left() == INT_MAX ? ", but the limit of the app is not known" : "");
 }
 """, "the memory valve, start")
@@ -567,6 +695,7 @@ patch(B, """    qemu_unregister_resettable(OBJECT(dev));
     if (s->free_page_bh) {
 """, """    qemu_unregister_resettable(OBJECT(dev));
     qatomic_set(&uwp_memory_kick, NULL);
+    qatomic_set(&valve_balloon, NULL);
     timer_free(valve_timer);
     valve_timer = NULL;
     if (s->free_page_bh) {

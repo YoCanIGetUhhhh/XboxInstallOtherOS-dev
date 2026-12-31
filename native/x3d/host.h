@@ -10,6 +10,7 @@ extern "C" {
 typedef struct X3DBlock {       /* a piece of the stream, copied out of the memory of Linux */
     struct X3DBlock *next;
     uint32_t device, words, data_size, pictures;
+    uint32_t own;               /* 1: not from the heap, so that nothing of it is left behind */
     uint32_t *stream;           /* behind this structure */
     uint8_t *data;              /* data of the last command, lines without gaps */
 } X3DBlock;
@@ -44,10 +45,18 @@ int x3dh_pictures(X3DPicture *p, int most);
 #define X3D_MOST_WORDS (1u << 22)
 #define X3D_MOST_DATA  (1u << 28)
 #define X3D_NOTHING    0xffffffffu
+#define X3D_MANY       401                  /* a program that hears of more than 400 pieces waits before it sends more */
+#define X3D_MOST_WAITING (48u << 20)        /* and so it does if they have more bytes than this */
 typedef struct X3DCounts {      /* since the beginning, for the log */
     uint32_t pictures, draws, pieces, reads, programs;
     uint64_t bytes;
     double ms, longest, programs_ms;        /* longest: since the last time that somebody asked */
+    uint32_t textures, buffers, kept;       /* what there is now; kept: programs of the graphics card */
+    int64_t texture_bytes, buffer_bytes;
+    uint32_t way, way_ms;                   /* how many times and how long it waited until the graphics card had got the data */
+#define X3D_PARTS 5
+    float parts[X3D_PARTS];                 /* the longest piece, in ms: draws, new programs, new textures and buffers, their data, copies and pictures */
+    uint32_t buffers_real;                  /* so many buffers of the graphics card hold them, see Share in host.cpp */
 } X3DCounts;
 typedef struct X3DHost {
     uint32_t size;
@@ -65,14 +74,17 @@ typedef struct X3DHost {
     void (*forget)(uint32_t device);                            /* 0: all of them */
     int (*devices)(void);
     int (*pictures)(X3DPicture *p, int most, int64_t ms);       /* also forgets programs that have not called for a long time */
-    void (*hooks)(void (*ready)(void), void (*say)(const char *text));
+    void (*hooks)(void (*ready)(void), void (*say)(const char *text), int (*room)(uint32_t mb));
     const char *(*file)(uint32_t number, uint32_t *size);        /* the libraries for Linux, X3D_F_... */
     void (*counts)(X3DCounts *c);
+    void (*tidy)(void);                                         /* no program is left: gives back what was kept for the next one. In the thread of the graphics library */
 } X3DHost;
 typedef const X3DHost *(*X3DTableFn)(void);                     /* the only export of x3d.dll: x3dh_table */
 /* Tests: called when there is something new to show. Engine: call run() soon. */
 extern void (*x3dh_ready)(void);
 extern void (*x3dh_say)(const char *text);
+/* Is there memory for so many MB more?  Can wait for it.  0: no, do without. */
+extern int (*x3dh_room)(uint32_t mb);
 
 #ifdef __cplusplus
 }

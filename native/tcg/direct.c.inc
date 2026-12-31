@@ -58,6 +58,10 @@ enum {
     D_XXOR,
     D_X2G,
     D_G2X,
+    D_FLD,          /* x87, @imm: the instruction.  With memory that is read; that is written; without */
+    D_FST,
+    D_FREG,
+    D_FSW,          /* FNSTSW AX */
     /* The end of a block */
     D_JCC,
     D_JMP,
@@ -144,6 +148,7 @@ typedef struct DCtx {
     int nb_groups;
     /* RSP of the guest is its register + @rsp, see d_add_rsp() */
     int32_t rsp;
+    bool fpu;                   /* the x87 unit has the values of the guest */
     /* flags */
     uint8_t live;               /* needed from here on */
     uint8_t hv, ev;             /* they are in the register of the host; in memory */
@@ -283,6 +288,91 @@ static void d_operands(DCode *c, DInsn *i, bool store, int ot_reg, int ot_rm)
         i->dreg = reg;
         i->sreg = rm;
     }
+}
+
+/*
+ * x87: the instructions that x87-host.c.inc gives to the host as they are, but
+ * not those for flags (FCOMI, FCMOV), the control word or 10 bytes.
+ */
+static bool d_x87_op(DInsn *i, int b, int reg, int rm)
+{
+    static const uint8_t size[4] = { MO_32, MO_32, MO_64, MO_16 };
+    int op = (b & 7) << 3 | reg;
+
+    if (i->mem) {
+        i->ot = size[op >> 4];
+        i->kind = D_FLD;
+        switch (op) {
+        case 0x00 ... 0x07: case 0x10 ... 0x17:             /* arithmetic */
+        case 0x20 ... 0x27: case 0x30 ... 0x37:
+        case 0x08: case 0x18: case 0x28: case 0x38:         /* fld, fild */
+            break;
+        case 0x3d:                                          /* fild m64 */
+            i->ot = MO_64;
+            break;
+        case 0x3f:                                          /* fistp m64 */
+            i->ot = MO_64;
+            i->kind = D_FST;
+            break;
+        case 0x0f: case 0x2f:                               /* fnstcw, fnstsw */
+            i->ot = MO_16;
+            i->kind = D_FST;
+            break;
+        case 0x0a: case 0x0b:                               /* fst, fstp */
+        case 0x19: case 0x1a: case 0x1b:                    /* fisttp, fist, fistp */
+        case 0x29: case 0x2a: case 0x2b:
+        case 0x39: case 0x3a: case 0x3b:
+            i->kind = D_FST;
+            break;
+        default:
+            return false;
+        }
+        i->mem_dst = i->kind == D_FST;
+        i->imm = b | FPM_REG(reg) | (i->mem_dst ? FPM_STORE : 0);
+        return true;
+    }
+
+    i->kind = D_FREG;
+    i->imm = b | (0xc0 | reg << 3 | rm) << 8;
+    switch (op) {
+    case 0x00 ... 0x07:                                     /* fxxx st, sti */
+    case 0x20: case 0x21: case 0x24 ... 0x27:               /* fxxx sti, st */
+    case 0x30: case 0x31: case 0x34 ... 0x37:               /* fxxxp sti, st */
+    case 0x08: case 0x09:                                   /* fld, fxch */
+    case 0x0e: case 0x0f:                                   /* transcendental... */
+    case 0x28: case 0x2a: case 0x2b: case 0x2c: case 0x2d:  /* ffree fst fstp fucom fucomp */
+        return true;
+    case 0x0c:                                              /* fchs fabs ftst fxam */
+        return rm == 0 || rm == 1 || rm == 4 || rm == 5;
+    case 0x0d:                                              /* constants */
+        return rm != 7;
+    case 0x15:                                              /* fucompp */
+    case 0x33:                                              /* fcompp */
+        return rm == 1;
+    case 0x3c:
+        i->kind = D_FSW;
+        i->ot = MO_16;
+        i->dreg = 0;
+        return rm == 0;
+    default:
+        return false;
+    }
+}
+
+/* An instruction that stores the place of the last x87 instruction, which is not known after blocks of this file */
+static bool d_x87_env(const uint8_t *p, int avail)
+{
+    if (avail > 1 && p[0] == 0x9b) {
+        p++;
+        avail--;
+    }
+    if (avail < 3) {
+        return true;            /* cannot be seen from here */
+    }
+    if (p[0] == 0x0f) {
+        return p[1] == 0xae;
+    }
+    return (p[0] == 0xd9 || p[0] == 0xdd) && p[1] < 0xc0 && ((p[1] >> 3) & 7) == 6;
 }
 
 /*
@@ -881,6 +971,22 @@ static int d_decode(const TCGDirect *d, int page_ofs, const uint8_t *p, int avai
         }
         /* The others would be another instruction. */
         if (prefix && i->kind != D_NOP && i->kind != D_BITS && (i->kind < D_XLD || i->kind > D_G2X)) {
+            return 0;
+        }
+        break;
+
+    case 0x9b:                  /* FWAIT: nothing to wait for, all exceptions are masked */
+        if (!d->fpu) {
+            return 0;
+        }
+        i->kind = D_NOP;
+        break;
+    case 0xd8 ... 0xdf:
+        if (!d->fpu || data16) {
+            return 0;
+        }
+        reg = d_modrm(&c, i, &rm) & 7;
+        if (!d_x87_op(i, b, reg, rm & 7)) {
             return 0;
         }
         break;
@@ -1660,7 +1766,7 @@ static void d_load_flags(DCtx *c, uint8_t m)
 /* Does this instruction change the flags of the host although it does not set those of the guest? */
 static inline bool d_breaks_flags(const DInsn *i)
 {
-    return i->nb_acc || i->kind == D_CDQ || i->kind == D_MULDIV || (i->base == D_RIP && !have_bmi2);
+    return i->nb_acc || i->kind == D_FREG || i->kind == D_FSW || i->kind == D_CDQ || i->kind == D_MULDIV || (i->base == D_RIP && !have_bmi2);
 }
 
 /*
@@ -1686,7 +1792,7 @@ static bool d_flags_stay(DCtx *c, int k, uint8_t left, bool *reads)
     if (reads) {
         *reads = r;
     }
-    return left != 0;
+    return k < c->nb ? left != 0 : (left & c->insn[c->nb - 1].need) != 0;
 }
 
 /* The flags of instruction @i, which is the current one: is it worth to keep its operands? */
@@ -2587,6 +2693,13 @@ static void d_test(DCtx *c, const DInsn *i)
             d_new_flags(c, i, DK_NONE, 0, 0, 0);
             return;
         }
+    } else if (!keep && i->has_imm && i->dreg == D_AH && c->cur && i[-1].kind == D_FSW) {
+        /* A comparison of the x87 unit: FNSTSW AX has just put it into the same register of the host. */
+        tcg_out8(s, OPC_GRP3_Eb);
+        tcg_out8(s, 0xc0 | EXT3_TESTi << 3 | 4);
+        tcg_out8(s, i->imm);
+        d_new_flags(c, i, DK_NONE, 0, 0, 0);
+        return;
     } else {
         r = d_use_ot(c, i->dreg, i->ot);
         if (!i->has_imm) {
@@ -3482,6 +3595,41 @@ static void d_vector(DCtx *c, const DInsn *i)
     }
 }
 
+static void d_x87(DCtx *c, const DInsn *i)
+{
+    TCGContext *s = c->s;
+    DAddr a = { 0 };
+    DHost h;
+
+    if (i->mem) {
+        a = d_address(c, i);
+    }
+    if (!c->fpu) {
+        d_clobber(c);
+        tcg_out_x86_fpu_check(s, c->e->fpu_host, FPU_TO_HOST);
+        c->fpu = true;
+    }
+    switch (i->kind) {
+    case D_FREG:
+        tcg_out16(s, i->imm);
+        break;
+    case D_FSW:
+        d_take(c, TCG_REG_RAX);
+        tcg_out16(s, 0xe0df);
+        tcg_out_modrm(s, OPC_MOVL_EvGv + P_DATA16, TCG_REG_RAX, d_pin[0]);
+        d_set(c, 0);
+        break;
+    default:
+        h = d_access(c, i, 0, a, i->ot, TCG_TYPE_I64, i->kind == D_FLD, i->kind == D_FST, -1);
+        if (h.l) {
+            h.l->fpu_insn = i->imm;
+        }
+        tcg_out_x86_fpm(s, i->imm, h.reg, h.index, h.ofs);
+        d_done(c, &h);
+        break;
+    }
+}
+
 /* ------------------------------------------------------------------------------------------------------------------- */
 /* The end of a block                                                                                                  */
 /* ------------------------------------------------------------------------------------------------------------------- */
@@ -3835,6 +3983,9 @@ static void d_insn(DCtx *c, const DInsn *i)
     case D_XLD ... D_G2X:
         d_vector(c, i);
         break;
+    case D_FLD ... D_FSW:
+        d_x87(c, i);
+        break;
     case D_JCC:
         d_jcc(c, i);
         break;
@@ -3893,7 +4044,7 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
     uint64_t pc = d->pc, page = d->pc & s->page_mask;
     int avail = -(pc | s->page_mask), max = MIN(d->max_insns, D_MAX_INSNS), nb = 0, r;
     uint8_t need, made = 0, before = 0;
-    bool ends = false, dead_next = false, dead_to = false, no_hold = false;
+    bool ends = false, dead_next = false, dead_to = false, no_hold = false, x87 = false;
     const DInsn *last;
     DCtx ctx, *c = &ctx;
 
@@ -3902,8 +4053,12 @@ int tcg_direct_gen(TCGContext *s, const TCGDirect *d)
         int len = d_decode(d, pc - page, d->code + (pc - d->pc), avail, i);
 
         if (!len) {
+            if (x87 && d_x87_env(d->code + (pc - d->pc), avail)) {
+                return 0;
+            }
             break;
         }
+        x87 |= i->kind >= D_FLD && i->kind <= D_FSW;
         i->ofs = pc - page;
         nb++;
         pc += len;

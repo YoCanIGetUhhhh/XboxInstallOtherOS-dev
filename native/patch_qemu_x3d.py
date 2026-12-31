@@ -120,6 +120,62 @@ void egl_x3d_step(void);        /* ui/egl-headless.c */
 #endif
 """, "the names")
 
+# When memory is short, Direct3D gives back its reserves: see valve_tick() in patch_qemu_memory.py
+patch(f, "        if (!gpu.fn && !gpu.ctrl && !gpu.cursor && (!next || now < next)) {\n",
+      "        if (!gpu.fn && !gpu.ctrl && !gpu.cursor && !gpu.trim && (!next || now < next)) {\n", "a request for memory")
+patch(f, """        } else if (gpu.cursor) {
+            gpu.cursor = false;
+            virtio_gpu_handle_cursor(vdev, g->cursor_vq);
+        } else if (gpu.x3d && now""", """#ifdef _WIN32
+        } else if (gpu.trim) {
+            static int shown;
+            char before[80], after[80];
+            int had;
+
+            gpu.trim = false;
+            bql_unlock();
+            uwp_memory_text(before, sizeof(before));
+            had = uwp_memory_left();
+            uwp_d3d_trim();
+            if (uwp_memory_left() - had >= 16 || ++shown <= 8) {
+                info_report("graphics: gave back what it kept for later, %s, before: %s", uwp_memory_text(after, sizeof(after)), before);
+            }
+            bql_lock();
+#endif
+        } else if (gpu.cursor) {
+            gpu.cursor = false;
+            virtio_gpu_handle_cursor(vdev, g->cursor_vq);
+        } else if (gpu.x3d && now""", "the work for it")
+patch(f, """/* Programs that draw straight have handed something over, or want to be asked again after this time.  From any thread. */
+""", """/* With the lock of all devices */
+static void G_GNUC_UNUSED gpu_thread_trim(void)
+{
+    if (gpu.on) {
+        gpu.trim = true;
+        qemu_cond_signal(&gpu.wake);
+    }
+}
+
+/* Programs that draw straight have handed something over, or want to be asked again after this time.  From any thread. */
+""", "the way to ask for it")
+patch(f, "    int64_t x3d;                /* when programs that draw straight have work, 0: they have none */\n",
+      "    int64_t x3d;                /* when programs that draw straight have work, 0: they have none */\n    bool trim;                  /* memory is short */\n", "the flag for it")
+patch(f, "static __thread bool gpu_self;\n", """static __thread bool gpu_self;
+extern void (*uwp_graphics_trim)(void);     /* hw/virtio/virtio-balloon.c */
+void uwp_d3d_trim(void);                    /* native/uwp_d3d.c */
+static void gpu_thread_trim(void);
+""", "its name")
+patch(f, "    gpu.on = true;\n", """    gpu.on = true;
+#ifdef _WIN32
+    uwp_graphics_trim = gpu_thread_trim;
+#endif
+""", "who does it")
+s = open(R + f, encoding="utf-8").read()
+for i in ('#include "system/uwp-memory.h"\n', '#include "qemu/error-report.h"\n'):
+    if i not in s:
+        s = s.replace('#include "qemu/osdep.h"\n', '#include "qemu/osdep.h"\n' + i, 1)
+open(R + f, "w", encoding="utf-8", newline="\n").write(s)
+
 # The picture
 f = "ui/egl-headless.c"
 patch(f, "extern volatile int uwp_snap_req;\n", '#include "ui/uwp-x3d.h"\nextern volatile int uwp_snap_req;\n', "the names for the screen")

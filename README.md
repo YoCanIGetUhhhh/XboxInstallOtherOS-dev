@@ -75,7 +75,7 @@ Windows games with **Direct3D 9** hand their pictures straight to the graphics c
 
 Games with Direct3D 8 and DirectDraw go through Wine and OpenGL. Direct3D 10 and 11 need Vulkan, which only the processor can draw here, so such games are slow, but they work. `PROTON_USE_WINED3D=1` is not needed any more, and Direct3D 11 does not work with it.
 
-If a Windows game closes by itself, the log of the app has lines that begin with `game:`. They say which program it was, what picture it wanted and where the error was.
+If a Windows game closes by itself, the log of the app has lines that begin with `game:`. They say which program it was, when it started and ended and with which code, which libraries it did not find, what picture it wanted and where the error was.
 
 - **Did you add the two `MESA_..._OVERRIDE` lines from an older version of this page?** Take them out again, because old games with 256 colours are drawn wrong with them. Paste this line into a Terminal and restart Linux:
   ```
@@ -113,7 +113,7 @@ If a Windows game closes by itself, the log of the app has lines that begin with
 - GPU drawing (Virgl through ANGLE) is experimental, see **GPU mode** above. Without it there is no GPU acceleration. The emulated CPU stays slow, so only light or old 3D is realistic.
 - If the app will not open after a GPU session, delete `qemu-out.txt`, `checks.log`, `crash.txt`, `running.flag` and `screen.cfg` in LocalState with the Device Portal file explorer (your virtual disk is not touched).
 - The Linux network card can change name when virtual devices change (for example `ens3` becomes `ens4`). If the network stops working after changing settings, look at `ip a` and fix the name in `/etc/network/interfaces`.
-- The Xbox gives an app 5 GB of memory for everything together, so four CPUs or very large RAM settings can still crash the app. When the 5 GB are nearly full, Linux gives some of its memory back for a while (Settings > **Memory safety valve**, ON by default).
+- The Xbox gives an app 5 GB of memory for everything together, so four CPUs or very large RAM settings can still crash the app. When the 5 GB are nearly full, Linux gives some of its memory back for a while (Settings > **Memory safety valve**, ON by default). A game that loads a lot at once waits until there is room, and shortly after the last Windows game has ended its memory goes back.
 - A disk file only takes the space that Linux has written to. `sudo fstrim -av` inside Linux gives the space of deleted files back to the Xbox. When the storage of the app is full, Linux pauses until you delete something in LocalState.
 
 ## Build it yourself

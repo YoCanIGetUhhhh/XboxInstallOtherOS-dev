@@ -11,8 +11,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11_1.h>
+#include <d3d11sdklayers.h>
 #include <dxgi1_4.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static const IID UWP_IID_IDXGIDevice    = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 static const IID UWP_IID_IDXGIDevice3   = {0x6007896c, 0x3244, 0x4afd, {0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23}};
@@ -53,6 +55,50 @@ __declspec(dllexport) void qemu_dll_set_panel_size(int w, int h, float sx, float
 const char *uwp_d3d_error(void) { return g_err; }
 int uwp_d3d_width(void) { return g_pw; }
 int uwp_d3d_height(void) { return g_ph; }
+
+/* Only for tests (UWP_D3D_DEBUG=1, on a PC with the "Graphics Tools" of Windows): what Direct3D itself finds wrong in the way it is
+   used.  A real graphics card may show nothing at all where the software one of the test machine still shows a picture. */
+static DWORD WINAPI uwp_d3d_debug_thread(void *arg)
+{
+    static struct { int id; unsigned n; } seen[64];
+    ID3D11InfoQueue *q = arg;
+    int kinds = 0, k;
+    for (unsigned round = 1; ; round++) {
+        UINT64 n = ID3D11InfoQueue_GetNumStoredMessages(q);
+        for (UINT64 i = 0; i < n; i++) {
+            SIZE_T len = 0;
+            D3D11_MESSAGE *m;
+            if (FAILED(ID3D11InfoQueue_GetMessage(q, i, NULL, &len)) || !(m = malloc(len))) continue;
+            if (SUCCEEDED(ID3D11InfoQueue_GetMessage(q, i, m, &len)) && m->Severity <= D3D11_MESSAGE_SEVERITY_WARNING) {
+                for (k = 0; k < kinds && seen[k].id != (int)m->ID; k++) ;
+                if (k == kinds && k < 64) seen[kinds++].id = m->ID;
+                if (k < 64 && seen[k].n++ < 4)
+                    fprintf(stderr, "d3d: %s %d: %.*s\n", m->Severity == D3D11_MESSAGE_SEVERITY_WARNING ? "warning" : "FAULT", (int)m->ID,
+                            (int)(m->DescriptionByteLength > 700 ? 700 : m->DescriptionByteLength), m->pDescription);
+            }
+            free(m);
+        }
+        ID3D11InfoQueue_ClearStoredMessages(q);
+        if (round % 150 == 0) {
+            fprintf(stderr, "d3d: messages so far:");
+            for (k = 0; k < kinds; k++) fprintf(stderr, " %d: %u times;", seen[k].id, seen[k].n);
+            fprintf(stderr, "\n");
+        }
+        Sleep(200);
+    }
+    return 0;
+}
+
+void uwp_d3d_debug(void *d3d11_device)
+{
+    static const IID queue = {0x6543dbb6, 0x1b48, 0x42f5, {0xab, 0x82, 0xe9, 0x7e, 0xc7, 0x43, 0x26, 0xf6}};
+    ID3D11InfoQueue *q = NULL;
+    HRESULT hr = ID3D11Device_QueryInterface((ID3D11Device *)d3d11_device, &queue, (void **)&q);
+    fprintf(stderr, "d3d: messages of Direct3D's own checks: %s (0x%08lx)\n", SUCCEEDED(hr) && q ? "on" : "not there", (unsigned long)hr);
+    if (FAILED(hr) || !q) return;
+    ID3D11InfoQueue_SetMessageCountLimit(q, 20000);
+    CloseHandle(CreateThread(NULL, 0, uwp_d3d_debug_thread, q, 0, NULL));
+}
 
 /* Lines for the log: what would be possible if Direct3D games were handed over to the graphics card without the detour
    through OpenGL?  That needs a second Direct3D 11 device and pictures that both devices can use. */
@@ -188,6 +234,91 @@ static void uwp_d3d_look(ID3D11Device *a, IDXGIAdapter *adapter)
     if (b) ID3D11Device_Release(b);
 }
 
+/* The heaps of this program and of its libraries: malloc, new, the driver of the graphics card.  What was given back in small
+   pieces stays with the heap until somebody asks. */
+typedef struct { DWORD cb; SIZE_T allocated, committed, reserved, most; } UwpHeap;
+static BOOL (WINAPI *g_heap_set)(HANDLE, int, PVOID, SIZE_T);
+static DWORD (WINAPI *g_heap_all)(DWORD, PHANDLE);
+static SIZE_T (WINAPI *g_heap_compact)(HANDLE, DWORD);
+static BOOL (WINAPI *g_heap_look)(HANDLE, DWORD, UwpHeap *);
+static BOOL (WINAPI *g_heap_ask)(HANDLE, int, PVOID, SIZE_T, PSIZE_T);
+
+static void uwp_heaps_find(void)
+{
+    static volatile LONG known;
+    HMODULE k;
+
+    if (known || !(k = GetModuleHandleW(L"kernelbase.dll"))) return;
+    g_heap_set = (void *)GetProcAddress(k, "HeapSetInformation");
+    g_heap_all = (void *)GetProcAddress(k, "GetProcessHeaps");
+    g_heap_compact = (void *)GetProcAddress(k, "HeapCompact");
+    g_heap_look = (void *)GetProcAddress(k, "HeapSummary");
+    g_heap_ask = (void *)GetProcAddress(k, "HeapQueryInformation");
+    InterlockedExchange(&known, 1);
+}
+
+/* The heaps that may be looked at from here.  Not those without a lock: they belong to one thread (and never have the front end for small
+   pieces, kind 2).  And only those that were there the last time, too: others may be gone at any moment. */
+static DWORD uwp_heaps(HANDLE *out, DWORD cap)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static HANDLE old[64];
+    static DWORD olds;
+    HANDLE now[64];
+    DWORD i, k, n, m = 0;
+
+    uwp_heaps_find();
+    if (!g_heap_all || !g_heap_ask) return 0;
+    AcquireSRWLockExclusive(&lock);
+    n = g_heap_all(64, now);
+    if (n > 64) n = 64;
+    for (i = 0; i < n; i++) {
+        ULONG kind = 0;
+        for (k = 0; k < olds && old[k] != now[i]; k++) { }
+        if (k == olds && now[i] != GetProcessHeap()) continue;
+        if (m < cap && g_heap_ask(now[i], 0 /* HeapCompatibilityInformation */, &kind, sizeof kind, NULL) && kind == 2) out[m++] = now[i];
+    }
+    CopyMemory(old, now, n * sizeof *now);
+    olds = n;
+    ReleaseSRWLockExclusive(&lock);
+    return m;
+}
+
+/* The heaps give back their empty parts. */
+static void uwp_heaps_trim(void)
+{
+    struct { DWORD version, flags; } o = { 1, 0 };
+    HANDLE h[64];
+    DWORD i, n;
+
+    uwp_heaps_find();
+    if (g_heap_set) g_heap_set(NULL, 3 /* HeapOptimizeResources */, &o, sizeof o);
+    n = g_heap_compact ? uwp_heaps(h, 64) : 0;
+    for (i = 0; i < n; i++) g_heap_compact(h[i], 0);
+}
+
+/* For the log: how much memory the heaps have, and how much of it is in use.  A look can take 20 ms.  Any thread. */
+int uwp_heaps_text(char *s, int cap)
+{
+    unsigned long long all = 0, used = 0, big = 0, big_used = 0;
+    HANDLE h[64];
+    DWORD i, n;
+
+    n = uwp_heaps(h, 64);
+    if (!n || !g_heap_look) return 0;
+    for (i = 0; i < n; i++) {
+        UwpHeap x;
+        ZeroMemory(&x, sizeof x);
+        x.cb = sizeof x;
+        if (!g_heap_look(h[i], 0, &x)) continue;
+        all += x.committed;
+        used += x.allocated;
+        if (x.committed > big) { big = x.committed; big_used = x.allocated; }
+    }
+    snprintf(s, cap, "%lu heaps have %llu MB, %llu MB of it in use (the largest %llu and %llu)", n, all >> 20, used >> 20, big >> 20, big_used >> 20);
+    return 1;
+}
+
 /* The device of the graphics library, for uwp_d3d_trim() */
 static ID3D11Device *g_dev;
 
@@ -205,6 +336,32 @@ void uwp_d3d_trim(void)
         IDXGIDevice3_Trim(d);
         IDXGIDevice3_Release(d);
     }
+    uwp_heaps_trim();
+}
+
+/* For the log: how many MB this app has from the graphics card, -1 if nobody knows.  Any thread. */
+int uwp_d3d_used(void)
+{
+    static IDXGIAdapter3 *ad;
+    static BOOL known;
+    DXGI_QUERY_VIDEO_MEMORY_INFO v;
+
+    if (!g_dev) return -1;
+    if (!known) {
+        IDXGIDevice *x = NULL;
+        IDXGIAdapter *a = NULL;
+        known = TRUE;
+        if (SUCCEEDED(ID3D11Device_QueryInterface(g_dev, &UWP_IID_IDXGIDevice, (void **)&x)) && x) {
+            if (SUCCEEDED(IDXGIDevice_GetAdapter(x, &a)) && a) {
+                IDXGIAdapter_QueryInterface(a, &UWP_IID_IDXGIAdapter3, (void **)&ad);
+                IDXGIAdapter_Release(a);
+            }
+            IDXGIDevice_Release(x);
+        }
+    }
+    ZeroMemory(&v, sizeof v);
+    if (!ad || FAILED(IDXGIAdapter3_QueryVideoMemoryInfo(ad, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &v))) return -1;
+    return (int)(v.CurrentUsage >> 20);
 }
 
 /* Returns the back buffer texture (ID3D11Texture2D*) or NULL. Called on QEMU's main loop thread. */

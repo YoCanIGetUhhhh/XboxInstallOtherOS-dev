@@ -11,6 +11,7 @@
 #include "qemu/timer.h"
 #include <math.h>
 #include "qemu/error-report.h"
+#include "system/uwp-memory.h"
 #include "ui/egl-helpers.h"
 #include "ui/uwp-x3d.h"
 #include "x3d-proto.h"
@@ -49,19 +50,45 @@ static struct Known {
 static unsigned turn;
 unsigned uwp_x3d_shown;                     /* pictures that came over the desktop, for the log */
 
+/*
+ * Where is the window really?  A program that does not listen while a film runs (Oblivion) still believes the place that it wished for,
+ * but the desktop has put the window somewhere else.  Then a strip of the certain colour stays free.  So the place is looked up in the
+ * picture of the desktop: a row and a column of the colour that are exactly as long as the window is wide and high.  This runs four times
+ * for each picture (once for each corner).  If other windows are in front, so that nothing fits, the program is believed.
+ */
 static const char vs_text[] =
     "#version 300 es\n"
-    "precision highp float;\n"
-    "uniform vec4 part; uniform vec2 size; out vec2 at;\n"
+    "precision highp float; precision highp int; precision highp sampler2D;\n"
+    "uniform sampler2D desk; uniform vec4 part; uniform vec2 size; uniform vec3 key; uniform int flip, full; out vec2 at; flat out vec2 off;\n"
+    "bool seen(ivec2 p) {\n"
+    "    if (p.x < 0 || p.y < 0 || p.x >= int(size.x) || p.y >= int(size.y)) return false;\n"
+    "    if (flip != 0) p.y = int(size.y) - 1 - p.y;\n"
+    "    vec3 c = texelFetch(desk, p, 0).rgb; float s = min(c.r / key.r, 1.0); vec3 d = abs(c - key * s);\n"
+    "    return s > 0.2 && max(d.x, max(d.y, d.z)) < (s > 0.995 ? 0.003 : 0.011);\n"
+    "}\n"
+    "vec2 look() {\n"
+    "    ivec4 r = ivec4(part); ivec2 n = r.zw - r.xy, c = r.xy + n / 2;\n"
+    "    if (full != 0 || n.x < 16 || n.y < 16) return vec2(0.0);\n"
+    "    if (seen(ivec2(r.x, c.y)) && !seen(ivec2(r.x - 1, c.y)) && seen(ivec2(r.z - 1, c.y)) && seen(ivec2(c.x, r.y)) && !seen(ivec2(c.x, r.y - 1)) && seen(ivec2(c.x, r.w - 1))) return vec2(0.0);\n"
+    "    for (int i = 0; i <= 48; i++) {\n"
+    "        if (i > 0) c = ivec2((vec2((i - 1) % 8, (i - 1) / 8) + 0.5) * size / vec2(8.0, 6.0));\n"
+    "        if (!seen(c)) continue;\n"
+    "        ivec2 a = c;\n"
+    "        while (c.x - a.x < n.x && seen(ivec2(a.x - 1, c.y))) a.x--;\n"
+    "        while (c.y - a.y < n.y && seen(ivec2(c.x, a.y - 1))) a.y--;\n"
+    "        if (seen(ivec2(a.x + n.x - 1, c.y)) && !seen(ivec2(a.x + n.x, c.y)) && seen(ivec2(c.x, a.y + n.y - 1)) && !seen(ivec2(c.x, a.y + n.y))) return vec2(a - r.xy);\n"
+    "    }\n"
+    "    return vec2(0.0);\n"
+    "}\n"
     "void main() {\n"
-    "    vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = mix(part.xy, part.zw, c);\n"
+    "    off = look(); vec2 c = vec2(gl_VertexID & 1, gl_VertexID >> 1); at = mix(part.xy, part.zw, c) + off;\n"
     "    gl_Position = vec4(at / size * 2.0 - 1.0, 0.0, 1.0);\n"
     "}\n";
 static const char fs_text[] =
     "#version 300 es\n"
     "precision highp float; precision highp int; precision highp sampler2D;\n"
     "uniform sampler2D desk, pic; uniform vec2 size; uniform vec4 area, from; uniform vec3 key; uniform int flip, full;\n"
-    "in vec2 at; out vec4 o;\n"
+    "in vec2 at; flat in vec2 off; out vec4 o;\n"
     /* How much of the picture is to be seen here: 0 nothing, less than 1 in the shadow of another window (the colour is only darker then) */
     "float seen(ivec2 p) {\n"
     "    if (flip != 0) p.y = int(size.y) - 1 - p.y;\n"
@@ -75,7 +102,7 @@ static const char fs_text[] =
     "        if (full == 0 || max(seen(p - ivec2(1, 0)), max(seen(p - ivec2(0, 1)), seen(p - ivec2(1, 1)))) == 0.0) discard;\n"
     "        s = 1.0;\n"
     "    }\n"
-    "    vec2 k = (at - area.xy) / (area.zw - area.xy);\n"
+    "    vec2 k = (at - off - area.xy) / (area.zw - area.xy);\n"
     "    o = vec4(k == clamp(k, 0.0, 1.0) ? texture(pic, mix(from.xy, from.zw, k)).rgb * s : vec3(0.0), 1.0);\n"
     "}\n";
 
@@ -87,6 +114,49 @@ void uwp_x3d_say(const char *text)
 void uwp_x3d_kick(void)
 {
     gpu_thread_x3d(0);
+}
+
+void uwp_d3d_trim(void);                    /* native/uwp_d3d.c */
+int uwp_heaps_text(char *s, int cap);
+
+/*
+ * A program wants a texture or a buffer of this size.  In the thread of the graphics card, without the lock of all devices.
+ * A game that comes into another area loads some hundred MB within a second.  When the memory of the app was full, the device
+ * of Direct3D was lost and the app ended.  So Linux is asked for memory in time, and the game waits until it is there.
+ */
+int uwp_x3d_room(uint32_t mb)
+{
+    static int64_t trimmed, tired;
+    static unsigned waited;
+    int need = MIN(mb, 1024), left = uwp_memory_left();
+    int64_t start, now;
+    char text[80];
+
+    if (left == INT_MAX || left > 280 + need) {
+        return 1;
+    }
+    uwp_memory_want(380 + need);
+    start = now = get_clock();
+    if (!trimmed || now - trimmed > 5 * NANOSECONDS_PER_SECOND) {
+        uwp_d3d_trim();
+        trimmed = get_clock();
+    }
+    if (now > tired) {
+        while (uwp_memory_left() < 200 + need && now - start < 2 * NANOSECONDS_PER_SECOND) {
+            g_usleep(4000);
+            now = get_clock();
+        }
+        if (now - start > 50 * SCALE_MS && (++waited <= 20 || !(waited & (waited - 1)))) {
+            info_report("straight drawing: waited %d ms for memory, number %u, %s", (int)((now - start) / SCALE_MS), waited,
+                        uwp_memory_text(text, sizeof(text)));
+        }
+    }
+    left = uwp_memory_left();
+    if (left < 200 + need) {
+        /* Linux has nothing more to give for now. */
+        tired = get_clock() + 3 * NANOSECONDS_PER_SECOND;
+    }
+    return left > 70 + need;
 }
 
 void *uwp_x3d_possible(void)
@@ -274,14 +344,57 @@ void uwp_x3d_over(egl_fb *out, egl_fb *desk, bool flip)
     eglMakeCurrent(qemu_egl_display, qemu_uwp_surface(ctx), qemu_uwp_surface(ctx), ctx);
 }
 
+/*
+ * After the last program has ended.  Direct3D and its driver keep the memory of textures and buffers for the next ones, on
+ * the Xbox about 1 GB after half an hour of a big game, and Linux and its browser had too little then.  They really delete
+ * them some pictures later, so this is done three times.  Returns when to come again, -1: nothing to do.
+ */
+static int tidy(const struct X3DHost *h)
+{
+    static bool had;
+    static int64_t next;
+    static int left;
+    char before[80], after[80], heaps[120];
+    int64_t now;
+
+    if (h->devices()) {
+        had = true;
+        next = 0;
+        return -1;
+    }
+    if (had) {
+        had = false;
+        left = 3;
+        next = get_clock() + NANOSECONDS_PER_SECOND;
+    }
+    if (!next) {
+        return -1;
+    }
+    now = get_clock();
+    if (now >= next) {
+        uwp_memory_text(before, sizeof(before));
+        if (left == 3 && uwp_heaps_text(heaps, sizeof(heaps))) {
+            info_report("straight drawing: the last program has ended, %s", heaps);
+        }
+        h->tidy();
+        uwp_d3d_trim();
+        info_report("straight drawing: tidied up after the last program, %s, before: %s", uwp_memory_text(after, sizeof(after)), before);
+        if (left == 1 && uwp_heaps_text(heaps, sizeof(heaps))) {
+            info_report("straight drawing: now %s", heaps);
+        }
+        next = --left ? now + 3 * NANOSECONDS_PER_SECOND : 0;
+    }
+    return next ? MAX((next - now) / SCALE_MS, 1) : -1;
+}
+
 /* Draws what the programs have handed over.  Returns when to come again (ms, -1: when there is something), *news: a new picture is there. */
 int uwp_x3d_work(bool *news)
 {
     const struct X3DHost *h = uwp_x3d_loaded();
-    int n = 0, ms = h ? h->run(6, &n) : -1;
+    int n = 0, ms = h ? h->run(6, &n) : -1, t = h && !failed ? tidy(h) : -1;
 
     *news = n;
-    return ms;
+    return ms < 0 ? t : t < 0 ? ms : MIN(ms, t);
 }
 
 /* For the log, once a minute: what the programs that draw straight have done meanwhile */
@@ -300,11 +413,18 @@ void uwp_x3d_line(void)
     h->counts(&c);
     if (c.pictures != last.pictures && then) {
         double n = c.pictures - last.pictures, s = (now - then) / 1e9;
+        char parts[160] = "";
 
+        if (c.longest >= 40) {
+            snprintf(parts, sizeof(parts), " (draws %.0f, new programs %.0f, new textures and buffers %.0f, their data %.0f, copies and pictures %.0f)",
+                     c.parts[0], c.parts[1], c.parts[2], c.parts[3], c.parts[4]);
+        }
         fprintf(stderr, "straight drawing: %.1f pictures/s, %.1f on the screen; for each one %.0f draws in %.1f pieces with %.3f MB, %.1f ms of work, "
-                "%.2f read back; %u new programs in %.0f ms; the longest piece %.0f ms\n", n / s, (uwp_x3d_shown - shown) / s, (c.draws - last.draws) / n,
+                "%.2f read back; %u new programs in %.0f ms; the longest piece %.0f ms%s; there are %u textures with %d MB, %u buffers with %d MB in "
+                "%u pieces of memory, %u programs; waited %u times until the graphics card had its data, %u ms\n", n / s, (uwp_x3d_shown - shown) / s, (c.draws - last.draws) / n,
                 (c.pieces - last.pieces) / n, (c.bytes - last.bytes) / n / 1048576, (c.ms - last.ms) / n, (c.reads - last.reads) / n,
-                c.programs - last.programs, c.programs_ms - last.programs_ms, c.longest);
+                c.programs - last.programs, c.programs_ms - last.programs_ms, c.longest, parts, c.textures, (int)(c.texture_bytes >> 20),
+                c.buffers, (int)(c.buffer_bytes >> 20), c.buffers_real, c.kept, c.way - last.way, c.way_ms - last.way_ms);
         fflush(stderr);
     }
     last = c;

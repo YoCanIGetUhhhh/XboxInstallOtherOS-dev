@@ -147,14 +147,15 @@ static void *cpu_times_thread(void *opaque)
                 } else if (names) {
                     cpu_task_look(cs);
                 }
-"""), ("""        if (uwp_main_busy) {
-            cpu_where_add(main_does, in, fn, 0, 1);
+"""), ("""        /* each time */
+        if (!cpu_times_look()) {
+            continue;
         }
-""", """        if (uwp_main_busy) {
-            cpu_where_add(main_does, in, fn, 0, 1);
+""", """        gpu = uwp_gpu_in;
+        if (uwp_main_busy) {
             run = uwp_main_seq == seq ? run + 1 : 1;
             seq = uwp_main_seq;
-            cpu_long_add(cpu_long_main, in, fn, run);
+            cpu_long_add(cpu_long_main, uwp_main_in, uwp_main_fn, run);
         } else {
             run = 0;
         }
@@ -175,7 +176,11 @@ static void *cpu_times_thread(void *opaque)
         }
         if (!uwp_gpu_open || uwp_gpu_done != gpu_done) {
             gpu_done = uwp_gpu_done;
-            gpu_since = now.clock;
+            gpu_since = get_clock();
+        }
+        cpu_answer_step(get_clock(), gpu != 0, uwp_main_busy);
+        if (!cpu_times_look() && !cpu_answer_from) {
+            continue;
         }
 """), ("""                cpu_programs_line();
                 cpu_memory_line();
@@ -187,6 +192,7 @@ static void *cpu_times_thread(void *opaque)
                 cpu_where_line("in this longest work", gl_long);
                 cpu_where_min = 50;
                 gl_long_n = 0;
+                cpu_answer_line();
                 cpu_task_line("the programs", now.steps - names_from);
                 if (now.clock - gpu_since > 3 * NANOSECONDS_PER_SECOND) {
                     fprintf(stderr, "graphics: %u commands have waited for %d s\\n", uwp_gpu_open,
@@ -201,6 +207,7 @@ static void *cpu_times_thread(void *opaque)
 """, """    cpu_programs_line();
     cpu_long_line(cpu_long_main, "main");
     cpu_long_line(cpu_long_gpu, "graphics");
+    cpu_answer_line();
     cpu_task_line("last minute, the programs", now.steps - names_from);
     cpu_memory_line();
     rcu_unregister_thread();
