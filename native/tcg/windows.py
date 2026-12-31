@@ -272,7 +272,7 @@ for old, new in (('#include "stands.c.inc"\n', '#include "stands.c.inc"\n#includ
 i = s.index("static void *cpu_times_thread(void *opaque)")
 s = s[:i] + "static void cpu_windows_look(void);\n\n" + s[i:]
 if '#include "hw/i386/apic.h"\n' not in s:
-    s = s.replace('#include "cpu.h"\n', '#include "cpu.h"\n#include "hw/i386/apic.h"\n', 1)
+    s = s.replace('#include "tcg/helper-tcg.h"\n', '#include "tcg/helper-tcg.h"\n#include "hw/i386/apic.h"\n', 1)
 open(ROOT + "target/i386/tcg/system/excp_helper.c", "w").write(s)
 open(ROOT + "target/i386/tcg/system/windows.c.inc", "w").write(open(os.path.join(HERE, "windows.c.inc")).read())
 print("windows: excp_helper.c OK")
