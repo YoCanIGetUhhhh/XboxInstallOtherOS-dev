@@ -1,0 +1,20 @@
+name: The Windows of the test machine in the engine
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/fullwin/**]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  look:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: native\gpu\fullwin\look.ps1
