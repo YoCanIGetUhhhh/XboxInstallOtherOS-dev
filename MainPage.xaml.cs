@@ -2488,6 +2488,14 @@ namespace XboxVmHost
                 _lastMemSample = DateTime.UtcNow;
                 try { File.AppendAllText(LogPath, "mem " + DateTime.Now.ToString("HH:mm:ss") + ": " + (Windows.System.MemoryManager.AppMemoryUsage / 1048576) + " MB of " + (Windows.System.MemoryManager.AppMemoryUsageLimit / 1048576) + " MB\n"); } catch { }
             }
+            if ((DateTime.UtcNow - _mouseCounted).TotalSeconds >= 60)
+            {
+                // For the log: how busy is the mouse?  Each of its movements costs time.
+                int raw = _dbgMouse - _mouseWas[0], win = _dbgPtr - _mouseWas[1], page = _dbgXaml - _mouseWas[2];
+                _mouseWas[0] = _dbgMouse; _mouseWas[1] = _dbgPtr; _mouseWas[2] = _dbgXaml;
+                _mouseCounted = DateTime.UtcNow;
+                if (raw + win + page > 0) { try { File.AppendAllText(LogPath, "Mouse " + DateTime.Now.ToString("HH:mm:ss") + ": " + raw + " movements in a minute, " + win + " places from the window, " + page + " from the page\n"); } catch { } }
+            }
             if (_debugOn)
             {
                 try { VmDebug.Text = "mouse  raw:" + _dbgMouse + "  window:" + _dbgPtr + "  page:" + _dbgXaml + "  type:" + _dbgType + "  keys:" + _dbgKeysSent; } catch { }
@@ -2545,6 +2553,8 @@ namespace XboxVmHost
 
         private string _dbgKey = "none yet";
         private int _dbgMouse;
+        private DateTime _mouseCounted;
+        private readonly int[] _mouseWas = new int[3];
         private int _dbgKeysSent;
 
         private int KeyNumberOf(VirtualKey vkey, CorePhysicalKeyStatus st)
