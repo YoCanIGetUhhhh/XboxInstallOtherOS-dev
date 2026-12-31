@@ -413,12 +413,17 @@ void uwp_x3d_line(void)
     h->counts(&c);
     if (c.pictures != last.pictures && then) {
         double n = c.pictures - last.pictures, s = (now - then) / 1e9;
+        char parts[160] = "";
 
+        if (c.longest >= 40) {
+            snprintf(parts, sizeof(parts), " (draws %.0f, new programs %.0f, new textures and buffers %.0f, their data %.0f, copies and pictures %.0f)",
+                     c.parts[0], c.parts[1], c.parts[2], c.parts[3], c.parts[4]);
+        }
         fprintf(stderr, "straight drawing: %.1f pictures/s, %.1f on the screen; for each one %.0f draws in %.1f pieces with %.3f MB, %.1f ms of work, "
-                "%.2f read back; %u new programs in %.0f ms; the longest piece %.0f ms; there are %u textures with %d MB, %u buffers with %d MB, "
+                "%.2f read back; %u new programs in %.0f ms; the longest piece %.0f ms%s; there are %u textures with %d MB, %u buffers with %d MB, "
                 "%u programs; waited %u times until the graphics card had its data, %u ms\n", n / s, (uwp_x3d_shown - shown) / s, (c.draws - last.draws) / n,
                 (c.pieces - last.pieces) / n, (c.bytes - last.bytes) / n / 1048576, (c.ms - last.ms) / n, (c.reads - last.reads) / n,
-                c.programs - last.programs, c.programs_ms - last.programs_ms, c.longest, c.textures, (int)(c.texture_bytes >> 20),
+                c.programs - last.programs, c.programs_ms - last.programs_ms, c.longest, parts, c.textures, (int)(c.texture_bytes >> 20),
                 c.buffers, (int)(c.buffer_bytes >> 20), c.kept, c.way - last.way, c.way_ms - last.way_ms);
         fflush(stderr);
     }

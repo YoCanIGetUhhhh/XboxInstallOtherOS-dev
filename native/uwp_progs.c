@@ -31,7 +31,7 @@ static int lock, lines;
 static struct Program {
     uint64_t memory;                            /* its page table, 0: free */
     int64_t since;
-    bool of_wine, young;
+    bool of_wine, young, often;
     char name[48];
     int libraries;
     struct { char name[26]; bool there; } library[LIBRARIES];
@@ -166,6 +166,26 @@ static void list(const struct Program *p, bool there, int most)
     }
 }
 
+/* How many times a program with this name has started: an installer can start a small one a hundred times */
+static unsigned times(const char *name)
+{
+    static struct {
+        char name[32];
+        unsigned n;
+    } seen[32];
+    static unsigned at;
+
+    for (int i = 0; i < ARRAY_SIZE(seen); i++) {
+        if (!g_ascii_strncasecmp(seen[i].name, name, sizeof(seen[i].name) - 1)) {
+            return ++seen[i].n;
+        }
+    }
+    pstrcpy(seen[at].name, sizeof(seen[at].name), name);
+    seen[at].n = 1;
+    at = (at + 1) % ARRAY_SIZE(seen);
+    return 1;
+}
+
 /* A program of Windows tells its name */
 static void begins(uint64_t memory, const char *name)
 {
@@ -190,7 +210,8 @@ static void begins(uint64_t memory, const char *name)
     if (!p->of_wine) {
         p->young = true;
         qatomic_inc(&uwp_progs_young);
-        if (lines++ < LINES) {
+        p->often = times(name) > 2;
+        if (!p->often && lines++ < LINES) {
             info_report("game: %s starts", p->name);
         }
     }
@@ -200,9 +221,9 @@ static void ends(struct Program *p, uint32_t code)
 {
     double s = (g_get_monotonic_time() - p->since) / 1e6;
 
-    if ((code || !p->of_wine) && lines++ < LINES) {
+    if ((code || (!p->of_wine && (!p->often || s > 60))) && lines++ < LINES) {
         info_report("game: %s has ended after %.1f s, code %x%s", p->name, s, code, meaning(code));
-        if (!p->of_wine && (code || s < 15)) {
+        if (!p->of_wine && !p->often && (code || s < 15)) {
             list(p, false, 24);
             list(p, true, 8);
         }
