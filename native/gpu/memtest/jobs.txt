@@ -1,7 +1,6 @@
-# name engine CPUs steps(thousands) first-seed last-seed VAR=value ...
-new quick 3 3000 200 239 UWP_WINDOWS=1
-newb quick 4 2000 240 279
-newc quick 3 3000 280 319 CPU=max,-3dnow,-3dnowext,-la57,-pku,-smap,-smep
-build turbo 3 3000 320 359 UWP_WINDOWS=1
-buildb turbo 4 2000 360 399 UWP_WINDOWS=1
-one quick 1 1 400 440
+# name engine CPUs steps(thousands) first-seed last-seed VAR=value ...   or: name int engine CPUs functions(thousands) us sets VAR=value ...
+ia int quick 3 400 60 31,32,33,34,35,36 UWP_WINDOWS=1
+ib int quick 3 400 30 37,38,39,40,41,42
+ic int turbo 4 300 60 31,32,33,34,35,36,37,38 UWP_WINDOWS=1
+id int turbo 2 400 20 39,40,41,42
+ie int old 3 400 60 31,32,33,34,35,36
