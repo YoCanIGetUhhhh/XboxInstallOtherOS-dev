@@ -1,4 +1,4 @@
-name: A Windows in the engine
+name: A small Windows in the engine
 on:
   push:
     branches: [gpu-test]
@@ -7,17 +7,59 @@ permissions:
   actions: read
   contents: read
 jobs:
-  look:
-    runs-on: windows-latest
-    timeout-minutes: 10
+  jobs:
+    runs-on: ubuntu-latest
+    outputs:
+      list: ${{ steps.l.outputs.list }}
     steps:
-      - name: Does this machine have the small Windows for repairs?
-        shell: powershell
+      - uses: actions/checkout@v4
+      - id: l
+        run: python3 -c "
+          import json;
+          print('list=' + json.dumps([l.strip() for l in open('native/gpu/winre/jobs.txt') if l.strip() and l[0] != '#']))" >> "$GITHUB_OUTPUT"
+  windows:
+    needs: jobs
+    runs-on: windows-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.jobs.outputs.list) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - run: cat native/gpu/winre/run.txt | tr -d '\r' | grep "=" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: package
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        if: env.ENGINE_RUN != ''
+        with:
+          name: qemudll-turbo
+          path: quick
+          run-id: ${{ env.ENGINE_RUN }}
+          github-token: ${{ github.token }}
+      - name: Unpack the package
         run: |
-          reagentc /info
-          Get-ChildItem C:\Windows\System32\Recovery -Force -ErrorAction SilentlyContinue | Format-Table Name, Length
-          Get-ChildItem C:\Recovery -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20 | Format-Table FullName, Length
-          Get-Partition | Format-Table DiskNumber, PartitionNumber, DriveLetter, Type, Size
-          Get-ChildItem C:\Windows\Boot\DVD\PCAT, C:\Windows\Boot\PCAT -Force -ErrorAction SilentlyContinue | Format-Table FullName, Length
-          Get-ChildItem C:\ -Recurse -Force -Include *.wim, *.sdi, *.iso -ErrorAction SilentlyContinue | Format-Table FullName, Length
-          [Environment]::OSVersion.VersionString; (Get-PSDrive C).Free / 1GB
+          python - <<'PYEOF'
+          import glob, os, zipfile
+          for f in glob.glob("package/**/*", recursive=True):
+              if os.path.splitext(f)[1].lower() not in (".appx", ".msix"): continue
+              z = zipfile.ZipFile(f)
+              for m in z.namelist():
+                  if m.lower().endswith(".dll") or m.startswith("pc-bios"): z.extract(m, "test/app")
+          PYEOF
+          [ -d quick ] && { cp quick/qemu.dll test/app/qemu_quick.dll; ls -l quick | head -5; }
+          cd test; gcc -O2 -static -o gpu_runner.exe ../native/gpu/gpu_runner.c -lgdi32; gcc -O2 -msse2 -mcx16 -static -s -o stress.exe ../native/gpu/winre/stress.c -lgdi32 -luser32 -lwinmm; python -m pip install -q pillow; ls -l *.exe; nproc
+      - name: The disk with the small Windows
+        shell: powershell
+        run: cd test; ..\native\gpu\winre\make.ps1
+      - name: Run it
+        run: |
+          cd test; tr -d '\r' < ../native/gpu/winre/run.sh > run.sh
+          J="${{ matrix.job }}"; bash run.sh $J
