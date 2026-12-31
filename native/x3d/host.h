@@ -56,6 +56,7 @@ typedef struct X3DCounts {      /* since the beginning, for the log */
     uint32_t way, way_ms;                   /* how many times and how long it waited until the graphics card had got the data */
 #define X3D_PARTS 5
     float parts[X3D_PARTS];                 /* the longest piece, in ms: draws, new programs, new textures and buffers, their data, copies and pictures */
+    uint32_t buffers_real;                  /* so many buffers of the graphics card hold them, see Share in host.cpp */
 } X3DCounts;
 typedef struct X3DHost {
     uint32_t size;
