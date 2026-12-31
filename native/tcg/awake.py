@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""awake.py <qemu-src> (after reasons.py): a virtual CPU without work stays awake longer if each one has a core of its own.
+"""awake.py <qemu-src> (after reasons.py): the log says how long it takes until a virtual CPU that slept runs again.
 
-A game asks Wine's server 50 to 100 times for each picture, and its threads wait for each other as often.  Such a question takes
-10 us if the other virtual CPU is awake, and 50 us and more if its thread has to be woken.  Up to now the threads looked around for
-200 us at the most, but there are 500 us between two questions.  Now it is 2 ms, if the host has two logical processors for each
-virtual CPU: the thread takes nothing away from others then.  (As before, that time only comes after pauses that were short.)
-UWP_IDLE_MAX=n: the longest time in microseconds.
-
-The log says how long it takes until a thread that slept runs again.
+A virtual CPU without work looks around for some for up to 200 us before its thread sleeps.  A game asks Wine's server 50 to 100
+times for each picture, and its threads wait for each other as often.  Such a question takes 10 us if the other virtual CPU is awake,
+and 50 us and more if its thread has to be woken.  UWP_IDLE_MAX=n: the longest time in microseconds.  With 2000 a question every
+0.4 ms was answered 20 us sooner on the test machines, but a game was 7 % slower there: the thread that looks around takes
+something away from the others on the same core.
 """
 import sys
 
@@ -42,13 +40,8 @@ static void idle_poll(""", """int64_t cpu_idle_poll_max(void)
 
     if (!most) {
         const char *e = getenv("UWP_IDLE_MAX");
-        CPUState *cpu;
-        int n = 0;
 
-        CPU_FOREACH(cpu) {
-            n++;
-        }
-        most = e && *e ? MAX(atoi(e), 50) * SCALE_US : g_get_num_processors() >= 2 * n ? 2 * SCALE_MS : IDLE_POLL_MAX;
+        most = e && *e ? MAX(atoi(e), 50) * SCALE_US : IDLE_POLL_MAX;
     }
     return most;
 }

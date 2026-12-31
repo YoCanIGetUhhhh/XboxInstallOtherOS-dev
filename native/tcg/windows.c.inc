@@ -1,0 +1,258 @@
+/*
+ * windows.c.inc - why has Windows stopped, and in which driver does a CPU hang?  For the log
+ *
+ * SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ * The memory of the guest is only read.  A driver is found from an address in it: its file is in memory from its first page on
+ * ("MZ"), and says how large it is and which name it had when it was made.  A value on a stack counts as "called from there"
+ * if it points into a driver and there is a call instruction before it.
+ */
+
+typedef struct WinDriver {
+    uint64_t base;
+    uint32_t size, names, nr_names, nr_funcs;       /* the names of its functions, for the kernel itself */
+    char name[40];
+    uint32_t *func, *name_at;
+    uint16_t *ord;
+} WinDriver;
+
+static bool win_read(CPUState *cs, uint64_t at, void *to, size_t len)
+{
+    return at + len > at && cpu_memory_rw_debug(cs, at, to, len, false) == 0;
+}
+
+/* The driver at this address.  The ones that were found stay in a list. */
+static WinDriver *win_driver(CPUState *cs, uint64_t pc)
+{
+    static WinDriver list[64];
+    static int n;
+    uint64_t b = pc & ~0xfffull;
+
+    if (pc >> 47 != 0x1ffff) {
+        return NULL;
+    }
+    for (int i = 0; i < MIN(n, ARRAY_SIZE(list)); i++) {
+        if (pc - list[i].base < list[i].size) {
+            return &list[i];
+        }
+    }
+    for (int k = 0; k < 16384; k++, b -= 4096) {
+        uint8_t h[64], pe[264], cv[24 + 60], dir[28 * 4];
+        uint32_t at, size;
+        WinDriver *d;
+
+        if (!win_read(cs, b, h, 64) || h[0] != 'M' || h[1] != 'Z') {
+            continue;
+        }
+        at = ldl_le_p(h + 0x3c);
+        if (at > 0xe00 || !win_read(cs, b + at, pe, sizeof(pe)) || ldl_le_p(pe) != 0x4550 || lduw_le_p(pe + 24) != 0x20b) {
+            continue;
+        }
+        size = ldl_le_p(pe + 24 + 56);
+        if (pc - b >= size) {
+            return NULL;
+        }
+        d = &list[n++ % ARRAY_SIZE(list)];
+        g_free(d->func);
+        g_free(d->name_at);
+        g_free(d->ord);
+        memset(d, 0, sizeof(*d));
+        d->base = b;
+        d->size = size;
+        snprintf(d->name, sizeof(d->name), "%" PRIx64, b);
+        /* "ataport.pdb" in the part for debuggers */
+        at = ldl_le_p(pe + 24 + 160);
+        if (at && at < size && win_read(cs, b + at, dir, MIN(sizeof(dir), MAX(28, ldl_le_p(pe + 24 + 164) / 28 * 28)))) {
+            for (int i = 0; i < MIN(4, ldl_le_p(pe + 24 + 164) / 28); i++) {
+                if (ldl_le_p(dir + 28 * i + 12) == 2 && win_read(cs, b + ldl_le_p(dir + 28 * i + 20), cv, sizeof(cv)) && !memcmp(cv, "RSDS", 4)) {
+                    char *p;
+
+                    snprintf(d->name, sizeof(d->name), "%.39s", (char *)cv + 24);
+                    p = strstr(d->name, ".pdb");
+                    if (p) {
+                        *p = 0;
+                    }
+                }
+            }
+        }
+        at = ldl_le_p(pe + 24 + 112);
+        if (at && at < size && win_read(cs, b + at, dir, 40)) {
+            d->nr_funcs = MIN(ldl_le_p(dir + 20), 20000);
+            d->nr_names = MIN(ldl_le_p(dir + 24), 20000);
+            d->func = g_new0(uint32_t, d->nr_funcs + 1);
+            d->name_at = g_new0(uint32_t, d->nr_names + 1);
+            d->ord = g_new0(uint16_t, d->nr_names + 1);
+            if (!win_read(cs, b + ldl_le_p(dir + 28), d->func, 4 * d->nr_funcs) || !win_read(cs, b + ldl_le_p(dir + 32), d->name_at, 4 * d->nr_names) ||
+                !win_read(cs, b + ldl_le_p(dir + 36), d->ord, 2 * d->nr_names)) {
+                d->nr_names = 0;
+            }
+        }
+        return d;
+    }
+    return NULL;
+}
+
+/* "ataport+1234", or "ntkrnlmp KeBugCheckEx+0 (3f7a20)": the last function with a name before this place */
+static bool win_place(CPUState *cs, uint64_t pc, char *s, size_t len)
+{
+    WinDriver *d = win_driver(cs, pc);
+    uint32_t at, best = 0, who = 0;
+    char name[48];
+
+    if (!d) {
+        snprintf(s, len, "%" PRIx64, pc);
+        return false;
+    }
+    at = pc - d->base;
+    for (uint32_t i = 0; i < d->nr_names; i++) {
+        uint32_t f = d->ord[i] < d->nr_funcs ? d->func[d->ord[i]] : 0;
+
+        if (f <= at && f > best) {
+            best = f;
+            who = d->name_at[i];
+        }
+    }
+    if (best && at - best < 0x4000 && win_read(cs, d->base + who, name, sizeof(name) - 1)) {
+        name[sizeof(name) - 1] = 0;
+        snprintf(s, len, "%s %s+%x (%x)", d->name, name, at - best, at);
+    } else {
+        snprintf(s, len, "%s+%x", d->name, at);
+    }
+    return true;
+}
+
+static bool win_called(CPUState *cs, uint64_t pc)
+{
+    uint8_t b[7];
+
+    if (pc >> 47 != 0x1ffff || !win_read(cs, pc - 7, b, 7)) {
+        return false;
+    }
+    /* call rel32; call [rip + x]; call reg; call [reg + x] */
+    return b[2] == 0xe8 || (b[1] == 0xff && b[2] == 0x15) || (b[5] == 0xff && (b[6] & 0xf8) == 0xd0) || (b[4] == 0xff && (b[5] & 0xf8) == 0x50) ||
+           (b[1] == 0xff && (b[2] & 0xf8) == 0x90);
+}
+
+static void win_stack(CPUState *cs, uint64_t pc, uint64_t sp, GString *g, int max)
+{
+    uint64_t v[64];
+    char s[120];
+    int n = 0;
+
+    win_place(cs, pc, s, sizeof(s));
+    g_string_append(g, s);
+    sp &= ~7ull;
+    for (int k = 0; k < 24 && n < max; k++, sp += sizeof(v)) {
+        if (!win_read(cs, sp, v, sizeof(v))) {
+            break;
+        }
+        for (int i = 0; i < 64 && n < max; i++) {
+            if (win_called(cs, v[i]) && win_place(cs, v[i], s, sizeof(s))) {
+                g_string_append_printf(g, "%s%s", n ? " < " : ", called from ", s);
+                n++;
+            }
+        }
+    }
+}
+
+/* In the thread of this CPU: where is it? */
+static void windows_where(CPUState *cs, run_on_cpu_data data)
+{
+    CPUX86State *env = cpu_env(cs);
+    g_autoptr(GString) g = g_string_new(NULL);
+
+    if ((env->hflags & HF_CS64_MASK) && !(env->hflags & HF_CPL_MASK)) {
+        win_stack(cs, env->eip, env->regs[R_ESP], g, 12);
+        fprintf(stderr, "Windows: CPU %d has been at level %d for %d s now, in %s\n", cs->cpu_index,
+                (int)cpu_get_apic_tpr(env_archcpu(env)->apic_state), data.host_int, g->str);
+    }
+}
+
+/* About 15 times per second, in the thread of the log */
+static void cpu_windows_look(void)
+{
+    static struct {
+        unsigned low;
+        int64_t since;
+        int said;
+    } was[8];
+    int64_t now = get_clock();
+    CPUState *cs;
+
+    CPU_FOREACH(cs) {
+        DeviceState *apic = X86_CPU(cs)->apic_state;
+        unsigned i = cs->cpu_index, low = qatomic_read(&cs->level_low);
+
+        if (i >= ARRAY_SIZE(was) || !apic) {
+            continue;
+        }
+        if (cs->halted || qatomic_read(&cs->time_in) == CPU_TIME_IDLE || low != was[i].low || cpu_get_apic_tpr(apic) < 2) {
+            was[i].low = low;
+            was[i].since = now;
+            was[i].said = 0;
+        } else if (now - was[i].since > (5 + 4ll * was[i].said) * NANOSECONDS_PER_SECOND && was[i].said < 5) {
+            was[i].said++;
+            async_run_on_cpu(cs, windows_where, RUN_ON_CPU_HOST_INT((now - was[i].since) / NANOSECONDS_PER_SECOND));
+        }
+    }
+}
+
+static const char *win_error_name(uint32_t e)
+{
+    static const struct {
+        uint32_t e;
+        const char *name;
+    } names[] = {
+        { 0x0a, "IRQL_NOT_LESS_OR_EQUAL" }, { 0x1a, "MEMORY_MANAGEMENT" }, { 0x1e, "KMODE_EXCEPTION_NOT_HANDLED" }, { 0x24, "NTFS_FILE_SYSTEM" },
+        { 0x3b, "SYSTEM_SERVICE_EXCEPTION" }, { 0x4e, "PFN_LIST_CORRUPT" }, { 0x50, "PAGE_FAULT_IN_NONPAGED_AREA" }, { 0x7a, "KERNEL_DATA_INPAGE_ERROR" },
+        { 0x7b, "INACCESSIBLE_BOOT_DEVICE" }, { 0x7e, "SYSTEM_THREAD_EXCEPTION_NOT_HANDLED" }, { 0x7f, "UNEXPECTED_KERNEL_MODE_TRAP" },
+        { 0x9f, "DRIVER_POWER_STATE_FAILURE" }, { 0xc2, "BAD_POOL_CALLER" }, { 0xc4, "DRIVER_VERIFIER_DETECTED_VIOLATION" }, { 0xd1, "DRIVER_IRQL_NOT_LESS_OR_EQUAL" },
+        { 0xef, "CRITICAL_PROCESS_DIED" }, { 0xfc, "ATTEMPTED_EXECUTE_OF_NOEXECUTE_MEMORY" }, { 0x101, "CLOCK_WATCHDOG_TIMEOUT" },
+        { 0x109, "CRITICAL_STRUCTURE_CORRUPTION" }, { 0x10e, "VIDEO_MEMORY_MANAGEMENT_INTERNAL" }, { 0x133, "DPC_WATCHDOG_VIOLATION" },
+        { 0x139, "KERNEL_SECURITY_CHECK_FAILURE" }, { 0x13a, "KERNEL_MODE_HEAP_CORRUPTION" }, { 0x154, "UNEXPECTED_STORE_EXCEPTION" },
+        { 0x1ca, "SYNTHETIC_WATCHDOG_TIMEOUT" }, { 0xc000021a, "WINLOGON_FATAL_ERROR" },
+    };
+
+    for (int i = 0; i < ARRAY_SIZE(names); i++) {
+        if (names[i].e == e) {
+            return names[i].name;
+        }
+    }
+    return "see the blue screen";
+}
+
+/* Windows has stopped for good, and this CPU says so.  The others stand still in an NMI: what were they doing? */
+void x86_windows_stopped(CPUX86State *env, const uint64_t error[5])
+{
+    static int said;
+    CPUState *me = env_cpu(env), *cs;
+
+    if (said++ >= 5) {
+        return;
+    }
+    fprintf(stderr, "Windows has stopped with a blue screen: error %" PRIx64 " %s (%" PRIx64 ", %" PRIx64 ", %" PRIx64 ", %" PRIx64 ")\n",
+            error[0], win_error_name(error[0]), error[1], error[2], error[3], error[4]);
+    CPU_FOREACH(cs) {
+        CPUX86State *e = cpu_env(cs);
+        g_autoptr(GString) g = g_string_new(NULL);
+        uint8_t idt[16], frame[40];
+        uint64_t top;
+
+        if (cs == me) {
+            win_stack(cs, env->eip, env->regs[R_ESP], g, 24);
+        } else if (win_read(cs, e->idt.base + 32, idt, 16) && (idt[4] & 7) && win_read(cs, e->tr.base + 0x24 + 8 * ((idt[4] & 7) - 1), &top, 8) &&
+                   win_read(cs, (top & ~15ull) - 40, frame, 40)) {
+            uint64_t pc = ldq_le_p(frame), sp = ldq_le_p(frame + 24);
+
+            if (lduw_le_p(frame + 8) & 3) {
+                g_string_append_printf(g, "a program (%" PRIx64 ")", pc);
+            } else {
+                win_stack(cs, pc, sp, g, 14);
+            }
+        } else {
+            g_string_append(g, "?");
+        }
+        fprintf(stderr, "Windows: CPU %d%s at level %d was in %s\n", cs->cpu_index, cs == me ? " (this one says it)" : "",
+                (int)cpu_get_apic_tpr(X86_CPU(cs)->apic_state), g->str);
+    }
+}

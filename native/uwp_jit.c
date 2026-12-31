@@ -208,9 +208,9 @@ int uwp_env(const char *name, char *out, int cap)
     return i;
 }
 
-/* The other threads of the app (screen, graphics, sound, disks, those of Direct3D) stay off the processors of the virtual CPUs, if there
-   are as many left.  Most of them have a higher priority: in a game the graphics thread sat on one of these processors for a quarter of
-   its time, and the virtual CPU there had to wait. */
+/* Only with UWP_PIN_OTHERS=1, for tests: the other threads of the app (screen, graphics, sound, disks, those of Direct3D) stay off the
+   processors of the virtual CPUs, if there are as many left.  Off, because it gains nothing: on the Xbox the virtual CPUs get all the
+   time they want without it, and where a graphics card made of software had too few processors, pictures came up to 0.6 s late. */
 __declspec(dllimport) unsigned long long __stdcall VirtualQuery(const void *, void *, unsigned long long);
 __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *);
 
@@ -221,7 +221,7 @@ static void pin_others(int cpus)
     char e[8];
     int ok;
 
-    if (cpus <= 0 || pin_count < 2 * cpus || (uwp_env("UWP_PIN_OTHERS", e, sizeof e) && e[0] == '0')) return;
+    if (cpus <= 0 || pin_count < 2 * cpus || !uwp_env("UWP_PIN_OTHERS", e, sizeof e) || e[0] != '1') return;
     /* Not linked, or the engine would not start at all where it is missing.  It is where the function for one thread is. */
     if (VirtualQuery((void *)SetThreadSelectedCpuSets, &where, sizeof where) && where.module)
         *(void **)&set = GetProcAddress(where.module, "SetProcessDefaultCpuSets");

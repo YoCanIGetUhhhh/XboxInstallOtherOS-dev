@@ -19,6 +19,7 @@
 #include "ui/console.h"
 #include "ui/input.h"
 #include "ui/surface.h"
+#include "hw/input/ps2.h"
 #include "qapi/qapi-commands-ui.h"
 #include "qapi/qapi-types-ui.h"
 
@@ -67,6 +68,7 @@ static int g_pointer_shape;         /* goes up with every new shape */
 static bool g_pointer_empty;        /* nothing to be seen in it: another way to hide the pointer */
 static int g_pointer_state;         /* 0 none was ever shown, 1 shown, 2 hidden */
 static int64_t g_pointer_since;     /* when that began, ms */
+static bool g_ps2_said;
 
 /*
  * The mouse pointer of the virtual PC is not part of the picture with the cards that have their own (virtio).  With a
@@ -683,6 +685,13 @@ EXPORT int qemu_dll_mouse_wish(int now)
 #ifdef _WIN32
     uwp_page_id = GetCurrentThreadId();
 #endif
+    if (uwp_only_ps2_mouse()) {
+        if (!g_ps2_said) {
+            fprintf(stderr, "pointer: this system has no driver for the tablet, so it gets a PS/2 mouse\n");
+        }
+        g_ps2_said = true;
+        return 1;
+    }
     qemu_mutex_lock(&g_change_lock);
     state = g_pointer_state;
     ms = g_get_monotonic_time() / 1000 - g_pointer_since;
