@@ -109,6 +109,7 @@
   forget    To forget one address (INVLPG) takes a tenth of the time.
   shadow    STI is a part of a block, whatever follows (the kernel of Windows: at the beginning of each call).
   lists     Pages with code are compared 64 at a time at a switch between programs.
+  areas     The registers of a thread are saved and loaded in one go (each change of threads).
   flags     Leaves out compiler flags that only slow the helpers down.
 
 Usage: apply.py <folder of the QEMU source> [step ...]     (default: all steps that are present)"""
@@ -116,7 +117,7 @@ import builtins, os, runpy, sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = sys.argv[1].rstrip("/\\")
-steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows", "bigcode", "session", "globals", "forget", "shadow", "lists") if os.path.exists(os.path.join(here, s + ".py"))]
+steps = sys.argv[2:] or [s for s in ("pcid", "jc", "layout", "compact", "tune1", "thunks", "strings", "simd", "pin", "group", "x87", "jc2", "lazy", "ahead", "sha", "ras", "xlink", "fold", "loop", "tlbfast", "tbindex", "tiny", "evict", "store", "fpflags", "pause", "tsc", "hpet", "kern", "stack", "lean", "dense", "near", "tags", "bail", "invert", "peep", "gap", "flat", "base", "bigtlb", "protect", "store2", "ccguess", "signedcc", "nonop", "envcmp", "atomic", "wake", "diet", "ident", "rcl", "direct", "times", "mwait", "lock", "nong", "keep", "slim", "memory", "short", "kpage", "names", "waits", "parts", "writers", "reach", "irq", "msi", "sweep", "gather", "crc", "flags", "reasons", "awake", "tick", "again", "cores", "stands", "windows", "bigcode", "session", "globals", "forget", "shadow", "lists", "areas") if os.path.exists(os.path.join(here, s + ".py"))]
 if not open(os.path.join(root, "VERSION")).read().strip().startswith("10.0."):
     sys.exit("these patches are only for QEMU 10.0")
 

@@ -7,6 +7,7 @@ than all the rest of a switch.
 
 Addresses of data are compared in groups: 256 KB of addresses have their 64 entries in the page tables next to each other.  Pages with
 code are now put into such groups, too, after they have been compared once.  Those that do not fit stay alone.
+The return addresses are forgotten once at a switch, not up to three times.
 Groups were only possible where the upper levels of the page tables allow everything, as in programs.  In the kernel of Windows they do
 not allow the use by programs.  So a group remembers which rights its pages have, and the upper levels only have to allow these.
 """
@@ -312,4 +313,41 @@ static void tlb_recheck_list(CPUState *cpu, CPUTLBCode *k, bool private, unsigne
         }
     }
 }
+""")])
+
+sub("accel/tcg/cputlb.c", [("""    unsigned changed = 0;
+
+    tb_ras_clear(cpu);
+    if (k->more) {
+""", """    unsigned changed = 0;
+
+    /* The caller has forgotten the return addresses. */
+    if (k->more) {
+"""), ("""        tlb_recheck_locked(cpu, idxmap, all);
+        qemu_spin_unlock(&c->lock);
+        tlb_recheck_code(cpu, true);
+    }
+    if (cs->session_code.n || cs->session_code.more) {
+        tlb_recheck_list(cpu, &cs->session_code, false, 512);
+    }
+""", """        tlb_recheck_locked(cpu, idxmap, all);
+        qemu_spin_unlock(&c->lock);
+        if (next == cur) {
+            tb_ras_clear(cpu);
+        }
+        tlb_recheck_code(cpu, true);
+    }
+    if (cs->session_code.n || cs->session_code.more) {
+        if (next == cur) {
+            tb_ras_clear(cpu);
+        }
+        tlb_recheck_list(cpu, &cs->session_code, false, 512);
+    }
+"""), ("""    qemu_spin_unlock(&c->lock);
+    tlb_recheck_code(cpu, true);
+    if (cs->nonglobal_code) {
+""", """    qemu_spin_unlock(&c->lock);
+    tb_ras_clear(cpu);
+    tlb_recheck_code(cpu, true);
+    if (cs->nonglobal_code) {
 """)])

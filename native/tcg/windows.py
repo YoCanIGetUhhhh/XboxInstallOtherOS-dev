@@ -312,6 +312,7 @@ sub("target/i386/cpu.h", [("""bool x86_quiet_interrupt(CPUState *cs, bool *taken
 bool x86_for_windows(void);
 void x86_windows_stopped(CPUX86State *env, const uint64_t error[5]);
 void x86_windows_time_start(CPUX86State *env);
+extern unsigned x86_windows_vector[256];
 extern bool x86_windows_watch;
 extern unsigned x86_windows_starts;
 extern uint64_t x86_windows_dispatch;
@@ -364,6 +365,14 @@ void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
 """)])
 
 # ---- 3. and 4. the log
+sub("target/i386/tcg/seg_helper.c", [("""void do_interrupt_x86_hardirq(CPUX86State *env, int intno, int is_hw)
+{
+""", """void do_interrupt_x86_hardirq(CPUX86State *env, int intno, int is_hw)
+{
+#ifndef CONFIG_USER_ONLY
+    x86_windows_vector[intno & 0xff]++;
+#endif
+""")])
 sub("target/i386/tcg/helper-tcg.h", [("""        cs->why_start = cpu_get_host_ticks();
     }
 }

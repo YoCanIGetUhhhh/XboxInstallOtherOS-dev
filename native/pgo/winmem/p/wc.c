@@ -250,7 +250,14 @@ void main(void)
         for (int round = 0; round < 3000; round++) for (int i = 0; sti_tests[i]; i++) { u64 n = last_n, want = sti_tests[i](); if (last_n != n + 1 || last_rip != want) { static int said; if (said++ < 8) { str("WRONG: interrupt after STI, test "); dec(i); str(" round "); dec(round); str(": "); dec(last_n - n); str(" at "); hex(last_rip); str(" instead of "); hex(want); str("\n"); } } }
         str("STI is tested\n");
         { u64 only = arg(cmd, 'i', 0); if (only == 1) COST("invlpg", 20000000, invlpg(VA[USR] + (i & 63) * PG)); if (only == 5 || only == 6) { u64 e = (u64)(only == 6 ? sc_like : sc_plain), g = (u64)&cpus[0]; u32 v = 60000000; asm volatile("wrmsr" :: "c"(0xc0000081), "a"(0), "d"(0x00100008)); asm volatile("wrmsr" :: "c"(0xc0000082), "a"((u32)e), "d"((u32)(e >> 32))); asm volatile("wrmsr" :: "c"(0xc0000084), "a"(0x4700), "d"(0)); asm volatile("rdmsr; orl $1, %%eax; wrmsr" :: "c"(0xc0000080) : "rax", "rdx"); asm volatile("wrmsr" :: "c"(0xc0000102), "a"((u32)g), "d"((u32)(g >> 32))); user(3, 0, &v); } if (only == 7) COST("cr8 up and down", 60000000, asm volatile("movq %0, %%cr8; movq %1, %%cr8" :: "r"(2ul), "r"(0ul))); if (only == 8) { u32 v; COST("a page fault", 20000000, try_read((void *)0xfffff80000000000ul, &v)); } if (only == 9) COST("int 0x80 as kernel (iretq)", 20000000, asm volatile("int $0x80" ::: "memory"));
+        if (only >= 7 && only <= 9) asm volatile("xsave64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"); if (only == 7) COST("xrstor", 40000000, asm volatile("xrstor64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory")); if (only == 8) COST("xsave", 60000000, asm volatile("xsave64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
+        if (only == 9) COST("xsaveopt", 60000000, asm volatile("xsaveopt64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
         if (only == 2) COST("cli, sti", 40000000, asm volatile("cli; sti")); if (only == 3) COST("an interrupt for itself", 4000000, { APIC(0x300) = 0x44000 | 242; asm volatile("nop; nop; nop"); }); if (only == 4) COST("invlpg of the kernel", 20000000, invlpg(VA[GLO] + (i & 63) * PG)); if (only) for (;;) outb(0xf4, 0); }
+        { extern u8 fn_in[], fn_over[], fn_fall[], fn_jump[], fn_loop_in[], fn_loop_over[], fn_loop_pages[];
+#define FN(f) asm volatile("call " #f ::: "rax", "rcx", "memory", "cc")
+            for (int k = 0; k < 2; k++) {
+            COST("call of a function", 200000, FN(fn_in)); COST("the same through another page", 200000, FN(fn_jump)); COST("an instruction in two pages", 200000, FN(fn_over)); COST("a function in two pages", 200000, FN(fn_fall));
+            COST("100 rounds in one page", 20000, FN(fn_loop_in)); COST("100 rounds in two pages (1)", 20000, FN(fn_loop_over)); COST("100 rounds in two pages (2)", 20000, FN(fn_loop_pages)); } if (arg(cmd, 'j', 0)) goto costs_done; }
         COST("pause", 20000, pause()); COST("sti; nop; nop", 20000, asm volatile("sti; nop; nop")); COST("cli", 20000, asm volatile("cli")); asm volatile("sti");
         COST("xsave (7)", 20000, asm volatile("xsave64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
         COST("xsaveopt (7)", 20000, asm volatile("xsaveopt64 (%0)" :: "r"(fx), "a"(7), "d"(0) : "memory"));
@@ -286,6 +293,7 @@ void main(void)
         COST("a page fault", 20000, { u32 v; try_read((void *)0xfffff80000000000ul, &v); }); COST("verw, lfence", 20000, asm volatile("lfence")); COST("sidt", 20000, { u8 z[16]; asm volatile("sidt %0" : "=m"(z)); });
         COST("mov to ds, es", 20000, asm volatile("movw %%ax, %%ds; movw %%ax, %%es" :: "a"(16))); COST("mov to dr7", 20000, { u64 g = 0x400; asm volatile("movq %0, %%dr7" :: "r"(g)); }); COST("mov from dr7", 20000, { u64 g; asm volatile("movq %%dr7, %0" : "=r"(g)); });
         COST("ltr, lldt 0", 20000, asm volatile("lldt %%ax" :: "a"(0)));
+costs_done:
         str("WINDOWS MEMORY TEST PASS\n"); for (;;) { outb(0xf4, 0); asm volatile("cli; hlt"); }
     }
     ncpu = want; dec(ncpu); str(" CPUs\n"); u32 n = up; go = 1; (void)n; work(); while (finished < (u32)ncpu) pause();
