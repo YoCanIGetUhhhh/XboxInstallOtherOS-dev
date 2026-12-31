@@ -1,5 +1,6 @@
-/* stress.exe FOLDER [heavy|light|mix|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also to COM1.
+/* stress.exe FOLDER [heavy|light|mix|memory|crash] : work of all kinds for a small Windows in the engine, until it is stopped. A line every 10 s, also to COM1.
    light: most of the time the CPUs have nothing to do; mix: a minute of this, a minute of that; crash: a blue screen after 20 s.
+   memory: with six more programs that together need more memory than there is, so Windows takes pages away and writes them to its page file.
    x86_64-w64-mingw32-gcc -O2 -msse2 -mcx16 -static -s -o stress.exe stress.c -lgdi32 -luser32 -lwinmm */
 #define _WIN32_WINNT 0x0A00
 #include <windows.h>
@@ -22,6 +23,26 @@ static DWORD WINAPI cpu(void *p)
         for (int i = 0; i < 200000; i++) { unsigned k = rnd(&s) & (m - 1); if (a[k] != k * 2654435761u) wrong("memory", k, a[k]); h += a[k]; x = x * 1.0000001 + (h & 1); }
         if (x < 0) wrong("sum", 0, 0);
         InterlockedIncrement64(&n[0]); rest(400);
+    }
+}
+/* One of six programs: a pattern in its own memory, one in memory that all share, pages that are copied when they are written */
+static int worker(int me, int mb)
+{
+    unsigned s = 4711 + me, m = (unsigned)mb << 18, *a = VirtualAlloc(0, (size_t)mb << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), errors = 0; ULONGLONG t = GetTickCount64();
+    HANDLE f = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, 64 << 20, "Local\\stress"); volatile LONG64 *sh = MapViewOfFile(f, FILE_MAP_ALL_ACCESS, 0, 0, 0);
+    if (!a || !sh) { printf("worker %d: no memory\n", me); return 1; }
+    for (unsigned i = 0; i < m; i += 1024) { a[i] = i * 31 + me; a[i + 1] = 0; }
+    for (unsigned k = 0;; k++) {
+        for (int i = 0; i < 20000; i++) {
+            unsigned p = (rnd(&s) % (m / 1024)) * 1024;
+            if (a[p] != p * 31 + me) { if (errors++ < 5) printf("worker %d: WRONG at %x: %x\n", me, p, a[p]); a[p] = p * 31 + me; }
+            a[p + 1]++; unsigned q = rnd(&s) % (8 << 20 >> 4) * 2; InterlockedIncrement64(&sh[q]); InterlockedDecrement64(&sh[q + 1]);
+        }
+        if (k % 40 == 7) SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
+        if (k % 50 == 9) { volatile char *c = MapViewOfFile(f, FILE_MAP_COPY, 0, 0, 4 << 20); if (c) { for (int i = 0; i < 4 << 20; i += 4096) c[i + 64] = (char)i; UnmapViewOfFile((void *)c); } }
+        if (k % 30 == 3) { DWORD old; VirtualProtect(a + (m / 2), 1 << 20, PAGE_READONLY, &old); if (a[m / 2] != m / 2 * 31 + me) errors++; VirtualProtect(a + (m / 2), 1 << 20, PAGE_READWRITE, &old); }
+        if (GetTickCount64() - t > 60000) { t = GetTickCount64(); printf("worker %d: %u rounds, %u wrong\n", me, k, errors); fflush(stdout); }
+        if (errors > 1000) return 2;
     }
 }
 static HANDLE ev[2];
@@ -101,18 +122,45 @@ static DWORD WINAPI draw(void *p)
         BitBlt(d, 0, 0, 360, 260, e, 0, 0, SRCCOPY); SelectObject(e, o); DeleteObject(b); DeleteDC(e); ReleaseDC(w, d); InterlockedIncrement64(&n[7]); Sleep(16);
     }
 }
+/* What single things cost, before the other threads begin */
+static HANDLE com;
+static void say(const char *l) { DWORD got; fputs(l, stdout); fflush(stdout); if (com != INVALID_HANDLE_VALUE) WriteFile(com, l, (DWORD)strlen(l), &got, 0); }
+static HANDLE b1, b2; static volatile LONG stop;
+static DWORD WINAPI answer(void *p) { (void)p; while (!stop) { WaitForSingleObject(b1, INFINITE); SetEvent(b2); } return 0; }
+#define COST(name, times, code) do { LARGE_INTEGER a_, b_; LONG64 k_ = 0; QueryPerformanceCounter(&a_); do { for (int i_ = 0; i_ < (times); i_++) { code; } k_ += (times); QueryPerformanceCounter(&b_); } while (b_.QuadPart - a_.QuadPart < f.QuadPart / 3); \
+    snprintf(l, sizeof l, "cost: %-34s %9.0f ns\r\n", name, (b_.QuadPart - a_.QuadPart) * 1e9 / f.QuadPart / k_); say(l); } while (0)
+static void costs(void)
+{
+    LARGE_INTEGER f, q; char l[200], b[4096], fn[MAX_PATH]; DWORD got; unsigned long long t0, t1; HANDLE e = CreateEventA(0, 0, 0, 0), t, h; void *v; static volatile int sum;
+    QueryPerformanceFrequency(&f); t0 = __builtin_ia32_rdtsc(); Sleep(200); t1 = __builtin_ia32_rdtsc();
+    snprintf(l, sizeof l, "clock: %lld per second, time stamp counter about %.0f MHz\r\n", f.QuadPart, (t1 - t0) / 0.2e6); say(l);
+    COST("asking for the time", 1000, QueryPerformanceCounter(&q)); COST("rdtsc", 1000, sum += (int)__builtin_ia32_rdtsc());
+    COST("a small call of Windows (event)", 1000, SetEvent(e)); COST("a small call (does not wait)", 1000, WaitForSingleObject(e, 0)); COST("giving up the turn", 1000, SwitchToThread());
+    b1 = CreateEventA(0, 0, 0, 0); b2 = CreateEventA(0, 0, 0, 0); t = CreateThread(0, 0, answer, 0, 0, 0); COST("question to another thread", 100, (SetEvent(b1), WaitForSingleObject(b2, INFINITE))); stop = 1; SetEvent(b1); WaitForSingleObject(t, 1000);
+    COST("a page of memory", 1, { v = VirtualAlloc(0, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE); for (int j = 0; j < 1 << 20; j += 4096) ((char *)v)[j] = 1; VirtualFree(v, 0, MEM_RELEASE); k_ += 255; });
+    snprintf(fn, sizeof fn, "%s\\c.bin", dir); h = CreateFileA(fn, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); memset(b, 1, sizeof b); WriteFile(h, b, sizeof b, &got, 0);
+    COST("4 KB of a file from memory", 100, { SetFilePointer(h, 0, 0, FILE_BEGIN); ReadFile(h, b, sizeof b, &got, 0); }); CloseHandle(h);
+    COST("a program", 1, { STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; char c[] = "cmd.exe /c exit 7"; if (CreateProcessA(0, c, 0, 0, FALSE, CREATE_NO_WINDOW, 0, 0, &si, &pi)) { WaitForSingleObject(pi.hProcess, INFINITE); CloseHandle(pi.hProcess); CloseHandle(pi.hThread); } });
+}
 int main(int argc, char **argv)
 {
     static const char *names[8] = { "sums", "handed over", "lists", "MB of files", "pages", "programs", "clock", "pictures" }; LONG64 old[8] = { 0 };
+    if (argc > 3 && !strcmp(argv[2], "worker")) return worker(atoi(argv[3]), argc > 4 ? atoi(argv[4]) : 300);
     snprintf(dir, sizeof dir, "%s", argc > 1 ? argv[1] : "."); ev[0] = CreateEventA(0, 0, 0, 0); ev[1] = CreateEventA(0, 0, 0, 0); InitializeCriticalSection(&cs);
     head = _aligned_malloc(sizeof *head, 16); InitializeSListHead(head); for (int i = 0; i < 8; i++) { item *a = _aligned_malloc(sizeof *a, 16); a->used = 0; InterlockedPushEntrySList(head, &a->e); }
     const char *mode = argc > 2 ? argv[2] : "heavy"; light = !strcmp(mode, "light"); int mix = !strcmp(mode, "mix");
+    com = CreateFileA("\\\\.\\COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0); costs();
+    if (!strcmp(mode, "memory")) {
+        MEMORYSTATUSEX ms = { sizeof ms }; GlobalMemoryStatusEx(&ms); int each = (int)(((ms.ullAvailPhys >> 20) + 250) / 6);
+        snprintf(what, sizeof what, "memory: %llu MB, %llu free, with page file %llu MB; six programs with %d MB each\r\n", ms.ullTotalPhys >> 20, ms.ullAvailPhys >> 20, ms.ullTotalPageFile >> 20, each); say(what); what[0] = 0;
+        for (int i = 0; i < 6; i++) { char c[MAX_PATH + 80], me[MAX_PATH]; STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi; GetModuleFileNameA(0, me, sizeof me); snprintf(c, sizeof c, "%s x worker %d %d", me, i, each); CreateProcessA(0, c, 0, 0, TRUE, 0, 0, 0, &si, &pi); }
+    }
     CreateThread(0, 0, cpu, 0, 0, 0); for (int i = 0; i < 2; i++) CreateThread(0, 0, ping, (void *)(size_t)i, 0, 0); SetEvent(ev[0]);
     for (int i = 0; i < 3; i++) CreateThread(0, 0, slist, 0, 0, 0); CreateThread(0, 0, files, 0, 0, 0); CreateThread(0, 0, pages, 0, 0, 0); CreateThread(0, 0, procs, 0, 0, 0);
     for (int i = 0; i < 2; i++) CreateThread(0, 0, clocks, 0, 0, 0); CreateThread(0, 0, draw, 0, 0, 0);
-    HANDLE com = CreateFileA("\\\\.\\COM1", GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0); ULONGLONG t0 = GetTickCount64();
+    ULONGLONG t0 = GetTickCount64();
     for (int r = 1;; r++) {
-        char l[600]; int k = 0; DWORD got; Sleep(10000);
+        char l[600]; int k = 0; Sleep(10000);
         if (mix && r % 6 == 0) light = !light;
         if (!strcmp(mode, "crash") && r == 2) {     /* our own Windows, to see what the engine says about it */
             HMODULE nt = GetModuleHandleA("ntdll.dll"); BOOLEAN was; ULONG resp;
@@ -122,6 +170,6 @@ int main(int argc, char **argv)
         }
         k += snprintf(l + k, sizeof l - k, "%5llu s up, %llu s of %s work:", GetTickCount64() / 1000, (GetTickCount64() - t0) / 1000, light ? "light" : "hard");
         for (int i = 0; i < 8; i++) { LONG64 v = n[i]; k += snprintf(l + k, sizeof l - k, " %s %lld", names[i], v - old[i]); old[i] = v; }
-        k += snprintf(l + k, sizeof l - k, "; wrong %ld %s\r\n", bad, what); fputs(l, stdout); fflush(stdout); if (com != INVALID_HANDLE_VALUE) WriteFile(com, l, k, &got, 0);
+        k += snprintf(l + k, sizeof l - k, "; wrong %ld %s\r\n", bad, what); say(l);
     }
 }

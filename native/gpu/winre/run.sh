@@ -7,7 +7,7 @@ MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" env "$@" UWP_SHOTS="$W/shots" UWP_SHO
   -display egl-headless,gl=es -device virtio-vga-gl,edid=on,xres=1280,yres=720 -drive "file=$W/run.img,format=raw,if=ide,index=0" -netdev user,id=n0 -device e1000,netdev=n0,romfile=,addr=0x10 \
   -device virtio-tablet-pci -audiodev none,id=snd0 -device intel-hda -device hda-output,audiodev=snd0 -device virtio-balloon-pci,id=bal0,deflate-on-oom=on,addr=0x11 -no-reboot > runner-$N.txt 2>&1
 R=$?; echo "=== $N ended after $(( $(date +%s) - S )) s, code $R (124: the time was over)"
-tr -d '\r\0' < serial-$N.txt | grep -a " work:" | sed -n '1,3p;$p'; grep -a "wrong [1-9]" serial-$N.txt | head -5
+tr -d '\r\0' < serial-$N.txt | grep -a "^cost: \|^clock: "; tr -d '\r\0' < serial-$N.txt | grep -a " work:" | sed -n '1,3p;$p'; grep -a "wrong [1-9]" serial-$N.txt | head -5
 grep -a "slept although\|rror\|time, minute\|waited for\|exception\|longest work of the main" out-$N.txt | tail -${LINES_OUT:-14} | cut -c1-400
 python - "$N" <<'PYEOF'
 import glob, sys, io, base64

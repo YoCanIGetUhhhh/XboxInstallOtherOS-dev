@@ -10,5 +10,5 @@ echo files on %W%
 mkdir %W%\work 2>nul
 set M=heavy
 set /p M=<%W%\mode.txt
-wpeutil createpagefile /path=%W%\pagefile.sys /size=512
+wpeutil createpagefile /path=%W%\pagefile.sys /size=2048
 stress.exe %W%\work %M%
