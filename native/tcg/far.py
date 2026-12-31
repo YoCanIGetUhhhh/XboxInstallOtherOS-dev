@@ -264,7 +264,29 @@ static bool far_keep_locked(CPUTLBDesc *desc, const CPUTLBEntry *te, const CPUTL
     return true;
 }
 
-/* Compare all with the page tables, see tlb_recheck_locked().  @turn: these pages go, whatever they are. */
+/* Compare a group with the page tables.  @turn: these pages go, whatever they are. */
+static void far_recheck_group_locked(CPUState *cpu, CPUTLBDesc *desc, unsigned n, uint64_t turn)
+{
+    FarHead *h = far_head(desc->fars, n);
+    CPUTLBGroup *g = far_group(desc->fars, n);
+    uint64_t differ;
+
+    g->used = h->rd | h->wr;
+    if (unlikely(!g->used)) {
+        far_release(desc->fars, n);
+        return;
+    }
+    cpu->neg.tlb.c.compared += ctpop64(g->used);
+    if (unlikely(!x86_recheck_group(cpu, g, &differ))) {
+        differ = -1;
+    }
+    differ = g->used & (differ | turn);
+    if (differ) {
+        far_gone_locked(desc, n, differ);
+    }
+}
+
+/* All of them, see tlb_recheck_locked() */
 static void far_recheck_locked(CPUState *cpu, CPUTLBDesc *desc, uint64_t turn)
 {
     CPUTLBFar *fars = desc->fars;
@@ -279,24 +301,7 @@ static void far_recheck_locked(CPUState *cpu, CPUTLBDesc *desc, uint64_t turn)
 
     for (int i = 0; i < ARRAY_SIZE(fars->any); i++) {
         for (uint64_t any = fars->any[i]; any; any &= any - 1) {
-            unsigned n = i * 64 + ctz64(any);
-            FarHead *h = far_head(fars, n);
-            CPUTLBGroup *g = far_group(fars, n);
-            uint64_t differ;
-
-            g->used = h->rd | h->wr;
-            if (unlikely(!g->used)) {
-                far_release(fars, n);
-                continue;
-            }
-            cpu->neg.tlb.c.compared += ctpop64(g->used);
-            if (unlikely(!x86_recheck_group(cpu, g, &differ))) {
-                differ = -1;
-            }
-            differ = g->used & (differ | turn);
-            if (differ) {
-                far_gone_locked(desc, n, differ);
-            }
+            far_recheck_group_locked(cpu, desc, i * 64 + ctz64(any), turn);
         }
     }
 }
