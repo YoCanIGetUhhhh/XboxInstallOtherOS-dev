@@ -3,7 +3,7 @@
    what the page tables said, and the marks "accessed" and "dirty" must not get lost.  s=seed c=CPUs n=steps for each one, in thousands;
    u=1: nearly all of it with pages of programs, by programs (with UWP_TLB_BITS=6: pages without an entry, see native/tcg/far.py);
    r=N: only each Nth change, so that tables stay the same for a while (native/tcg/watch.py);
-   x=1: nearly only code of the session that is allowed and forbidden again */
+   x=1: nearly only code of the session that is allowed and forbidden again; 2: also by the level above */
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned u32; typedef unsigned long u64;
 #define BASE 0xffffffff80000000ul
 #define P2V(p) ((void *)(BASE + (u64)(p)))
@@ -240,7 +240,7 @@ static void work(void)
         switch (w) {
         case 0: case 1: case 2: case 3: if (um && rnd() % 8) look(); else go_to(rnd() % (rnd() & 1 ? 4 : SPACES)); break;
         case 4 ... 9: change(1); break; case 10: change(1 + rnd() % 30); break; case 11: clean(); break; case 12: if (rnd() % 4 == 0) tables(); break;
-        case 13: if (rnd() % 4 == 0) { int x = rnd() % 3; if (x == 0) top(); else if (x == 1) swap(); else upper(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
+        case 13: if (rnd() % 4 == 0) { int x = rnd() % 3; if (x == 0) top(); else if (x == 1) swap(); else if (xm != 1) upper(); } break; case 14: case 15: large(); break; case 16: go_to(c->cur); break;
         default: look();
         }
         if (c->nr == 0 && i % 500000 == 0) { u64 d = 0, f = 0; for (int x = 0; x < ncpu; x++) d += cpus[x].step, f += cpus[x].done[FAULTS]; lock(&printing); dec(d); str(" steps, "); dec(f); str(" faults, "); dec(wrong_n); str(" wrong\n"); unlock(&printing); }

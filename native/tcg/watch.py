@@ -21,7 +21,11 @@ What makes it right:
   - Tables that change all the time are not watched, or only after 2, 4, 8 ... 1024 comparisons.
 
 (Also here: a page with code that was taken away before it was compared for the first time could still be run if the level above had been
-marked "no code" as well.  Found by the new test for the rights of the upper levels, native/pgo/winmem/p/wp.c.)
+marked "no code" as well.  Found by the new test for the rights of the upper levels, native/pgo/winmem/p/wp.c.
+
+And: if mmu_translate() had to find an address, the page tables were read a second time, to remember what they say.  If another CPU took away
+a right of the same page in between, the entry had the old rights and the note said "as in the page tables now", so each comparison let it
+stay: a page could still be written to or run.  For all systems, also Linux.  13 of 80 runs of wp.c with x=1 failed with build 104.)
 
 Only for Windows (UWP_WINDOWS=1).  UWP_WATCH=0 switches it off.
 """
@@ -1080,6 +1084,11 @@ void tlb_fetch_entry(CPUState *cpu, int mmu_idx, vaddr addr);    /* accel/tcg/cp
     found = get_physical_address(env, addr, access_type, mmu_idx, &out, &err, retaddr);
     cs->neg.tlb.c.walking = walking;
     if (found) {
+"""), ("""            1 << shift == out.page_size &&
+""", """            1 << shift == out.page_size &&
+            /* Another CPU may have changed it since then: an entry with the old rights must not be noted with the new ones. */
+            x86_fast_prot(env, mmu_idx, pte, perm) == (out.prot & (PAGE_READ | PAGE_WRITE | PAGE_EXEC)) &&
+            ((pte & PG_GLOBAL_MASK) && (env->cr[4] & CR4_PGE_MASK)) == (out.scope == TLB_SCOPE_GLOBAL) &&
 """), ("""            full.extra.x86.plain = x86_check_plain(pte, perm, shift);
         }
         tlb_set_page_full(cs, mmu_idx, addr & TARGET_PAGE_MASK, &full);
