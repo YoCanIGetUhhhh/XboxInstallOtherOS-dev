@@ -1,7 +1,5 @@
-# groups of Linux: as it is, then without the controller for CPU time; then speed, the package of build 100 against the new engine
-quick|300|flat.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-quick|300|flat.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-turbo|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-quick|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-turbo|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-quick|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
+# two virtual CPUs with a processor each, everything else on the other two (as on the Xbox); then the memory test and a killed game
+quick|560|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1 UWP_PIN_OTHERS=0 UWP_IDLE_MAX=200|c
+quick|560|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1|c
+quick|560|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1 UWP_PIN_OTHERS=0 UWP_IDLE_MAX=200|c
+quick|560|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 SMP=2 UWP_PIN_CPUS=1|c
