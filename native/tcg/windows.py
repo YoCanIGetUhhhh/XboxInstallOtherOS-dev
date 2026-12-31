@@ -9,10 +9,11 @@
    virtual PC with which error it has stopped.  The log has the error and the drivers that were at work.  It also gets a page with
    which every program can work out the time from the time stamp counter: Windows asked the HPET before, a call of the system and
    an access to a device each time.
-3. If a CPU does not leave a high level for 5 s, the log says in which driver it is.  (After 20 s Windows would stop with
+3. The log also says which program of Windows had an error, and where: a blue screen comes when one of Windows' own programs ends.
+4. If a CPU does not leave a high level for 5 s, the log says in which driver it is.  (After 20 s Windows would stop with
    DPC_WATCHDOG_VIOLATION.)
 
-UWP_WINDOWS=1 also switches 2 and 3 on in a test; UWP_LEVEL=0 switches 1 off.
+UWP_WINDOWS=1 switches 2, 3 and 4 on in a test; UWP_LEVEL=0 switches 1 off.
 """
 import os
 import sys
@@ -162,6 +163,8 @@ static bool windows_wrmsr(CPUX86State *env, uint32_t reg, uint64_t val)
     switch (reg) {
     case 0x40000000:            /* HV_X64_MSR_GUEST_OS_ID */
         win_os = val;
+        qatomic_set(&x86_windows_dispatch, 0);          /* Windows starts: its programs are at new addresses */
+        qatomic_set(&x86_windows_watch, val != 0);
         return true;
     case 0x40000001:            /* HV_X64_MSR_HYPERCALL */
         win_calls = val;
@@ -308,6 +311,10 @@ sub("target/i386/cpu.h", [("""bool x86_quiet_interrupt(CPUState *cs, bool *taken
 bool x86_for_windows(void);
 void x86_windows_stopped(CPUX86State *env, const uint64_t error[5]);
 void x86_windows_time_start(CPUX86State *env);
+extern bool x86_windows_watch;
+extern uint64_t x86_windows_dispatch;
+void x86_windows_enter(CPUX86State *env, unsigned reason);
+void x86_windows_exception(CPUX86State *env);
 """)])
 sub("target/i386/cpu.c", [("""void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
                    uint32_t *eax, uint32_t *ebx,
@@ -354,7 +361,24 @@ void cpu_x86_cpuid(CPUX86State *env, uint32_t index, uint32_t count,
         limit = 0x40000001;
 """)])
 
-# ---- 3. the log
+# ---- 3. and 4. the log
+sub("target/i386/tcg/helper-tcg.h", [("""        cs->why_start = cpu_get_host_ticks();
+    }
+}
+""", """        cs->why_start = cpu_get_host_ticks();
+        if (unlikely(qatomic_read(&x86_windows_watch))) {
+            x86_windows_enter(env, reason);
+        }
+    }
+}
+"""), ("""        w->ticks += cpu_get_host_ticks() - cs->why_start - cs->why_idle;
+        cs->why = 0;
+""", """        w->ticks += cpu_get_host_ticks() - cs->why_start - cs->why_idle;
+        cs->why = 0;
+        if (unlikely(env->eip == qatomic_read(&x86_windows_dispatch) && env->eip)) {
+            x86_windows_exception(env);
+        }
+""")])
 s = open(ROOT + "target/i386/tcg/system/excp_helper.c").read()
 for old, new in (('#include "stands.c.inc"\n', '#include "stands.c.inc"\n#include "windows.c.inc"\n'),
                  ("            cpu_stand_look();\n", "            cpu_stand_look();\n            if (x86_for_windows()) {\n                cpu_windows_look();\n            }\n")):
@@ -365,6 +389,8 @@ i = s.index("static void *cpu_times_thread(void *opaque)")
 s = s[:i] + "static void cpu_windows_look(void);\n\n" + s[i:]
 if '#include "hw/i386/apic.h"\n' not in s:
     s = s.replace('#include "tcg/helper-tcg.h"\n', '#include "tcg/helper-tcg.h"\n#include "hw/i386/apic.h"\n', 1)
+if '#include "qemu/lockable.h"\n' not in s:
+    s = s.replace('#include "tcg/helper-tcg.h"\n', '#include "tcg/helper-tcg.h"\n#include "qemu/lockable.h"\n', 1)
 open(ROOT + "target/i386/tcg/system/excp_helper.c", "w").write(s)
 open(ROOT + "target/i386/tcg/system/windows.c.inc", "w").write(open(os.path.join(HERE, "windows.c.inc")).read())
 print("windows: excp_helper.c OK")
