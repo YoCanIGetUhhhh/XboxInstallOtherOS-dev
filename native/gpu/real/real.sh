@@ -19,6 +19,19 @@ for p in $(arg real | tr ',' ' '); do
       ended $P 25 duke || { threads "duke3d|wineserver|Xorg|xfwm4"; shot hang$k; timeout 40 winedbg --command "bt all" $(timeout 20 winedbg --command "info proc" 2>/dev/null | grep -i duke3d.exe | awk '{print "0x"$1}') 2>&1 | head -150 | cut -c1-200 | sed 's/^/XFF bt /'; pkill -9 -f duke3d.exe; wineserver -k; }
       sleep 2; shot after$k; head -c 2500 /tmp/g.err | sed 's/^/XFF err /'; tail -5 duke3d.log 2>/dev/null | sed 's/^/XFF log /'
     done; cat duke3d.log 2>/dev/null | head -60 | sed 's/^/XFF log /'; head -40 duke3d.cfg | sed 's/^/XFF cfg /';;
+  quit) # does the desktop come back after a game that swaps its buffers directly (no compositor, as in his Debian)?
+    fetch duke; [ "$(arg comp)" = off ] && { xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false; sleep 3; say "compositor off"; }
+    xrandr | grep "\*" | sed 's/^/XFF mode /'; XL=/var/log/Xorg.0.log; [ -f $XL ] || XL=$(ls /home/user/.local/share/xorg/Xorg.*.log 2>/dev/null | head -1); say "log $XL"; N=$(wc -l < $XL)
+    for m in $(arg modes | tr ',' ' '); do
+      printf '[Setup]\nSetupVersion = "3.4"\nForceSetup = 0\n\n[Screen Setup]\nScreenMode = 1\nScreenWidth = %s\nScreenHeight = %s\nScreenBPP = 32\n' ${m%x*} ${m#*x} > duke3d.cfg
+      wine duke3d.exe > /tmp/g.txt 2> /tmp/g.err & P=$!; say "duke started ($m)"
+      for i in $(seq 100); do W=$(xdotool search --onlyvisible --name JFDuke3D 2>/dev/null | tail -1); [ -n "$W" ] && break; sleep 0.2; done; sleep 3; xdotool key Return; say "start pressed"
+      sleep 26; xrandr | grep "\*" | sed 's/^/XFF mode in the game /'; say "in the game $m"; sleep 4
+      xdotool key Escape; sleep 1; xdotool key Up; sleep 1; xdotool key Return; sleep 2; xdotool key y; say "quit pressed"
+      for i in 1 2 3 4 5 6 7 8; do sleep 2; [ -d /proc/$P ] || break; xdotool key space; done; ended $P 20 duke || { pkill -9 -f duke3d; wineserver -k; }
+      sleep 1; xrandr | grep "\*" | sed 's/^/XFF mode after /'; say "after $m, desktop?"; sleep 5; shot x-after-$m; xdotool mousemove 600 400 click 3; say "menu opened"; sleep 6; shot x-menu-$m; xdotool key Escape; sleep 3
+      tail -n +$((N + 1)) $XL | cut -c1-200 | sed 's/^/XFF X /' | head -40; N=$(wc -l < $XL)
+      say "next"; done;;
   heaven) fetch heaven; find . -maxdepth 2 | head -60 | sed 's/^/XFF file /'; cd bin
     for v in $(arg video | tr ',' ' '); do
       wine $(ls | grep -i "^heaven.*exe" | head -1) -project_name Heaven -data_path ../ -engine_config ../data/heaven_4.0.cfg -system_script heaven/unigine.cpp -sound_app null -video_app $v -video_multisample 0 -video_fullscreen 0 -video_mode -1 -video_width 1024 -video_height 640 -extern_define ,RELEASE,LANGUAGE_EN,QUALITY_LOW,TESSELLATION_DISABLED > /tmp/g.txt 2> /tmp/g.err & P=$!
