@@ -1,0 +1,15 @@
+name: Names of places in Windows
+on:
+  push:
+    branches: [gpu-test]
+    paths: [native/gpu/names/**]
+permissions:
+  contents: read
+jobs:
+  names:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: native\gpu\names\names.ps1
