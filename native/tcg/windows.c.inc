@@ -23,9 +23,27 @@ static void __attribute__((constructor)) win_say_init(void)
     qemu_mutex_init(&win_say_lock);
 }
 
+/* Only memory: never a device, which would do something, and wait for the lock of all devices */
 static bool win_read(CPUState *cs, uint64_t at, void *to, size_t len)
 {
-    return at + len > at && cpu_memory_rw_debug(cs, at, to, len, false) == 0;
+    uint8_t *p = to;
+
+    if (at + len < at) {
+        return false;
+    }
+    while (len) {
+        MemTxAttrs attrs = MEMTXATTRS_UNSPECIFIED;
+        hwaddr page = cpu_get_phys_page_attrs_debug(cs, at & TARGET_PAGE_MASK, &attrs);
+        size_t n = MIN(len, TARGET_PAGE_SIZE - (at & ~TARGET_PAGE_MASK));
+
+        if (page == -1 || address_space_read(cs->as, page + (at & ~TARGET_PAGE_MASK), (MemTxAttrs) { .memory = 1 }, p, n) != MEMTX_OK) {
+            return false;
+        }
+        at += n;
+        p += n;
+        len -= n;
+    }
+    return true;
 }
 
 /* The driver at this address.  The ones that were found stay in a list. */
