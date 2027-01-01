@@ -1,5 +1,4 @@
-# a program like a big game: the engine of build 104 (base) against the next one
-base|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-quick|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-base|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
-quick|520|load2.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60|c
+# the finished package of build 106: clicks, place of the picture, films with stored graphics programs
+turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|640|place.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|330|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=5 SC=1|c
