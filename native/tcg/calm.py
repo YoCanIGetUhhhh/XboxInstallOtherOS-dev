@@ -269,6 +269,21 @@ static void *gpu_thread_run(void *opaque)
     bool picture;
 
     if (g->processing_cmdq) {
+"""), ("""    if (gpu.on && !gpu_self) {
+        gpu_thread_commands();
+        return;
+    }
+    g->processing_cmdq = true;
+""", """    if (gpu.on && !gpu_self) {
+        gpu_thread_commands();
+        return;
+    }
+    if (calm.until) {
+        /* also when it only looks for finished work in the meantime */
+        gpu.ctrl = true;
+        return;
+    }
+    g->processing_cmdq = true;
 """)])
 p = "hw/display/virtio-gpu.c"
 s = open(ROOT + p, encoding="utf-8").read()
