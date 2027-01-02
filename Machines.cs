@@ -406,7 +406,7 @@ namespace XboxVmHost
         {
             Machine m = ChosenMachine();
             if (m == null) return;
-            if (_qemuUsed) { MachineMsg.Text = "Linux has run since the app opened. Close the app and open it again, then delete the machine."; return; }
+            if (_qemuUsed) { MachineMsg.Text = "A machine has run since the app opened. Close the app and open it again, then delete the machine."; return; }
             string path = DiskPathOf(m.Slot);
             bool dev = InDev(path);
             var dlg = new ContentDialog
@@ -428,6 +428,7 @@ namespace XboxVmHost
                 string media = Local(m.Slot == 1 ? "media.img" : "media-" + m.Slot + ".img");
                 if (File.Exists(media)) File.Delete(media);
                 File.Delete(OwnCfgOf("windows.cfg", m.Slot));
+                File.Delete(OwnCfgOf("codestore.bin", m.Slot));
                 if (m.Slot != 1) { foreach (string f in OwnCfgs) File.Delete(OwnCfgOf(f, m.Slot)); File.Delete(OwnCfgOf("own.cfg", m.Slot)); }
                 MachineMsg.Text = m.Title + " is deleted. Free now: " + AreaText(dev) + " on the " + AreaName(dev) + ".";
             }
@@ -443,7 +444,7 @@ namespace XboxVmHost
         {
             Machine m = ChosenMachine();
             if (m == null) return;
-            if (_qemuUsed) { MachineMsg.Text = "Linux has run since the app opened. Close the app and open it again first."; return; }
+            if (_qemuUsed) { MachineMsg.Text = "A machine has run since the app opened. Close the app and open it again first."; return; }
             List<FileInfo> isos = IsoFiles();
             if (isos.Count == 0) { MachineMsg.Text = "There is no ISO file. Put one into the folder " + IsoFolders + " with the Device Portal, or press + New machine and then \"Copy an ISO from a USB drive\"."; return; }
             FileInfo own = ChosenIso(m);
@@ -575,7 +576,7 @@ namespace XboxVmHost
 
         private async void CreateMachineButton_Click(object sender, RoutedEventArgs e)
         {
-            if (_qemuUsed) { MachineMsg.Text = "Linux has run since the app opened. Close the app and open it again first."; return; }
+            if (_qemuUsed) { MachineMsg.Text = "A machine has run since the app opened. Close the app and open it again first."; return; }
             List<Machine> all = Machines();
             int slot = 1;
             while (slot <= MachinesMax && all.Exists(x => x.Slot == slot)) slot++;
@@ -610,7 +611,7 @@ namespace XboxVmHost
             {
                 if (File.Exists(path)) File.Delete(path);       // an empty file left over from a failed try
                 bool sparse = CreateRawDisk(path, size);
-                Log("The disk is made" + (sparse ? " and only takes the space that Linux uses." : ", in its full size (this storage does not allow files that grow)."));
+                Log("The disk is made" + (sparse ? " and only takes the space that the machine uses." : ", in its full size (this storage does not allow files that grow)."));
             }
             catch (Exception ex)
             {
@@ -636,7 +637,8 @@ namespace XboxVmHost
 
         // ---- the storage of the app is nearly full ----
         private bool _vmDev;       // the running machine is on the Dev storage
-        private string FullText { get { return "Linux is paused: the " + AreaName(_vmDev) + " is full.\nDelete a file in the folder " + AreaFolder(_vmDev) + " with the Device Portal, then Linux goes on by itself."; } }
+        private static string Os { get { return ForWindows ? "Windows" : "Linux"; } }
+        private string FullText { get { return Os + " is paused: the " + AreaName(_vmDev) + " is full.\nDelete a file in the folder " + AreaFolder(_vmDev) + " with the Device Portal, then " + Os + " goes on by itself."; } }
         private DateTime _spaceLooked;
         private int _spaceSaid;
         private bool _spacePaused, _spaceBusy;
@@ -662,7 +664,7 @@ namespace XboxVmHost
                     if (VmStatus.Text == FullText) VmStatus.Text = "";
                 }
                 int level = free < 400L * 1024 * 1024 ? 2 : free < 1200L * 1024 * 1024 ? 1 : 0;
-                if (level > _spaceSaid && !_spacePaused) ShowVmNote("The " + AreaName(_vmDev) + " is nearly full: " + (free / (1024 * 1024)) + " MB left.\nLinux stops when it is full, so delete an ISO file or a machine soon.");
+                if (level > _spaceSaid && !_spacePaused) ShowVmNote("The " + AreaName(_vmDev) + " is nearly full: " + (free / (1024 * 1024)) + " MB left.\n" + Os + " stops when it is full, so delete an ISO file or a machine soon.");
                 _spaceSaid = level;
             }
             catch { }
