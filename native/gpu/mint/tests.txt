@@ -1,4 +1,5 @@
-# the finished package of build 109: much memory, then a film; films with 854 x 480 dots
-turbo|1000|load.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=20 UWP_TB_STORE=sq.bin|c
-turbo|520|size.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=5|c
-turbo|250|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=10 UWP_OWN_COLOURS=1|c
+# the finished package of build 109 installs Mint, then Wine and Lutris, then the Steam client; the disk is kept for the other tests
+turbo|7200|install.txt|TBS=768 MEM=2816 EVERY=60|d
+turbo|3600|games.txt|TBS=768 MEM=2816 EVERY=30|c
+turbo|2700|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+turbo|1500|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c

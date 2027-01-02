@@ -91,4 +91,4 @@ jobs:
           name: ${{ env.KEEP }}
           path: test/mint27.img.zst
           compression-level: 0
-          retention-days: 7
+          retention-days: 60
