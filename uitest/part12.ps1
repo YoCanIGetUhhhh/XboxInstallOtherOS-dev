@@ -21,7 +21,7 @@ Remove-Item "$ls\codestore-own.cfg" -ErrorAction SilentlyContinue; [IO.File]::Wr
 Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 12; Files; Press 'Start *'; Follow 170
 Start-Sleep 12; Files; Store
 # the same machine again: it uses what was saved for it; then the keys for stopping while the screen is black
-Press 'Start *'; Follow 20; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys'; Follow 5; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys again'; Follow 20
+Press 'Start *'; Follow 15; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys'; Follow 9; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys again'; Follow 20
 Start-Sleep 12; Store
 # the other machine gets a file of its own
 Press 'Machine: *'; Press 'Debian*'; Start-Sleep 1; if (Find 'Back') { Press 'Back' }; Press 'Start *'; Start-Sleep 20; Files

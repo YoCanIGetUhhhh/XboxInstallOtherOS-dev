@@ -2385,7 +2385,7 @@ namespace XboxVmHost
             foreach (int n in new[] { 0x1D, 0x38, 0x2A, 0x9D, 0xB8, 0x36 }) qemu_dll_key(n, 0);
         }
 
-        private const string WindowsDownText = "Windows shuts down, that can take some minutes... (press the keys again to switch it off at once)";
+        private const string WindowsDownText = "Windows shuts down, that can take some minutes...\n(press the keys again to switch it off at once)";
 
         // Ctrl + Alt + Shift + Q: Linux writes its files to the disk (S), makes the disk read-only (U) and switches itself
         // off (O). If that does not work, or if the keys are pressed again, the virtual PC stops at once.
@@ -2722,7 +2722,7 @@ namespace XboxVmHost
                     if ((DateTime.UtcNow - _blackSince).TotalSeconds < 4) return;
                     bool still = (DateTime.UtcNow - _blackMoved).TotalSeconds > 25;
                     string disk = dw >= dr ? dw + " MB written to the disk so far" : dr + " MB read from the disk so far";
-                    string text = _safeStop ? WindowsDownText + "\n" + disk
+                    string text = _safeStop ? WindowsDownText + (dw + dr > 0 ? "\n" + disk : "")
                         : still ? "The screen of Windows is black.\nIf Windows has only switched it off, move the mouse or press a key."
                         : (dw >= dr ? "Windows is still working, please wait..." : "Windows is loading, please wait...") + (dw + dr > 0 ? "\n" + disk : "");
                     if (VmStatus.Text.Length == 0 || VmStatus.Text == _blackSaid || _safeStop) { VmStatus.Text = text; _blackSaid = text; }
