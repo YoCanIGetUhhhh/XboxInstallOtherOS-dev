@@ -332,7 +332,7 @@ namespace XboxVmHost
             return 0;
         }
 
-        private static void KeepRunLog()
+        private void KeepRunLog()
         {
             try
             {
