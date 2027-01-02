@@ -15,7 +15,7 @@ function Follow($secs) {
 }
 $shots = @{}
 Get-Process XboxVmHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
-$h = [IO.File]::Open("$ls\VM2.img", 'Open', 'ReadWrite'); $h.Write($boot, 0, $boot.Length); $h.Close()
+foreach ($d in 'VM2.img', 'vmdisk.img') { $h = [IO.File]::Open("$ls\$d", 'Open', 'ReadWrite'); $h.Write($boot, 0, $boot.Length); $h.Close() }
 [IO.File]::WriteAllText("$ls\windows-2.cfg", '1'); [IO.File]::WriteAllText("$ls\slot.cfg", '2')
 Remove-Item "$ls\codestore-own.cfg" -ErrorAction SilentlyContinue; [IO.File]::WriteAllBytes("$ls\codestore.bin", (New-Object byte[] 1MB))
 Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 12; Files; Press 'Start *'; Follow 170
@@ -24,4 +24,6 @@ Start-Sleep 12; Files; Store
 Press 'Start *'; Follow 15; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys'; Follow 9; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys again'; Follow 20
 Start-Sleep 12; Store
 # the other machine gets a file of its own
-Press 'Machine: *'; Press 'Debian*'; Start-Sleep 1; if (Find 'Back') { Press 'Back' }; Press 'Start *'; Start-Sleep 20; Files
+Press 'Machine: *'; Press 'Debian*'; Start-Sleep 1; if (Find 'Back') { Press 'Back' }; Press 'Start *'; Follow 18; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys'; Follow 3; [System.Windows.Forms.SendKeys]::SendWait('^%+q'); Say 'keys again'; Follow 20; Start-Sleep 12; Files
+# one export has the last run of each machine
+Press 'Export log'; Start-Sleep 3; $x = Get-ChildItem "$ls\log-exports" | Sort-Object LastWriteTime | Select-Object -Last 1; Say "export: $($x.Name) $($x.Length)"; Lines $x.FullName | Select-String '^=== |^--- |^time, minute|^translations' | ForEach-Object { Say ("export: " + "$_".TrimEnd().Substring(0, [Math]::Min(150, "$_".TrimEnd().Length))) }

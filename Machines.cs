@@ -429,6 +429,7 @@ namespace XboxVmHost
                 if (File.Exists(media)) File.Delete(media);
                 File.Delete(OwnCfgOf("windows.cfg", m.Slot));
                 File.Delete(OwnCfgOf("codestore.bin", m.Slot));
+                File.Delete(RunLogOf(m.Slot));
                 if (m.Slot != 1) { foreach (string f in OwnCfgs) File.Delete(OwnCfgOf(f, m.Slot)); File.Delete(OwnCfgOf("own.cfg", m.Slot)); }
                 MachineMsg.Text = m.Title + " is deleted. Free now: " + AreaText(dev) + " on the " + AreaName(dev) + ".";
             }
