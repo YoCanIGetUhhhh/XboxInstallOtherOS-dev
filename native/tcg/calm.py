@@ -13,7 +13,8 @@ picture, every program draws less often and has more time for its work.  That is
   - there was no sound for 3 seconds, no game that draws straight, and no film (a picture of the video decoder, or more than 6 MB of
     pictures per second from the program).
 
-Off with the environment variable UWP_CALM=0.
+Off with the environment variable UWP_CALM=0.  For tests, UWP_CALM=50,6: from 50 % on the CPUs count as full, 6 pictures/s.  (On GitHub's
+machines the thread that looks at the CPUs only gets its turn when one of them is free, so they never seem to be full there.)
 """
 import sys
 
@@ -110,7 +111,6 @@ sub("hw/display/virtio-gpu.c", [("""static void *gpu_thread_run(void *opaque)
 """, """/*
  * Fewer pictures while all CPUs are full and nobody uses the virtual PC: see native/tcg/calm.py
  */
-#define CALM_STEP       (NANOSECONDS_PER_SECOND / 15)   /* from one picture to the next */
 #define CALM_QUIET      (3 * NANOSECONDS_PER_SECOND)
 #define CALM_FILM       (6 * MiB)                       /* pictures from a program in a second */
 
@@ -135,6 +135,8 @@ extern int64_t uwp_sound_last;  /* see native/qemu_sound.c */
 
 static struct {
     bool off, on;
+    int full;                   /* from so many per cent on */
+    int64_t step;               /* from one picture to the next */
     int64_t since, until;       /* the commands wait, until: 0 if not */
     int64_t input, game, film;  /* the last one */
 } calm;
@@ -175,30 +177,40 @@ static void gpu_calm_picture(void)
         looked = now;
     }
     full = qatomic_read(&uwp_cpus_full);
-    if (full >= 93) {
+    if (full >= calm.full) {
         calm.on = true;
-    } else if (full < 50) {
+    } else if (full * 7 < calm.full * 4) {
         calm.on = false;
     }
     last = MAX(MAX(calm.input, calm.game), MAX(calm.film, qatomic_read(&uwp_sound_last)));
     if (calm.on && now - last >= CALM_QUIET) {
         calm.since = now;
-        calm.until = now + CALM_STEP;
+        calm.until = now + calm.step;
     }
 }
 
 static void gpu_calm_init(void)
 {
+    char v[16] = "";
 #ifdef _WIN32
-    char v[8];
     DWORD n = GetEnvironmentVariableA("UWP_CALM", v, sizeof(v));
 
-    calm.off = n == 1 && v[0] == '0';
+    if (!n || n >= sizeof(v)) {
+        v[0] = 0;
+    }
 #else
-    const char *v = getenv("UWP_CALM");
-
-    calm.off = v && !strcmp(v, "0");
+    g_strlcpy(v, getenv("UWP_CALM") ?: "", sizeof(v));
 #endif
+    calm.full = 88;
+    calm.step = NANOSECONDS_PER_SECOND / 15;
+    if (v[0]) {
+        const char *rate = strchr(v, ',');
+        int full = atoi(v), n = rate ? atoi(rate + 1) : 0;
+
+        calm.off = !full;
+        calm.full = full > 1 ? full : calm.full;
+        calm.step = n > 0 ? NANOSECONDS_PER_SECOND / n : calm.step;
+    }
     uwp_input_seen = gpu_calm_input;
 }
 
