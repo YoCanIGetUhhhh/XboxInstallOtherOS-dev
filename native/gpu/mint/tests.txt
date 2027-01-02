@@ -1,5 +1,4 @@
-# the finished package of build 109 installs Mint, then Wine and Lutris, then the Steam client; the disk is kept for the other tests
-turbo|7200|install.txt|TBS=768 MEM=2816 EVERY=60|d
-turbo|3600|games.txt|TBS=768 MEM=2816 EVERY=30|c
-turbo|2700|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
-turbo|1500|steam.txt|TBS=768 MEM=2816 EVERY=30 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1|c
+# the finished package of build 109: clicks, place of the picture, films with stored graphics programs
+turbo|420|click.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|640|place.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_VIDEO_MB=640|c
+turbo|330|like.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt SMBG=smb-flat.txt OPTIO=65536 SWAPGB=4 EVERY=5 SC=1|c
