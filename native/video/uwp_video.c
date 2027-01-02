@@ -717,6 +717,8 @@ struct virgl_video_buffer *uwp_video_goal(struct virgl_video_codec *c, struct vi
     return fresh;
 }
 
+unsigned uwp_films;     /* pictures of films, for native/tcg/calm.py */
+
 /* Gives the picture to the thread. The buffer must not wait for another one (vrend_video.c sees to that). */
 int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *target, struct virgl_video_buffer *goal)
 {
@@ -724,6 +726,7 @@ int uwp_video_end_frame(struct virgl_video_codec *c, struct virgl_video_buffer *
     if (!j || !j->size) return -1;
     if (!c->running || goal->job) { j->size = 0; return -1; }
     c->now = NULL;
+    uwp_films++;
     j->target = target->id;
     j->format = goal->format;
     c->bits10 = goal->format == PIPE_FORMAT_P010;

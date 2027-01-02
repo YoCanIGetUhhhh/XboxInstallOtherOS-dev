@@ -258,6 +258,9 @@ static void sound_muted(UwpSound *s, int n, int peak)
     }
 }
 
+/* The last time when something could be heard: for native/tcg/calm.py */
+int64_t uwp_sound_last;
+
 /* Fetches what is due from the memory of Linux.  Returns the number of frames in s->pcm.  With s->lock. */
 static int sound_fetch(UwpSound *s)
 {
@@ -294,6 +297,9 @@ static int sound_fetch(UwpSound *s)
     s->m.rate = s->rate;
     s->m.silent += peak ? 0 : n;
     s->m.peak = MAX(s->m.peak, peak);
+    if (peak > 100) {
+        qatomic_set(&uwp_sound_last, get_clock());
+    }
     return n;
 }
 
