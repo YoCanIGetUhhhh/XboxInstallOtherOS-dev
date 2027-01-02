@@ -7,7 +7,11 @@ Start-Sleep 25; Shot 'win2'; Files; Get-ChildItem $ls -Filter '*.cfg' | ForEach-
 foreach ($f in Get-ChildItem $ls -File | Where-Object { $_.Extension -in '.txt', '.log' }) { Say $f.Name; Lines $f.FullName | Select-String 'Windows|if=ide|e1000|virtio-net|localtime|rror|BOOT |no driver|extra room' | Select-Object -First 25 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(1500, $l.Length))) } }
 # the same machine again after the app was closed: the settings show the disk type
 Get-Process XboxVmHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
-Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 14; Press 'Settings*'; Start-Sleep 1; Say ("disk: " + (Find 'Disk type*').Current.Name); Shot 'win3'; Press 'Back'
+Start-Process "shell:AppsFolder\$fam!App"; Start-Sleep 14; Shot 'mainwin'
+# the picture on the main screen belongs to the chosen machine: the penguin for Linux, the other one for Windows
+Press 'Machine: *'; Start-Sleep 1; Say (Names); Press 'Debian*'; Start-Sleep 1; if (Find 'Back') { Press 'Back' }; Start-Sleep 1; Shot 'maintux'
+Press 'Machine: *'; Press 'Windows*'; Start-Sleep 1; if (Find 'Back') { Press 'Back' }; Start-Sleep 1; Shot 'mainwin2'
+Press 'Settings*'; Start-Sleep 1; Say ("disk: " + (Find 'Disk type*').Current.Name); Shot 'win3'; Press 'Back'
 # an ISO file of another system on the same empty disk: the faster devices again
 Press 'Machine: *'; Press 'Boot from ISO'; Start-Sleep 1; Press 'minios*'; Shot 'win4'; Press 'Boot'; Start-Sleep 20; Shot 'win5'; Get-ChildItem $ls -Filter 'windows*.cfg' | ForEach-Object { Say $_.Name }
 foreach ($f in Get-ChildItem $ls -File -Filter '*.log') { Say $f.Name; Lines $f.FullName | Select-String 'Windows, |Command: |BOOT ' | Select-Object -Last 3 | ForEach-Object { $l = "$_".TrimEnd(); Write-Host ("XFF   " + $l.Substring(0, [Math]::Min(1500, $l.Length))) } }

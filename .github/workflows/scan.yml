@@ -15,8 +15,31 @@ jobs:
         with:
           name: XboxVmHost-package
           path: package
+          run-id: 53221934245
+          github-token: ${{ github.token }}
+      # what is different from the package before it
+      - uses: actions/download-artifact@v4
+        with:
+          name: XboxVmHost-package
+          path: before
           run-id: 53056062523
           github-token: ${{ github.token }}
+      - shell: python
+        run: |
+          import glob, hashlib, io, zipfile
+          def inside(d):
+              r = {}
+              for f in sorted(glob.glob(d + "/**/*", recursive=True)):
+                  if f.endswith((".msix", ".appx")) and "XboxVmHost" in f.split("/")[-1]:
+                      z = zipfile.ZipFile(f)
+                      for m in z.infolist(): r[m.filename] = hashlib.sha256(z.read(m)).hexdigest()
+              return r
+          a, b = inside("before"), inside("package")
+          print("DIFF files before", len(a), "now", len(b), "the same", sum(1 for k in b if a.get(k) == b[k]))
+          for k in sorted(set(a) | set(b)):
+              if a.get(k) != b.get(k): print("DIFF", "new" if k not in a else "gone" if k not in b else "changed", k)
+          for k in sorted(b):
+              if k.lower().startswith("qemu"): print("DIFF engine", k, b[k][:16], "same" if a.get(k) == b[k] else "OTHER")
       - shell: python
         run: |
           import glob, io, re, zipfile, os, collections
@@ -41,4 +64,4 @@ jobs:
                   z = zipfile.ZipFile(io.BytesIO(d))
                   for m in z.infolist(): print("  IN", m.filename, m.file_size) if not m.filename.startswith("pc-bios") else None; look(m.filename, z.read(m))
               elif f.endswith((".cer", ".ps1", ".txt", ".psd1")): look(f, d)
-# run for build 106
+# run for build 107
