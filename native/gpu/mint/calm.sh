@@ -15,5 +15,6 @@ firefox --new-window $H/calm.html > /dev/null 2>&1 &
 sleep 60; grep -q . /proc/loadavg
 { echo "with the page, from $(cut -d' ' -f1 /proc/uptime)"; work 70; echo; } > r.txt 2>&1; post r.txt page
 sleep 4; { echo "again, from $(cut -d' ' -f1 /proc/uptime)"; work 70; echo; } > r.txt 2>&1; post r.txt page2
-pkill -f firefox; sleep 8; { echo "without it"; work 30; echo; } > r.txt 2>&1; post r.txt none
+pkill -f firefox; sleep 5; firefox --new-window $H/calmfilm.html > /dev/null 2>&1 &
+sleep 20; { echo "with a silent film, from $(cut -d' ' -f1 /proc/uptime)"; work 40; echo; } > r.txt 2>&1; post r.txt film2
 sudo -n sync; sudo -n poweroff

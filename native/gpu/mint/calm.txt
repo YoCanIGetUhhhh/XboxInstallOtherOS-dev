@@ -6,3 +6,29 @@
 126 click 120 703
 145 type wget -qO- 10.0.2.2:8000/calm.sh | sh
 148 key 28
+300 key 42
+301 key 42
+302 key 42
+303 key 42
+304 key 42
+305 key 42
+306 key 42
+307 key 42
+308 key 42
+309 key 42
+310 key 42
+311 key 42
+312 key 42
+313 key 42
+314 key 42
+315 key 42
+316 key 42
+317 key 42
+318 key 42
+319 key 42
+320 key 42
+321 key 42
+322 key 42
+323 key 42
+324 key 42
+325 key 42

@@ -1,0 +1,2 @@
+<title>film</title><body style="margin:0;background:#224"><video id=v width=1240 loop muted autoplay><source src="vp9_1080p30.webm" type="video/webm"></video>
+<script>var s=0,d=0,k=0;setInterval(()=>{var q=v.getVideoPlaybackQuality(),a=q.totalVideoFrames,b=q.droppedVideoFrames;fetch('/film',{method:'POST',body:(++k*10)+' s: '+((a-s-(b-d))/10).toFixed(1)+' of the film per second, '+(b-d)+' left out\n'});s=a;d=b},10000)</script>
