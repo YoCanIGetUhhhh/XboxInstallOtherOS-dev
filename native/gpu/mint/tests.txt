@@ -1,5 +1,3 @@
 # a moving picture and work for all CPUs: the same engine without and with the new pause between pictures; keys from 300 to 325 s; a silent film
 quick|500|calm.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_CALM=0|c
 quick|500|calm.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_CALM=50,6|c
-quick|500|calm.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_CALM=0|c
-quick|500|calm.txt|TBS=768 MEM=2816 UWP_JOB_MB=5120 UWP_MEM_LIMIT=5120 VALVE=1 SMBF=smb-direct.txt OPTIO=65536 SWAPGB=4 EVERY=60 UWP_CALM=50,6|c

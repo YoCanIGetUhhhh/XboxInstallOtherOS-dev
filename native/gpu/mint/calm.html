@@ -1,17 +1,15 @@
 <!doctype html><meta charset=utf-8><title>calm</title>
-<style>body{margin:0;background:#1b2838;color:#c7d5e0;font:16px sans-serif}#bar{height:14px;background:#1a9fff;width:0}.row{display:flex;gap:16px;padding:12px}.card{flex:1;background:#2a475e;padding:12px;border-radius:4px}</style>
+<style>body{margin:0;background:#1b2838;color:#c7d5e0;font:16px sans-serif}#bar{height:14px;background:#1a9fff;width:0}.row{display:flex;gap:16px;padding:12px}.card{flex:1;background:#2a475e;padding:12px;border-radius:4px}#g{height:360px;position:relative;margin:12px;border-bottom:1px solid #8f98a0}#g i{position:absolute;bottom:0;width:6px;background:#1a9fff}</style>
 <div class=row><div class=card>Downloading <b id=a></b></div><div class=card>Disk <b id=b></b></div><div class=card>Peak <b id=c></b></div></div>
-<canvas id=g width=1240 height=360></canvas><div id=bar></div><div class=row id=rows></div>
+<div id=g></div><div id=bar></div><div class=row id=rows></div>
 <script>
-var g=document.getElementById('g').getContext('2d'),n=0,last=performance.now(),t0=last,v=[];
-for(var i=0;i<310;i++)v.push(Math.random());
+// no canvas: Firefox draws that with the processor and hands over a whole picture each time, like a film
+var n=0,last=performance.now(),t0=last,v=[],e=[];
+for(var i=0;i<150;i++){v.push(Math.random());var k=document.createElement('i');k.style.left=i*8+'px';g.appendChild(k);e.push(k)}
 for(i=0;i<12;i++){var d=document.createElement('div');d.className='card';d.textContent='Game '+i;rows.appendChild(d)}
 function step(t){n++;v.shift();v.push(.5+.4*Math.sin(t/700)*Math.random());
-g.clearRect(0,0,1240,360);var s=g.createLinearGradient(0,0,0,360);s.addColorStop(0,'#1a9fff');s.addColorStop(1,'#1b2838');g.fillStyle=s;
-for(var i=0;i<310;i++)g.fillRect(i*4,360-v[i]*340,3,v[i]*340);
-g.strokeStyle='#8f98a0';g.beginPath();for(i=0;i<310;i++)g.lineTo(i*4,350-v[(i+40)%310]*300);g.stroke();
-a.textContent=(v[309]*90).toFixed(1)+' MB/s';b.textContent=(v[300]*120).toFixed(1)+' MB/s';c.textContent=(v[290]*99).toFixed(1);bar.style.width=(t/300%100)+'%';
-rows.children[n%12].textContent='Game '+n%12+' '+(v[5]*100|0)+' %';
+for(var i=0;i<150;i++)e[i].style.height=(v[i]*340|0)+'px';
+a.textContent=(v[149]*90).toFixed(1)+' MB/s';b.textContent=(v[140]*120).toFixed(1)+' MB/s';c.textContent=(v[130]*99).toFixed(1);bar.style.width=(t/300%100)+'%';
 if(t-last>10000){fetch('/fps',{method:'POST',body:((t-t0)/1000|0)+' s: '+(n/((t-last)/1000)).toFixed(1)+' pictures/s\n'});n=0;last=t}
 requestAnimationFrame(step)}
 requestAnimationFrame(step)
