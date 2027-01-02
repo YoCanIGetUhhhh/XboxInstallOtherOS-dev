@@ -65,6 +65,7 @@ if ($env:PART -eq '7') { . "$PSScriptRoot\part7.ps1"; exit 0 }
 if ($env:PART -eq '8') { . "$PSScriptRoot\part8.ps1"; exit 0 }
 if ($env:PART -eq '9') { . "$PSScriptRoot\part9.ps1"; exit 0 }
 if ($env:PART -eq '11') { . "$PSScriptRoot\part11.ps1"; exit 0 }
+if ($env:PART -eq '12') { . "$PSScriptRoot\part12.ps1"; exit 0 }
 if ($env:PART -eq '10') { . "$PSScriptRoot\part10.ps1"; exit 0 }
 if ($env:PART -eq '5') { . "$PSScriptRoot\part5.ps1"; exit 0 }
 if ($env:PART -eq '4') { . "$PSScriptRoot\part4.ps1"; exit 0 }

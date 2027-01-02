@@ -159,7 +159,33 @@ namespace XboxVmHost
         // Faster starts: the Turbo engine writes the code it has translated to a file and uses it again the next time, so
         // Linux and programs that were opened before do not have to be translated again (more than a third of a first start).
         private static string CodeStoreOffFlagPath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.off"); } }
-        private static string CodeStorePath { get { return Path.Combine(ApplicationData.Current.LocalFolder.Path, "codestore.bin"); } }
+        // Each machine has saved code of its own. Up to 1.2.132 there was one file for all: a start of Mint threw away most of what was
+        // saved for Windows, and the other way round.
+        private static string CodeStorePath { get { return OwnCfg("codestore.bin"); } }
+
+        // The file of the older versions goes to the machine that ran last
+        private static void OwnCodeStore()
+        {
+            try
+            {
+                string done = Local("codestore-own.cfg"), old = Local("codestore.bin");
+                if (File.Exists(done)) return;
+                if (CodeStorePath != old && File.Exists(old) && !File.Exists(CodeStorePath)) File.Move(old, CodeStorePath);
+                File.WriteAllText(done, "1");
+            }
+            catch { }
+        }
+
+        // Little room: only the machine that starts keeps its saved code
+        private static void OnlyThisCodeStore()
+        {
+            try
+            {
+                foreach (string f in Directory.GetFiles(ApplicationData.Current.LocalFolder.Path, "codestore*.bin"))
+                    if (!string.Equals(f, CodeStorePath, StringComparison.OrdinalIgnoreCase)) try { File.Delete(f); } catch { }
+            }
+            catch { }
+        }
         private static bool CodeStoreOn { get { try { return !File.Exists(CodeStoreOffFlagPath); } catch { return true; } } }
         private static long CodeStoreMb { get { try { return File.Exists(CodeStorePath) ? new FileInfo(CodeStorePath).Length / 1048576 : 0; } catch { return 0; } } }
         private DateTime _vmStartedAt;
@@ -194,6 +220,7 @@ namespace XboxVmHost
             // The engine is picked once, on the first call into qemu.dll, so it is set before anything else.
             try { var ce = CurrentEngine; SetEnvVar("UWP_ENGINE", ce != null ? ce[0] : "qemu_pgo"); } catch { }
             NewMemoryDefaults();
+            OwnCodeStore();
             // The log box follows the newest line: whenever the text grows (after layout), jump to the bottom.
             LogText.SizeChanged += (s, e) =>
             {
@@ -1243,7 +1270,7 @@ namespace XboxVmHost
                 var next = av[(idx + 1) % av.Count];
                 File.WriteAllText(EngineFlagPath, next[0]);
                 SetEnvVar("UWP_ENGINE", next[0]);
-                SettingsMsg.Text = "Engine set to " + next[1] + ". It is used the next time Linux starts. If Linux or the Memory test already ran since the app opened, close the app and open it again first.";
+                SettingsMsg.Text = "Engine set to " + next[1] + ". It is used the next time a machine starts. If a machine or the Memory test already ran since the app opened, close the app and open it again first.";
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change the engine: " + ex.Message; }
             RefreshStatus();
@@ -1264,8 +1291,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (PadOn) { File.WriteAllText(PadOffFlagPath, "off"); SettingsMsg.Text = "Controller turned off inside Linux. Used the next time Linux starts."; }
-                else { File.Delete(PadOffFlagPath); SettingsMsg.Text = "Controller on inside Linux: stick = pointer, A/B = clicks, Y = on-screen keyboard. Used the next time Linux starts."; }
+                if (PadOn) { File.WriteAllText(PadOffFlagPath, "off"); SettingsMsg.Text = "Controller turned off inside Linux. Used the next time the machine starts."; }
+                else { File.Delete(PadOffFlagPath); SettingsMsg.Text = "Controller on inside Linux: stick = pointer, A/B = clicks, Y = on-screen keyboard. Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1275,8 +1302,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (CpuTuneOn) { File.WriteAllText(CpuTuneOffFlagPath, "off"); SettingsMsg.Text = "CPU tuning turned off: Linux sees every CPU feature again (old behaviour). Used the next time Linux starts."; }
-                else { File.Delete(CpuTuneOffFlagPath); SettingsMsg.Text = "CPU tuning on: features that QEMU emulates slowly are hidden from Linux. Used the next time Linux starts."; }
+                if (CpuTuneOn) { File.WriteAllText(CpuTuneOffFlagPath, "off"); SettingsMsg.Text = "CPU tuning turned off: Linux sees every CPU feature again (old behaviour). Used the next time the machine starts."; }
+                else { File.Delete(CpuTuneOffFlagPath); SettingsMsg.Text = "CPU tuning on: features that QEMU emulates slowly are hidden from Linux. Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1286,8 +1313,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (HpetOn) { File.WriteAllText(HpetOffFlagPath, "off"); SettingsMsg.Text = "Fast guest clock turned off (old behaviour, HPET off). Used the next time Linux starts."; }
-                else { File.Delete(HpetOffFlagPath); SettingsMsg.Text = "Fast guest clock on (HPET on): Linux can keep the fast TSC clock. Used the next time Linux starts."; }
+                if (HpetOn) { File.WriteAllText(HpetOffFlagPath, "off"); SettingsMsg.Text = "Fast guest clock turned off (old behaviour, HPET off). Used the next time the machine starts."; }
+                else { File.Delete(HpetOffFlagPath); SettingsMsg.Text = "Fast guest clock on (HPET on): Linux can keep the fast TSC clock. Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1297,7 +1324,7 @@ namespace XboxVmHost
         {
             try
             {
-                if (CodeStoreOn) { File.WriteAllText(CodeStoreOffFlagPath, "off"); SettingsMsg.Text = "Faster starts turned off: everything is translated again each time. Used the next time Linux starts."; }
+                if (CodeStoreOn) { File.WriteAllText(CodeStoreOffFlagPath, "off"); SettingsMsg.Text = "Faster starts turned off: everything is translated again each time. Used the next time the machine starts."; }
                 else { File.Delete(CodeStoreOffFlagPath); SettingsMsg.Text = "Faster starts on: translated code is saved (up to the size of the code cache) and used again. Linux and programs start faster from the second time on (engine QEMU 10.0 Turbo)."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
@@ -1320,8 +1347,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (FastScreenOn) { File.WriteAllText(FastScreenOffFlagPath, "off"); SettingsMsg.Text = "Fast screen turned off: the standard VGA card, as in 1.2.102 and older. Used the next time Linux starts."; }
-                else { File.Delete(FastScreenOffFlagPath); SettingsMsg.Text = "Fast screen on: smoother picture, and the pointer does not trail (screen sizes without GPU). Used the next time Linux starts."; }
+                if (FastScreenOn) { File.WriteAllText(FastScreenOffFlagPath, "off"); SettingsMsg.Text = "Fast screen turned off: the standard VGA card, as in 1.2.102 and older. Used the next time the machine starts."; }
+                else { File.Delete(FastScreenOffFlagPath); SettingsMsg.Text = "Fast screen on: smoother picture, and the pointer does not trail (screen sizes without GPU). Used the next time the machine starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1331,8 +1358,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time Linux starts."; }
-                else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time Linux starts."; }
+                if (Gl3On) { File.WriteAllText(Gl3OffFlagPath, "off"); SettingsMsg.Text = "OpenGL 3 for Linux turned off: Linux gets OpenGL 2.1, and Firefox draws with the CPU. Used the next time the machine starts."; }
+                else { File.Delete(Gl3OffFlagPath); SettingsMsg.Text = "OpenGL 3 for Linux on: in the GPU screen modes Firefox draws with the GPU of the Xbox. Used the next time the machine starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1342,8 +1369,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (GameDrawOn) { File.WriteAllText(GameDrawOffFlagPath, "off"); SettingsMsg.Text = "Straight drawing turned off: Windows games with Direct3D 9 are drawn through Linux's OpenGL again, which is slower. Used the next time Linux starts."; }
-                else { File.Delete(GameDrawOffFlagPath); SettingsMsg.Text = "Straight drawing on: Windows games with Direct3D 9 hand their pictures straight to the graphics chip of the Xbox (GPU direct only). Used the next time Linux starts."; }
+                if (GameDrawOn) { File.WriteAllText(GameDrawOffFlagPath, "off"); SettingsMsg.Text = "Straight drawing turned off: Windows games with Direct3D 9 are drawn through Linux's OpenGL again, which is slower. Used the next time the machine starts."; }
+                else { File.Delete(GameDrawOffFlagPath); SettingsMsg.Text = "Straight drawing on: Windows games with Direct3D 9 hand their pictures straight to the graphics chip of the Xbox (GPU direct only). Used the next time the machine starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1353,8 +1380,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (VideoOn) { File.WriteAllText(VideoOffFlagPath, "off"); SettingsMsg.Text = "Video decoding by the Xbox turned off: Linux decodes videos by itself, which is slower. Used the next time Linux starts."; }
-                else { File.Delete(VideoOffFlagPath); SettingsMsg.Text = "Video decoding by the Xbox on: in the GPU screen modes the Xbox's own processor decodes the videos (YouTube) for Firefox. Used the next time Linux starts."; }
+                if (VideoOn) { File.WriteAllText(VideoOffFlagPath, "off"); SettingsMsg.Text = "Video decoding by the Xbox turned off: Linux decodes videos by itself, which is slower. Used the next time the machine starts."; }
+                else { File.Delete(VideoOffFlagPath); SettingsMsg.Text = "Video decoding by the Xbox on: in the GPU screen modes the Xbox's own processor decodes the videos (YouTube) for Firefox. Used the next time the machine starts."; }
             }
             catch { }
             RefreshStatus();
@@ -1364,8 +1391,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time Linux starts."; }
-                else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time Linux starts."; }
+                if (GpuSmoothOn) { File.WriteAllText(GpuSmoothOffFlagPath, "off"); SettingsMsg.Text = "Smooth graphics turned off: Linux waits for the GPU as in 1.2.97 and older. Used the next time the machine starts."; }
+                else { File.Delete(GpuSmoothOffFlagPath); SettingsMsg.Text = "Smooth graphics on: Linux goes on while the GPU draws (GPU screen modes only). Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1375,8 +1402,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (GpuThreadOn) { File.WriteAllText(GpuThreadOffFlagPath, "off"); SettingsMsg.Text = "Graphics thread turned off: network, clock and input wait for the pictures, as in 1.2.106 and older. Used the next time Linux starts."; }
-                else { File.Delete(GpuThreadOffFlagPath); SettingsMsg.Text = "Graphics thread on: the pictures are drawn beside everything else, so web pages load faster (GPU screen modes only). Used the next time Linux starts."; }
+                if (GpuThreadOn) { File.WriteAllText(GpuThreadOffFlagPath, "off"); SettingsMsg.Text = "Graphics thread turned off: network, clock and input wait for the pictures, as in 1.2.106 and older. Used the next time the machine starts."; }
+                else { File.Delete(GpuThreadOffFlagPath); SettingsMsg.Text = "Graphics thread on: the pictures are drawn beside everything else, so web pages load faster (GPU screen modes only). Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1386,8 +1413,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (DirectOn) { File.WriteAllText(DirectOffFlagPath, "off"); SettingsMsg.Text = "Direct translation turned off: the way of 1.2.104 and older. Used the next time Linux starts."; }
-                else { File.Delete(DirectOffFlagPath); SettingsMsg.Text = "Direct translation on: programs and web pages start faster (engine QEMU 10.0 Turbo). Used the next time Linux starts."; }
+                if (DirectOn) { File.WriteAllText(DirectOffFlagPath, "off"); SettingsMsg.Text = "Direct translation turned off: the way of 1.2.104 and older. Used the next time the machine starts."; }
+                else { File.Delete(DirectOffFlagPath); SettingsMsg.Text = "Direct translation on: programs and web pages start faster (engine QEMU 10.0 Turbo). Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1397,9 +1424,9 @@ namespace XboxVmHost
         {
             try
             {
-                if (FastMemOn && FastMemFailed) { File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access is tried again the next time Linux starts."; }
-                else if (FastMemOn) { File.WriteAllText(FastMemOffFlagPath, "off"); SettingsMsg.Text = "Fast memory access turned off: the way of 1.2.99 and older. Used the next time Linux starts."; }
-                else { File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access on: shorter checks for each memory access (engine QEMU 10.0 Turbo). Used the next time Linux starts."; }
+                if (FastMemOn && FastMemFailed) { File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access is tried again the next time the machine starts."; }
+                else if (FastMemOn) { File.WriteAllText(FastMemOffFlagPath, "off"); SettingsMsg.Text = "Fast memory access turned off: the way of 1.2.99 and older. Used the next time the machine starts."; }
+                else { File.Delete(FastMemOffFlagPath); File.Delete(FastMemMarkPath); SettingsMsg.Text = "Fast memory access on: shorter checks for each memory access (engine QEMU 10.0 Turbo). Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -1409,8 +1436,8 @@ namespace XboxVmHost
         {
             try
             {
-                if (MemValveOn) { File.WriteAllText(MemValveOffFlagPath, "off"); SettingsMsg.Text = "Memory safety valve turned off: Linux keeps all of its memory, as in 1.2.116 and older. Used the next time Linux starts."; }
-                else { File.Delete(MemValveOffFlagPath); SettingsMsg.Text = "Memory safety valve on: when the memory of the app is nearly full, Linux gives some of its own back for a while, so that the app is not closed. Used the next time Linux starts."; }
+                if (MemValveOn) { File.WriteAllText(MemValveOffFlagPath, "off"); SettingsMsg.Text = "Memory safety valve turned off: Linux keeps all of its memory, as in 1.2.116 and older. Used the next time the machine starts."; }
+                else { File.Delete(MemValveOffFlagPath); SettingsMsg.Text = "Memory safety valve on: when the memory of the app is nearly full, Linux gives some of its own back for a while, so that the app is not closed. Used the next time the machine starts."; }
             }
             catch (Exception ex) { SettingsMsg.Text = "Could not change this setting: " + ex.Message; }
             RefreshStatus();
@@ -2018,6 +2045,11 @@ namespace XboxVmHost
                     bool use = CodeStoreOn && ce != null && ce[0] == "qemu_turbo";
                     long free = 0;
                     try { free = FreeBytes(); } catch { }
+                    if (use && free > 0 && free / 1048576 + CodeStoreMb < VmTbMb + 2048)
+                    {
+                        OnlyThisCodeStore();
+                        try { free = FreeBytes(); } catch { }
+                    }
                     // The file grows up to the size of the code cache
                     if (use && free > 0 && free / 1048576 + CodeStoreMb < VmTbMb + 512)
                     {
@@ -2040,6 +2072,7 @@ namespace XboxVmHost
             _frameSeq = 0;
             _bitmap = null;
             _gotFrame = false;
+            _blackWatch = ForWindows; _allBlack = false; _newPicture = 0; _blackSaid = "";
             _stopAsked = false;
             _safeStop = false;
             _mouseButtons = 0;
@@ -2202,7 +2235,7 @@ namespace XboxVmHost
             var dlg = new ContentDialog
             {
                 Title = "Throw away the saved state?",
-                Content = "Starting Linux from the disk replaces your saved state. The saved state cannot be used afterwards.",
+                Content = "Starting from the disk replaces your saved state. The saved state cannot be used afterwards.",
                 PrimaryButtonText = "Start and discard it",
                 CloseButtonText = "Cancel"
             };
@@ -2214,11 +2247,11 @@ namespace XboxVmHost
             return true;
         }
 
-        private string Hmp(string cmd, int timeoutMs)
+        private string Hmp(string cmd, int timeoutMs, bool note = true)
         {
             var sb = new StringBuilder(8192);
             int rc = qemu_dll_hmp(cmd, sb, sb.Capacity, timeoutMs);
-            try { File.AppendAllText(LogPath, "> " + cmd + " => " + (rc == 0 ? sb.ToString().Trim() : "(timed out)") + "\n"); } catch { }
+            if (note) try { File.AppendAllText(LogPath, "> " + cmd + " => " + (rc == 0 ? sb.ToString().Trim() : "(timed out)") + "\n"); } catch { }
             return rc == 0 ? sb.ToString() : null;
         }
 
@@ -2352,6 +2385,8 @@ namespace XboxVmHost
             foreach (int n in new[] { 0x1D, 0x38, 0x2A, 0x9D, 0xB8, 0x36 }) qemu_dll_key(n, 0);
         }
 
+        private const string WindowsDownText = "Windows shuts down, that can take some minutes... (press the keys again to switch it off at once)";
+
         // Ctrl + Alt + Shift + Q: Linux writes its files to the disk (S), makes the disk read-only (U) and switches itself
         // off (O). If that does not work, or if the keys are pressed again, the virtual PC stops at once.
         private async void SafeStop()
@@ -2363,7 +2398,7 @@ namespace XboxVmHost
             if (ForWindows)
             {
                 // Windows does not know these keys. It shuts down when somebody presses the button of the PC, and that takes its time.
-                VmStatus.Text = "Windows shuts down, that can take some minutes... (press the keys again to switch it off at once)";
+                VmStatus.Text = WindowsDownText;
                 Log("Stop: Windows was asked to shut down.");
                 await System.Threading.Tasks.Task.Run(() =>
                 {
@@ -2442,7 +2477,7 @@ namespace XboxVmHost
         // Ctrl + Alt + Shift + B: two tones straight to the Xbox, not through Linux. If they can be heard, the Xbox plays sound.
         private void SoundTest()
         {
-            if (!SoundOn) { ShowVmNote("Sound is off. Turn it on in Settings (button Sound), then start Linux again."); return; }
+            if (!SoundOn) { ShowVmNote("Sound is off. Turn it on in Settings (button Sound), then start the machine again."); return; }
             ShowVmNote("Sound test: you should hear two tones now.");
             try { qemu_dll_sound_test(); } catch (Exception ex) { Log("Sound test: " + ex.Message); }
         }
@@ -2485,7 +2520,7 @@ namespace XboxVmHost
             if (_panelPtr != IntPtr.Zero) Log("Direct picture: screen buffer attached to the panel: " + (_panelAttached ? "yes" : "no (code " + _attachResult + ")"));
             if (_panelPtr != IntPtr.Zero) Log("Direct picture: " + _directCount + " pictures went straight to the screen; " + _framesAfterDirect + " normal pictures arrived after that (ignored).");
             Log("Input seen by the app: " + _dbgKeysSent + " key presses, " + _dbgMouse + " raw mouse moves, " + _dbgPtr + " window pointer moves, " + _dbgXaml + " page pointer moves (last type " + _dbgType + ").");
-            Log("Restarting the app so Linux can be started again...");
+            Log("Restarting the app so that a machine can be started again...");
             RestartAppSoon();
         }
 
@@ -2497,11 +2532,11 @@ namespace XboxVmHost
                 await System.Threading.Tasks.Task.Delay(2500);
                 var r = await Windows.ApplicationModel.Core.CoreApplication.RequestRestartAsync("");
                 if (r != Windows.ApplicationModel.Core.AppRestartFailureReason.RestartPending)
-                    Log("The app could not restart itself (" + r + "). Close it and open it again to start Linux once more.");
+                    Log("The app could not restart itself (" + r + "). Close it and open it again to start a machine once more.");
             }
             catch (Exception ex)
             {
-                Log("The app could not restart itself (" + ex.GetType().Name + "). Close it and open it again to start Linux once more.");
+                Log("The app could not restart itself (" + ex.GetType().Name + "). Close it and open it again to start a machine once more.");
             }
         }
 
@@ -2580,6 +2615,7 @@ namespace XboxVmHost
                 try { VmDebug.Text = "mouse  raw:" + _dbgMouse + "  window:" + _dbgPtr + "  page:" + _dbgXaml + "  type:" + _dbgType + "  keys:" + _dbgKeysSent; } catch { }
             }
             try { PullFrame(); } catch (Exception ex) { VmStatus.Text = "Screen error: " + ex.Message; }
+            WatchBlack();
             ShowPointer();
         }
 
@@ -2622,6 +2658,78 @@ namespace XboxVmHost
             }
             _bitmap.Invalidate();
             if (!_gotFrame) { _gotFrame = true; if (!_stopAsked) VmStatus.Text = ""; }
+            _newPicture = w * h * 4;
+        }
+
+        // ---- a black screen of Windows ----
+        // When Windows switches off, its screen is black for a minute or more while it writes to the disk, which looks like a virtual PC
+        // that hangs. So a message says what goes on, also when it loads for long or has switched the screen off.
+        private bool _blackWatch, _allBlack, _blackBusy;
+        private int _newPicture;                // bytes of a picture that was not looked at yet
+        private string _blackSaid = "";
+        private DateTime _blackSince, _blackLooked, _blackMoved, _pictureLooked;
+        private long _blackRead, _blackWritten, _blackLast;
+
+        private static bool AllBlack(byte[] b, int size)
+        {
+            int lit = 0;                        // the arrow of the mouse or a cursor does not count
+            for (int i = 0; i + 8 <= size; i += 8)
+                if ((BitConverter.ToUInt64(b, i) & 0x00FFFFFF00FFFFFFUL) != 0 && ++lit > 300) return false;
+            return true;
+        }
+
+        private static long SumOf(string text, string name)
+        {
+            long sum = 0;
+            for (int i = text.IndexOf(name, StringComparison.Ordinal); i >= 0; i = text.IndexOf(name, i, StringComparison.Ordinal))
+            {
+                long n = 0;
+                for (i += name.Length; i < text.Length && text[i] >= '0' && text[i] <= '9'; i++) n = n * 10 + (text[i] - '0');
+                sum += n;
+            }
+            return sum;
+        }
+
+        private async void WatchBlack()
+        {
+            DateTime now = DateTime.UtcNow;
+            if (!_blackWatch) return;
+            if (_newPicture > 0 && (now - _pictureLooked).TotalMilliseconds >= 250)
+            {
+                bool black = AllBlack(_frameBuf, Math.Min(_newPicture, _frameBuf.Length));
+                _newPicture = 0; _pictureLooked = now;
+                if (black && !_allBlack) { _blackSince = _blackMoved = now; _blackRead = -1; }
+                if (!black && _blackSaid.Length > 0)
+                {
+                    if (VmStatus.Text == _blackSaid) VmStatus.Text = _safeStop ? WindowsDownText : "";
+                    _blackSaid = "";
+                }
+                _allBlack = black;
+            }
+            if (!_allBlack || _blackBusy || _stopAsked || _saving || _resuming || (now - _blackLooked).TotalSeconds < 1) return;
+            _blackLooked = now;
+            _blackBusy = true;
+            try
+            {
+                string st = await Task.Run(() => { try { return Hmp("info blockstats", 900, false); } catch { return null; } });
+                if (!_allBlack || !_vmActive || _vmDone || _stopAsked) return;
+                if (st != null)
+                {
+                    long r = SumOf(st, "rd_bytes="), w = SumOf(st, "wr_bytes=");
+                    if (_blackRead < 0) { _blackRead = r; _blackWritten = w; _blackLast = r + w; }
+                    if (r + w - _blackLast > 262144) { _blackLast = r + w; _blackMoved = DateTime.UtcNow; }
+                    long dr = (r - _blackRead) / 1048576, dw = (w - _blackWritten) / 1048576;
+                    if ((DateTime.UtcNow - _blackSince).TotalSeconds < 4) return;
+                    bool still = (DateTime.UtcNow - _blackMoved).TotalSeconds > 25;
+                    string disk = dw >= dr ? dw + " MB written to the disk so far" : dr + " MB read from the disk so far";
+                    string text = _safeStop ? WindowsDownText + "\n" + disk
+                        : still ? "The screen of Windows is black.\nIf Windows has only switched it off, move the mouse or press a key."
+                        : (dw >= dr ? "Windows is still working, please wait..." : "Windows is loading, please wait...") + (dw + dr > 0 ? "\n" + disk : "");
+                    if (VmStatus.Text.Length == 0 || VmStatus.Text == _blackSaid || _safeStop) { VmStatus.Text = text; _blackSaid = text; }
+                }
+            }
+            catch { }
+            finally { _blackBusy = false; }
         }
 
         // ---- real keyboard ----
