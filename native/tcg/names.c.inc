@@ -197,10 +197,11 @@ static void cpu_task_search(CPUState *cs, int64_t now)
     char want[TASK_NAME], *task;
     uint64_t *page;
 
-    if (cpu_nb_tasks || cpu_task_searches >= TASK_SEARCHES || now < next || !area) {
+    if (cpu_nb_tasks || now < next || !area) {
         return;
     }
-    next = now + NANOSECONDS_PER_SECOND;
+    /* Not found soon: go on, but seldom.  A start that took long (a newly installed Mint) had no names at all. */
+    next = now + (cpu_task_searches < TASK_SEARCHES ? 1 : 20) * (int64_t)NANOSECONDS_PER_SECOND;
     cpu_task_searches++;
     snprintf(want, sizeof(want), "swapper/%d", cs->cpu_index);
     page = g_malloc(TARGET_PAGE_SIZE);
