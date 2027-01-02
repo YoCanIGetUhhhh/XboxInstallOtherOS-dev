@@ -320,8 +320,37 @@ namespace XboxVmHost
             LogPart.Visibility = Visibility.Visible;
         }
 
+        // ---- the log of the last run of each machine ----
+        // A start of another machine used to throw the log of the one before away. Now it is kept, and "Export log" has all of them.
+        private static string LastRunPath { get { return Local("last-run.cfg"); } }
+        private static string RunLogOf(int slot) { return Local("run-" + slot + ".log"); }
+
+        private static int LastRunSlot()
+        {
+            int slot;
+            try { if (File.Exists(LastRunPath) && int.TryParse(File.ReadAllText(LastRunPath).Trim(), out slot)) return slot; } catch { }
+            return 0;
+        }
+
+        private static void KeepRunLog()
+        {
+            try
+            {
+                int slot = LastRunSlot();
+                if (slot == 0) return;
+                File.Delete(LastRunPath);
+                string log = File.Exists(LogPath) ? ReadTail(LogPath, 1 << 20) : "", qemu = File.Exists(QemuOutPath) ? ReadTail(QemuOutPath, 4 << 20) : "";
+                // the log has the end of QEMU's messages, too
+                int from = log.IndexOf("--- QEMU messages ---", StringComparison.Ordinal), to = log.LastIndexOf("--- end ---", StringComparison.Ordinal);
+                if (from >= 0 && to > from) log = log.Substring(0, from) + log.Substring(to + 11);
+                if (log.Length + qemu.Length > 0) File.WriteAllText(RunLogOf(slot), log.TrimEnd() + "\r\n--- QEMU messages ---\r\n" + qemu);
+            }
+            catch { }
+        }
+
         private void ResetLog()
         {
+            KeepRunLog();
             LogText.Text = "";
             try { File.Delete(LogPath); } catch { }
         }
@@ -1214,6 +1243,11 @@ namespace XboxVmHost
                 {
                     try { if (File.Exists(part) && new FileInfo(part).Length > MaxLogChars) ex2.Append("\r\n--- all of " + Path.GetFileName(part) + " ---\r\n").Append(ReadTail(part, 8 << 20)); } catch { }
                 }
+                int last = LastRunSlot();
+                foreach (var m in Machines())
+                {
+                    try { if (m.Slot != last && File.Exists(RunLogOf(m.Slot))) ex2.Append("\r\n=== THE LAST RUN OF " + m.Title + " ===\r\n").Append(ReadTail(RunLogOf(m.Slot), 8 << 20)); } catch { }
+                }
                 File.WriteAllText(Path.Combine(ExportFolderPath, name), ex2.ToString());
                 Log("Log saved to: LocalState\\log-exports\\" + name);
             }
@@ -1228,6 +1262,7 @@ namespace XboxVmHost
             try { File.Delete(QemuOutPath); } catch { }
             try { File.Delete(CrashLogPath); } catch { }
             try { File.Delete(QemuDebugPath); } catch { }
+            try { foreach (string f in Directory.GetFiles(ApplicationData.Current.LocalFolder.Path, "run-*.log")) File.Delete(f); } catch { }
         }
 
         private static bool MouseOn { get { return true; } }   // always on: the Xbox arrow is the only pointing device UWP apps get
@@ -2111,6 +2146,7 @@ namespace XboxVmHost
             CreditBox.Visibility = Visibility.Collapsed;
             VmGrid.Visibility = Visibility.Visible;
             _vmActive = true;
+            try { File.WriteAllText(LastRunPath, VmSlot.ToString()); } catch { }
             if (!MouseOn) HideCursor();   // the Xbox arrow stays visible on purpose
             _vmThread.Start();
             if (_vmTimer != null) _vmTimer.Start();
