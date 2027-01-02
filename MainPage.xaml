@@ -92,12 +92,14 @@
             </StackPanel>
 
 
-            <!-- Penguin under the buttons. Its pupils are separate shapes that follow the pointer. -->
+            <!-- Penguin under the buttons (machines for Linux). Its pupils are separate shapes that follow the pointer. -->
             <Viewbox Grid.Row="3" Grid.Column="0" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" VerticalAlignment="Center"
                      Margin="10,8,0,8" IsHitTestVisible="True">
                 <Grid x:Name="PenguinGrid" Width="542" Height="634">
-                    <Image Source="Assets/PenguinEyes.png" Width="542" Height="634" Stretch="Fill"/>
-                    <Canvas Width="542" Height="634">
+                    <!-- The picture of a machine for Windows, in the place of the penguin. See ShowOsPicture() -->
+                    <Image x:Name="WindowsPic" Source="Assets/WindowsMachine.png" Width="520" Height="520" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <Image x:Name="TuxPic" Source="Assets/PenguinEyes.png" Width="542" Height="634" Stretch="Fill"/>
+                    <Canvas x:Name="TuxEyes" Width="542" Height="634">
                         <Ellipse x:Name="PupilL" Width="22" Height="30" Fill="#3A3A3E" Canvas.Left="209" Canvas.Top="110" RenderTransformOrigin="0.5,0.5">
                             <Ellipse.RenderTransform><CompositeTransform x:Name="PupilLT"/></Ellipse.RenderTransform>
                         </Ellipse>

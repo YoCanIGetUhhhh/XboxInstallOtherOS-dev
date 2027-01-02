@@ -1087,11 +1087,19 @@ namespace XboxVmHost
             return b < 0 ? "unknown" : _storageTotal > 0 ? (b / (1024.0 * 1024.0 * 1024.0)).ToString("0.0") + " of " + GbText(_storageTotal) : GbText(b);
         }
 
+        // The picture under the buttons shows what the chosen machine is for: the penguin for Linux, the Windows picture for Windows
+        private void ShowOsPicture(bool windows)
+        {
+            TuxPic.Visibility = TuxEyes.Visibility = windows ? Visibility.Collapsed : Visibility.Visible;
+            WindowsPic.Visibility = windows ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private void RefreshStatus()
         {
             try
             {
                 Machine chosen = ChosenMachine();
+                ShowOsPicture(chosen != null && ForWindows);
                 string title = chosen == null ? "none yet" : chosen.Title;
                 FileInfo iso = OwnIso(chosen);
                 StatusIso.Text = iso == null ? "none"
